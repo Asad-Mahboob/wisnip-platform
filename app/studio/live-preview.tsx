@@ -57,9 +57,7 @@ export function LivePreview({
   const lastSelected = useRef(selected);
 
   const busyRef = useRef(false);
-  const hasAudio = production.scenes.some((s) =>
-    s.audio.some((a) => a.enabled),
-  );
+  const hasAudio = production.scenes.some((scene) => scene.audio.some((clip) => clip.enabled));
   useEffect(() => {
     const r = new ProductionRuntime(production, undefined, {
       requireVisual: true,
@@ -78,10 +76,10 @@ export function LivePreview({
         setSnapshot(s);
       }),
       unsubLife = r.subscribeLifecycle(setLife);
-    if (!hasAudio)
-      void r.prepare().then(() => publishResources(r)).catch((e) => {
-        if (active.current === r) setError(String(e));
-      });
+    const waitingForNarration = production.scenes.some((scene) => scene.audio.some((clip) =>
+      clip.enabled && clip.source.type === "narration" && !clip.source.preparedResourceRefId,
+    ));
+    if (!waitingForNarration) void prepareRuntime(r, false);
     return () => {
       lastFrame.current = r.getSnapshot().clock.frame;
       active.current = null;
@@ -112,21 +110,20 @@ export function LivePreview({
     const resources = r.getPreparedResources();
     if (active.current === r && resources) setPrepared({ runtime: r, resources });
   }
-  async function prepare() {
-    const r = active.current;
-    if (!r || r !== runtime || busyRef.current) return;
+  async function prepareRuntime(r: ProductionRuntime, unlock: boolean) {
+    if (r !== active.current || busyRef.current) return;
     busyRef.current = true;
     setBusy(true);
     setError(null);
     try {
-      if (!r.getAudioRuntime()) {
+      if (hasAudio && !r.getAudioRuntime()) {
         r.attachAudio({
           resolveResource: createRuntimeAudioResolver(r, resolveLibraryAsset),
           renderProcedural: renderProceduralAudio,
           onPreparedBuffer: rememberWaveform,
         });
       }
-      await r.unlockAudio();
+      if (unlock) await r.unlockAudio();
       await r.prepare();
       publishResources(r);
     } catch (e) {
@@ -193,8 +190,8 @@ export function LivePreview({
           {hasAudio && !ready && (
             <button
               className={button}
-              disabled={!runtime || busy || life?.status === "error"}
-              onClick={() => void prepare()}
+              disabled={!runtime || busy}
+              onClick={() => { if (runtime) void prepareRuntime(runtime, true); }}
             >
               {busy ? "Preparing audio…" : "Prepare audio"}
             </button>

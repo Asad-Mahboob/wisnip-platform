@@ -1,3 +1,5 @@
+import type { NarrationBackend } from "../runtime/audio/narration/types";
+import type { NarrationSnapshot } from "../runtime/audio/narration/generator";
 import { narrationKey, narrationSettings } from "../runtime/audio/narration/prepared";
 import { prepareStoredNarration, previewResourceAudio } from "./stored-narration";
 import type { Resource } from "../resources";
@@ -56,6 +58,8 @@ export function AudioTools({
   onDelete: (id: string) => void;
 }) {
   const [category, setCategory] = useState<AudioCategory>("narration");
+  const [backend, setBackend] = useState<NarrationBackend>("auto");
+  const [narration, setNarration] = useState<NarrationSnapshot | null>(null);
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const [peaks, setPeaks] = useState<number[]>([]);
@@ -65,6 +69,8 @@ export function AudioTools({
   const buffer = useRef<AudioBuffer | null>(null);
   const generation = useRef(0);
   const request = useRef<AbortController | null>(null);
+  const applyPrepared = useRef(onPrepared);
+  useEffect(() => { applyPrepared.current = onPrepared; }, [onPrepared]);
   const a = scene.audio.find((x) => x.id === selected);
   const key = JSON.stringify(a?.source.type === "narration" ? {
     ...a, source: { ...a.source, preparedResourceRefId: undefined, preparedKey: undefined },
@@ -88,6 +94,7 @@ export function AudioTools({
     setPeaks([]);
     setBusy(false);
     setStatus("");
+    setNarration(null);
   }, [key]);
   useEffect(
     () => () => {
@@ -117,7 +124,8 @@ export function AudioTools({
         source.preparedKey !== await narrationKey(narrationSettings(a));
       if (source.type === "narration" && (regenerate || stale || !source.preparedResourceRefId)) {
         prepared = await prepareStoredNarration({
-          element: a, fps, context, signal: controller.signal, regenerate,
+          element: a, fps, context, signal: controller.signal, regenerate, backend,
+          onSnapshot: (snapshot) => { if (token === generation.current) setNarration(snapshot); },
           progress: (message) => { if (token === generation.current) setStatus(message); },
         });
         b = prepared.buffer;
@@ -149,7 +157,7 @@ export function AudioTools({
       setStatus(
         `${b.duration.toFixed(2)}s ready${b.duration - a.offsetInSeconds > a.durationInFrames / fps + 1 / fps ? " â€” clip is shorter than audio" : ""}`,
       );
-      if (prepared) onPrepared(prepared.resource, prepared.key);
+      if (prepared) applyPrepared.current(prepared.resource, prepared.key);
     } catch (e) {
       if (token === generation.current) setStatus(controller.signal.aborted ? "Preparation cancelled." : String(e));
     } finally {
@@ -381,6 +389,15 @@ export function AudioTools({
                   </select>
                 </label>
                 <label>
+                  Narration backend
+                  <select className={field} value={backend} disabled={busy}
+                    onChange={(event) => setBackend(event.target.value as NarrationBackend)}>
+                    <option value="auto">Auto</option>
+                    <option value="webgpu">WebGPU</option>
+                    <option value="wasm">WASM</option>
+                  </select>
+                </label>
+                <label>
                   Speech speed
                   <input
                     className={field}
@@ -465,8 +482,22 @@ export function AudioTools({
             >
               {playing ? "Stop" : "Preview clip"}
             </button>
-            <span>{status}</span>
+            <span role="status">{status}</span>
           </div>
+          {narration && (
+            <div className="space-y-1" aria-live="polite">
+              {narration.device && <p>Backend {narration.device === "webgpu" ? "WebGPU" : "WASM"} · {narration.precision}</p>}
+              {narration.fallback && <p>{narration.fallback}</p>}
+              {busy && narration.status === "loading" && (
+                <label>Loading Kokoro {Math.round(narration.progress)}%
+                  <progress className="ml-2" max={100} value={narration.progress} />
+                </label>
+              )}
+              {busy && narration.status === "generating" && (
+                <label>Generating speech <progress className="ml-2" /></label>
+              )}
+            </div>
+          )}
           {peaks.length > 0 && (
             <svg
               viewBox="0 0 320 64"

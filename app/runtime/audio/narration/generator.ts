@@ -59,8 +59,12 @@ export class NarrationGenerator {
 
   private disposed = false;
   private initialized = false;
+  private initializingWithFallback: Promise<void> | null = null;
+  private generating = false;
+  private device: NarrationDevice;
 
-  constructor(private readonly backend: NarrationBackend = "wasm") {
+  constructor(private readonly backend: NarrationBackend = "auto") {
+    this.device = backend === "wasm" ? "wasm" : "webgpu";
     console.info("[Wisnip Narration] Generator created");
   }
 
@@ -202,7 +206,7 @@ export class NarrationGenerator {
 
     switch (message.type) {
       case "backend":
-        this.update({ device: message.device, precision: message.precision, fallback: message.fallback });
+        this.update({ device: message.device, precision: message.precision, fallback: this.snapshot.fallback ?? message.fallback });
         break;
       case "status": {
         if (message.status === "ready") {
@@ -310,6 +314,28 @@ export class NarrationGenerator {
   }
 
   initialize(): Promise<void> {
+    if (this.initializingWithFallback) return this.initializingWithFallback;
+    if (!this.worker && !this.initialized) {
+      this.device = this.backend === "wasm" ? "wasm" : "webgpu";
+    }
+    const task = this.initializeWorker(null).catch((error) =>
+      this.fallbackToWasm("initialization", error),
+    ).finally(() => { this.initializingWithFallback = null; });
+    this.initializingWithFallback = task;
+    return task;
+  }
+
+  private fallbackToWasm(phase: "initialization" | "inference", error: unknown): Promise<void> {
+    if (this.disposed || this.backend !== "auto" || this.device !== "webgpu")
+      return Promise.reject(error);
+    // ONNX retains its first session promise inside the worker, including a rejection.
+    this.destroyWorker();
+    this.device = "wasm";
+    const reason = error instanceof Error ? error.message : String(error);
+    return this.initializeWorker(`WebGPU ${phase} failed: ${reason}`);
+  }
+
+  private initializeWorker(fallback: string | null): Promise<void> {
     if (this.disposed) {
       return Promise.reject(new Error("Narration generator is disposed."));
     }
@@ -333,7 +359,7 @@ export class NarrationGenerator {
       status: "loading",
       device: null,
       precision: null,
-      fallback: null,
+      fallback,
       progress: 0,
       file: null,
       error: null,
@@ -350,7 +376,7 @@ export class NarrationGenerator {
     try {
       this.send({
         type: "initialize",
-        backend: this.backend,
+        backend: this.device,
       });
     } catch (error) {
       this.fail(error instanceof Error ? error : new Error(String(error)));
@@ -388,16 +414,23 @@ export class NarrationGenerator {
       throw new Error("Narration speed must be between 0.5 and 2.");
     }
 
-    await this.initialize();
-
-    if (this.disposed) {
-      throw new Error("Narration generator is disposed.");
+    if (this.generating) throw new Error("Narration generation is already running.");
+    this.generating = true;
+    try {
+      await this.initialize();
+      try {
+        return await this.generateInWorker(request);
+      } catch (error) {
+        await this.fallbackToWasm("inference", error);
+        return await this.generateInWorker(request);
+      }
+    } finally {
+      this.generating = false;
     }
+  }
 
-    if (this.pending) {
-      throw new Error("Narration generation is already running.");
-    }
-
+  private generateInWorker(request: NarrationRequest): Promise<NarrationResult> {
+    if (this.disposed) return Promise.reject(new Error("Narration generator is disposed."));
     return new Promise<NarrationResult>((resolve, reject) => {
       this.pending = {
         id: request.id,
@@ -407,6 +440,7 @@ export class NarrationGenerator {
 
       this.update({
         status: "generating",
+        progress: 0,
         error: null,
       });
 

@@ -29,7 +29,7 @@ export type NarrationStatus =
 export type NarrationWorkerRequest =
   | {
       type: "initialize";
-      backend?: NarrationBackend;
+      backend?: NarrationDevice;
     }
   | {
       type: "generate";

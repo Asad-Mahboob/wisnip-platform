@@ -4,7 +4,9 @@ import type { Resource } from "../resources";
 import { resolveLibraryAsset } from "./resource-library";
 import { encodeWav } from "../runtime/audio/narration/wav";
 import { narrationKey, narrationSettings } from "../runtime/audio/narration/prepared";
-import { waveformNarration } from "./waveforms";
+import { sharedNarration } from "./shared-narration";
+import type { NarrationBackend } from "../runtime/audio/narration/types";
+import type { NarrationSnapshot } from "../runtime/audio/narration/generator";
 
 export async function readLibraryAudio(resource: Resource, context: BaseAudioContext, signal: AbortSignal): Promise<AudioBuffer> {
   if (resource.source.type !== "asset" || !resource.source.mimeType.startsWith("audio/"))
@@ -33,9 +35,10 @@ export function checkNarrationDuration(element: AudioElement, fps: number, durat
 }
 
 export async function prepareStoredNarration({
-  element, context, fps, signal, regenerate, progress,
+  element, context, fps, signal, regenerate, progress, backend, onSnapshot,
 }: {
   element: AudioElement; context: BaseAudioContext; fps: number; signal: AbortSignal;
+  backend: NarrationBackend; onSnapshot: (snapshot: NarrationSnapshot) => void;
   regenerate: boolean; progress: (message: string) => void;
 }): Promise<{ buffer: AudioBuffer; resource: Resource; key: string }> {
   const settings = narrationSettings(element);
@@ -52,12 +55,7 @@ export async function prepareStoredNarration({
   progress("Generating narration…");
   const speech = element.source.type === "narration"
     ? { ...element, source: { ...element.source, text: settings.text } } : element;
-  const buffer = await new Promise<AudioBuffer>((resolve, reject) => {
-    const abort = () => reject(signal.reason);
-    signal.addEventListener("abort", abort, { once: true });
-    void waveformNarration({ element: speech, fps, context }).then(resolve, reject)
-      .finally(() => signal.removeEventListener("abort", abort));
-  });
+  const buffer = await sharedNarration({ element: speech, fps, context }, { backend, regenerate, onSnapshot, signal });
   signal.throwIfAborted();
   checkNarrationDuration(element, fps, buffer.duration);
   progress("Encoding and storing Opus narration…");
@@ -70,7 +68,9 @@ export async function prepareStoredNarration({
     signal,
   }));
   if (!resource) throw new Error("The server did not return a prepared narration revision.");
-  return { buffer, resource, key };
+  const stored = await readLibraryAudio(resource, context, signal);
+  checkNarrationDuration(element, fps, stored.duration);
+  return { buffer: stored, resource, key };
 }
 
 export async function previewResourceAudio(reference: ResourceReference, context: BaseAudioContext, signal: AbortSignal) {

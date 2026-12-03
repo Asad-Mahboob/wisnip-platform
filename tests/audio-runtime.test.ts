@@ -1,3 +1,6 @@
+import { ProductionRuntime } from "../app/runtime/production-runtime";
+import { createResource, createRuntimeAudioResolver } from "../app/resources";
+import { narrationKey, narrationSettings } from "../app/runtime/audio/narration/prepared";
 import { describe, expect, it, vi } from "vitest";
 
 import { createProduction, createScene, createAudio } from "../app/production";
@@ -412,6 +415,7 @@ function createMockAudioEnvironment() {
       value: 1,
       setValueAtTime: vi.fn(),
       linearRampToValueAtTime: vi.fn(),
+      cancelScheduledValues: vi.fn(),
     };
   }
 
@@ -680,4 +684,51 @@ describe("Audio scheduler", () => {
 
     expect(sources).toHaveLength(1);
   });
+});
+
+it("recovers playback from a saved production with a pinned narration revision", async () => {
+  const production = createProduction("Narration recovery");
+  const clip = createAudio({ type: "narration", text: "Gravity.", voice: "af_heart", language: "en" }, "Narration", "narration", 90);
+  production.scenes[0].audio.push(clip);
+
+  const driver = { now: () => 0, request: () => 1, cancel: () => {} };
+  const environment = createMockAudioEnvironment();
+  const context = {
+    ...environment.context,
+    destination: {},
+    createDynamicsCompressor: () => ({
+      connect() {}, disconnect() {}, threshold: {}, knee: {}, ratio: {}, attack: {}, release: {},
+    }),
+    createAnalyser: () => ({ connect() {}, disconnect() {}, fftSize: 0 }),
+    decodeAudioData: vi.fn(async () => createBuffer()),
+  } as unknown as AudioContext;
+
+  const failed = new ProductionRuntime(production, driver);
+  failed.attachAudio({ context, resolveResource: async () => { throw new Error("Unexpected asset"); } });
+  try {
+    await expect(failed.prepare()).rejects.toThrow("has not been prepared");
+    expect(failed.getLifecycle().status).toBe("error");
+  } finally { failed.dispose(); }
+
+  const resource = createResource("Speech", "audio", {
+    type: "asset", bucket: "test", path: "narration.ogg", mimeType: "audio/ogg", byteSize: 4, checksum: null,
+  });
+  production.resources.push({ id: "speech", resourceId: resource.id, revisionId: resource.revisionId, parameters: {} });
+  if (clip.source.type !== "narration") throw new Error("Expected narration");
+  clip.source.preparedKey = await narrationKey(narrationSettings(clip));
+  clip.source.preparedResourceRefId = "speech";
+  const recovered = new ProductionRuntime(JSON.parse(JSON.stringify(production)), driver);
+  const provider = vi.fn(async () => resource);
+  recovered.attachResources({ provider });
+  recovered.attachAudio({ context,
+    resolveResource: createRuntimeAudioResolver(recovered, async () => "data:audio/ogg;base64,T2dnUw=="),
+  });
+  try {
+    await recovered.prepare();
+    expect(provider).toHaveBeenCalledWith({ resourceId: resource.id, revisionId: resource.revisionId });
+    expect(context.decodeAudioData).toHaveBeenCalledOnce();
+    await recovered.play();
+    expect(recovered.getLifecycle().status).toBe("ready");
+    expect(environment.sources.at(-1)?.start).toHaveBeenCalled();
+  } finally { recovered.dispose(); }
 });

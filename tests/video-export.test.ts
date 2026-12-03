@@ -1,3 +1,8 @@
+import { createHash } from "node:crypto";
+import { createResource } from "../app/resources";
+import { encodePreparedNarration } from "../app/runtime/audio/narration/encode.server";
+import { narrationKey, narrationSettings } from "../app/runtime/audio/narration/prepared";
+import { encodeWav } from "../app/runtime/audio/narration/wav";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
@@ -57,9 +62,27 @@ it.runIf(configured)("captures authored frames in Chromium and writes synchroniz
     cues: [{ id: "cue", text: "Frame-driven export", startFrame: 0, durationInFrames: 9 }] }];
   first.audio = [createAudio({ type: "code", code: { language: "javascript", source: '{"notes":[{"startTime":0.2,"duration":0.08,"frequency":440,"volume":0.4}]}' } },
     "Mix", "effect", 9)];
+  // A pinned Opus fixture follows the procedural tone in the second scene.
+  // Export must decode the stored bytes because the export worker has no TTS renderer.
+  const speech = createAudio({
+    type: "narration", text: "Prepared speech", voice: "af_heart", language: "en",
+    preparedResourceRefId: "speech",
+  }, "Prepared speech", "narration", 5);
+  speech.startFrame = 1;
+  if (speech.source.type === "narration") speech.source.preparedKey = await narrationKey(narrationSettings(speech));
+  const samples = Float32Array.from({ length: 2400 }, (_, i) => 0.35 * Math.sin(i * 2 * Math.PI * 660 / 24000));
+  const { compressed } = await encodePreparedNarration(Buffer.from(encodeWav(samples, 24000)), process.env.WISNIP_EXPORT_FFMPEG!);
+  const asset = createResource("Prepared speech", "audio", {
+    type: "asset", bucket: "fixture", path: "speech.ogg", mimeType: "audio/ogg",
+    byteSize: compressed.length, checksum: createHash("sha256").update(compressed).digest("hex"),
+  });
+  production.resources = [{ id: "speech", resourceId: asset.id, revisionId: asset.revisionId, parameters: {} }];
+  second.audio = [speech];
   production.scenes = [first, second];
   const started = performance.now();
-  const artefact = await renderMp4(production, options, [], {}, new AbortController().signal, () => {});
+  const artefact = await renderMp4(production, options, [asset], {
+    [asset.revisionId]: "data:audio/ogg;base64," + compressed.toString("base64"),
+  }, new AbortController().signal, () => {});
   try {
     const probe = await promisify(execFile)(process.env.WISNIP_EXPORT_FFPROBE!,
       ["-v", "error", "-show_format", "-show_streams", "-of", "json", artefact.path]);
@@ -88,7 +111,8 @@ it.runIf(configured)("captures authored frames in Chromium and writes synchroniz
     };
     expect(maximum(0, 0.07)).toBeLessThan(0.01);
     expect(maximum(0.12, 0.17)).toBeGreaterThan(0.05);
-    expect(maximum(0.24, 0.36)).toBeLessThan(0.015);
+    expect(maximum(0.27, 0.31)).toBeGreaterThan(0.05);
+    expect(maximum(0.37, 0.39)).toBeLessThan(0.015);
     const elapsed = (performance.now() - started) / 1000;
     process.stdout.write(`MP4 smoke test: 12 frames encoded in ${elapsed.toFixed(2)}s (0.40s output)\n`);
   } finally {

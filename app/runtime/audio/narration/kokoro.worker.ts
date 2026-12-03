@@ -3,15 +3,12 @@ import { KokoroTTS } from "kokoro-js";
 
 import type {
   NarrationRequest,
-  NarrationBackend,
   NarrationDevice,
   NarrationWorkerRequest,
   NarrationWorkerResponse,
 } from "./types";
 
 import { isSupportedVoice } from "./voices";
-
-
 
 const worker = self as unknown as {
   postMessage(
@@ -27,7 +24,7 @@ let model: KokoroTTS | null = null;
 let initialization: Promise<KokoroTTS> | null = null;
 
 let generating = false;
-let preference: NarrationBackend = "wasm";
+let preference: NarrationDevice = "wasm";
 
 function send(message: NarrationWorkerResponse, transfer?: Transferable[]) {
   worker.postMessage(message, transfer);
@@ -43,9 +40,13 @@ async function initialize(): Promise<KokoroTTS> {
     status: "loading",
   });
 
-  async function load(device: NarrationDevice, fallback: string | null) {
+  async function load(device: NarrationDevice) {
     const precision = device === "webgpu" ? "fp32" : "q8";
-    send({ type: "backend", device, precision, fallback });
+    send({ type: "backend", device, precision, fallback: null });
+    if (device === "webgpu") {
+      const gpu = (navigator as Navigator & { gpu?: { requestAdapter(): Promise<unknown> } }).gpu;
+      if (!await gpu?.requestAdapter()) throw new Error("The browser could not provide a WebGPU adapter.");
+    }
     send({ type: "progress", progress: 0 });
     return KokoroTTS.from_pretrained(MODEL_ID, {
       dtype: precision,
@@ -59,15 +60,7 @@ async function initialize(): Promise<KokoroTTS> {
     });
   }
 
-  initialization = (async () => {
-    if (preference === "wasm") return load("wasm", null);
-    try {
-      return await load("webgpu", null);
-    } catch (error) {
-      if (preference !== "auto") throw error;
-      return load("wasm", `WebGPU initialization failed: ${String(error)}`);
-    }
-  })().then((instance) => {
+  initialization = load(preference).then((instance) => {
     model = instance;
     send({ type: "status", status: "ready" });
     return instance;
