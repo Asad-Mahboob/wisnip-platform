@@ -1,3 +1,4 @@
+import { adminButton, adminInput, adminPage, adminPrimary, adminSurface, EmptyState, Notice, PageHeading, Status } from "../../components/admin/management-ui";
 import { Form, Link, redirect, data, useNavigation } from "react-router";
 import { useState } from "react";
 import type { Route } from "./+types/productions";
@@ -6,12 +7,20 @@ import { createProduction } from "../../production/create";
 import { validateProduction } from "../../production/validation";
 export async function loader({ request }: Route.LoaderArgs) {
   const { supabase, headers } = await requireAdmin(request);
-  const { data: items, error } = await supabase
-    .from("productions")
-    .select("id,title,description,version,updated_at,archived_at")
-    .order("updated_at", { ascending: false });
-  if (error) throw new Response(error.message, { status: 500, headers });
-  return data({ items: items ?? [] }, { headers });
+  const [items, scenes] = await Promise.all([
+    supabase.from("productions").select("id,title,description,version,updated_at,archived_at,settings:document->settings")
+      .order("updated_at", { ascending: false }),
+    supabase.from("production_scenes").select("production_id,frames:document->durationInFrames"),
+  ]);
+  if (items.error || scenes.error) throw new Response("Unable to load production information.", { status: 500, headers });
+  const stats = new Map<string, { count: number; frames: number }>();
+  for (const scene of scenes.data ?? []) {
+    const current = stats.get(scene.production_id) ?? { count: 0, frames: 0 };
+    current.count++;
+    if (typeof scene.frames === "number") current.frames += scene.frames;
+    stats.set(scene.production_id, current);
+  }
+  return data({ items: (items.data ?? []).map((item) => ({ ...item, stats: stats.get(item.id) })) }, { headers });
 }
 export async function action({ request }: Route.ActionArgs) {
   const { supabase, headers } = await requireAdmin(request);
@@ -64,131 +73,86 @@ export async function action({ request }: Route.ActionArgs) {
     );
   }
 }
-const btn =
-  "rounded border border-border px-3 py-2 text-xs hover:bg-soft disabled:opacity-40";
-export default function Productions({
-  loaderData,
-  actionData,
-}: Route.ComponentProps) {
-  const [search, setSearch] = useState(""),
-    [archived, setArchived] = useState(false);
+const dateFormat = new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeZone: "Asia/Kolkata" });
+
+function formatMetadata(settings: unknown, stats: { count: number; frames: number } | undefined) {
+  const { width, height, fps } = (settings ?? {}) as Record<string, number>;
+  const parts: string[] = [];
+  if (stats) parts.push(`${stats.count} ${stats.count === 1 ? "scene" : "scenes"}`);
+  if (fps > 0) {
+    if (stats) {
+      const seconds = Math.floor(stats.frames / fps);
+      parts.push(`${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`);
+    }
+    parts.push(`${fps} fps`);
+  }
+  if (Number.isSafeInteger(width) && Number.isSafeInteger(height) && width > 0 && height > 0) {
+    let a = width, b = height;
+    while (b) [a, b] = [b, a % b];
+    parts.push(`${width} × ${height}`, `${width / a}:${height / a}`);
+  }
+  return parts.join(" · ");
+}
+
+export default function Productions({ loaderData, actionData }: Route.ComponentProps) {
+  const [search, setSearch] = useState("");
+  const [archived, setArchived] = useState(false);
+  const [mode, setMode] = useState("");
+  const [create, setCreate] = useState(false);
   const busy = useNavigation().state !== "idle";
-  const items = loaderData.items.filter(
-    (p) =>
-      Boolean(p.archived_at) === archived &&
-      `${p.title} ${p.description}`
-        .toLowerCase()
-        .includes(search.toLowerCase()),
-  );
-  return (
-    <main className="mx-auto max-w-6xl space-y-5 p-6 text-text">
-      <header>
-        <h1 className="text-xl font-semibold">Productions</h1>
-        <p className="text-sm text-muted">
-          Manage your universal Studio productions.
-        </p>
-      </header>
-      <Form method="post" className="flex flex-wrap gap-2">
-        <input type="hidden" name="intent" value="create" />
-        <input
-          name="title"
-          required
-          placeholder="Production title"
-          className="rounded border border-border bg-page px-3 py-2 text-sm"
-        />
-        <button disabled={busy} className={btn}>
-          + Create production
-        </button>
-      </Form>
-      {actionData?.error && (
-        <p role="alert" className="text-sm">
-          {actionData.error}
-        </p>
-      )}
-      <div className="flex flex-wrap gap-2">
-        <input
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search productions"
-          className="flex-1 rounded border border-border bg-page px-3 py-2 text-sm"
-        />
-        <button
-          className={btn}
-          onClick={() => setArchived(false)}
-          aria-pressed={!archived}
-        >
-          Active
-        </button>
-        <button
-          className={btn}
-          onClick={() => setArchived(true)}
-          aria-pressed={archived}
-        >
-          Archived
-        </button>
+  const items = loaderData.items.filter((item) => Boolean(item.archived_at) === archived &&
+    (!mode || (item.settings as { mode?: string } | null)?.mode === mode) &&
+    `${item.title} ${item.description ?? ""}`.toLowerCase().includes(search.trim().toLowerCase()));
+  return <main className={adminPage}>
+    <PageHeading title="Productions" description="Manage the productions available in Unified Studio."
+      actions={<button className={adminPrimary} type="button" aria-expanded={create} onClick={() => setCreate(!create)}>New production</button>} />
+    {create && <Form method="post" className={adminSurface + " mb-4 flex flex-wrap items-end gap-2 p-3"}>
+      <label className="min-w-0 flex-1 text-sm">Production title<input name="title" required className={adminInput} autoFocus /></label>
+      <button disabled={busy} name="intent" value="create" className={adminPrimary}>Create and open Studio</button>
+      <button type="button" className={adminButton} onClick={() => setCreate(false)}>Cancel</button>
+    </Form>}
+    {actionData?.error && <Notice>{actionData.error}</Notice>}
+    <div className="mb-3 flex flex-wrap items-center gap-2">
+      <input value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search productions"
+        placeholder="Search productions" type="search" className={adminInput + " max-w-xs"} />
+      <select className={adminInput + " w-auto"} aria-label="Production mode" value={mode} onChange={(e) => setMode(e.target.value)}>
+        <option value="">All modes</option><option value="timeline">Timeline</option>
+        <option value="interactive">Interactive</option><option value="hybrid">Hybrid</option>
+      </select>
+      <div className="flex gap-1" aria-label="Archive filter">
+        {[false, true].map((value) => <button key={String(value)} className={adminButton + (archived === value ? " bg-soft" : "")}
+          aria-pressed={archived === value} onClick={() => setArchived(value)}>{value ? "Archived" : "Active"}</button>)}
       </div>
-      <div className="divide-y divide-border rounded border border-border bg-surface">
-        {items.length === 0 ? (
-          <p className="p-5 text-sm text-muted">No productions found.</p>
-        ) : (
-          items.map((p) => (
-            <article
-              key={p.id}
-              className="flex flex-wrap items-center gap-3 p-4"
-            >
-              <div className="min-w-0 flex-1">
-                <h2 className="font-medium">{p.title}</h2>
-                <p className="text-xs text-muted">{p.description}</p>
-                <p className="mt-1 text-xs text-muted">
-                  Revision {p.version} Â·{" "}
-                  {new Date(p.updated_at).toLocaleString()}
-                </p>
-              </div>
-              {!archived && (
-                <Link
-                  className={btn}
-                  to={"/admin/studio?id=" + encodeURIComponent(p.id)}
-                >
-                  Open Studio
-                </Link>
-              )}
-              <Form
-                method="post"
-                className="flex gap-2"
-                onSubmit={(e) => {
-                  const submitter = (e.nativeEvent as SubmitEvent)
-                    .submitter as HTMLButtonElement | null;
-                  if (
-                    submitter?.value === "archive" &&
-                    !window.confirm("Archive this production?")
-                  )
-                    e.preventDefault();
-                }}
-              >
-                <input type="hidden" name="id" value={p.id} />
-                {!archived && (
-                  <button
-                    disabled={busy}
-                    className={btn}
-                    name="intent"
-                    value="duplicate"
-                  >
-                    Duplicate
-                  </button>
-                )}
-                <button
-                  disabled={busy}
-                  className={btn}
-                  name="intent"
-                  value={archived ? "restore" : "archive"}
-                >
-                  {archived ? "Restore" : "Archive"}
-                </button>
-              </Form>
-            </article>
-          ))
-        )}
-      </div>
-    </main>
-  );
+      <p className="ml-auto text-sm text-muted" aria-live="polite">{items.length} found</p>
+    </div>
+    {!items.length ? <EmptyState title={archived ? "No archived productions" : "No matching productions"}>
+      {search || mode ? "Change the search or mode filter." : archived ? "Archived productions appear here." : "Create a production to get started."}
+    </EmptyState> : <div className={adminSurface + " divide-y divide-border"}>
+      {items.map((item) => <article key={item.id} className="flex flex-wrap items-center gap-x-5 gap-y-2 p-4">
+        <div className="min-w-0 flex-1 basis-56">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="break-words font-semibold">{item.title}</h2>
+            <Status>{archived ? "Archived" : `Revision ${item.version}`}</Status>
+          </div>
+          {item.description && <p className="mt-1 line-clamp-2 text-sm text-muted">{item.description}</p>}
+          <p className="mt-1 text-xs text-muted">{formatMetadata(item.settings, item.stats)}</p>
+          <p className="mt-1 text-xs text-muted">Edited {dateFormat.format(new Date(item.updated_at))}</p>
+        </div>
+        {!archived && <Link className={adminPrimary} to={`/admin/studio?id=${encodeURIComponent(item.id)}`}>Open Studio</Link>}
+        <details className="min-w-24">
+          <summary className="cursor-pointer rounded-md px-2 py-1 text-sm text-muted hover:bg-soft">Actions</summary>
+          <Form method="post" className="mt-1 flex flex-wrap gap-2" onSubmit={(event) => {
+            if (((event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement)?.value === "archive" &&
+              !window.confirm("Archive this production?")) event.preventDefault();
+          }}>
+            <input type="hidden" name="id" value={item.id} />
+            {!archived && <button className={adminButton} disabled={busy} name="intent" value="duplicate">Duplicate</button>}
+            <button className={adminButton} disabled={busy} name="intent" value={archived ? "restore" : "archive"}>
+              {archived ? "Restore" : "Archive"}
+            </button>
+          </Form>
+        </details>
+      </article>)}
+    </div>}
+  </main>;
 }

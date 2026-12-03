@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Form } from "react-router";
+import { Form, Link } from "react-router";
 import {
   PanelLeft,
   Menu,
@@ -12,6 +12,7 @@ import { ThemeSwitch } from "../theme-switch";
 
 type AdminHeaderProps = {
   title: string;
+  management?: boolean;
   email?: string;
   role: string;
   onToggleSidebar: () => void;
@@ -20,6 +21,7 @@ type AdminHeaderProps = {
 
 export function AdminHeader({
   title,
+  management,
   email,
   role,
   onToggleSidebar,
@@ -61,12 +63,12 @@ export function AdminHeader({
 
   return (
     <header
-      className="
-        relative z-20 flex h-16 shrink-0
+      className={`
+        relative z-20 flex ${management ? "h-14" : "h-16"} shrink-0
         items-center justify-between
         gap-3 border-b border-border
         bg-surface px-4 sm:px-6
-      "
+      `}
     >
       {/* Left section */}
       <div className="flex min-w-0 items-center gap-3">
@@ -97,6 +99,9 @@ export function AdminHeader({
 
         <div className="hidden h-5 w-px bg-border sm:block" />
 
+        {management && <nav aria-label="Breadcrumb" className="hidden shrink-0 items-center gap-3 text-sm text-muted sm:flex">
+          <Link to="/admin" className="hover:text-text">Administration</Link><span aria-hidden>/</span>
+        </nav>}
         <span className="truncate text-sm font-semibold">{title}</span>
       </div>
 

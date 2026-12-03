@@ -1,10 +1,13 @@
-import { data, Form, Link, redirect, useNavigation } from "react-router";
-import { useState } from "react";
+import { Avatar, AvatarEditor, ArtworkEditor } from "../../components/admin/catalogue-media";
+import { adminButton, adminInput, adminPage, adminPrimary, adminSurface, PageHeading, Status } from "../../components/admin/management-ui";
+import { artworkUrl, slugify } from "../../catalogue/artwork";
+import { data, Form, Link, redirect, useNavigation, useSubmit } from "react-router";
+import { useEffect, useState } from "react";
 import { z } from "zod";
 import type { Route } from "./+types/catalogue";
 import { requireAdmin } from "../../lib/admin.server";
 import { editionActive, sections, type Draft, type Entry, type Kind, type ProductionLink, type Section } from "../../catalogue/model";
-import { draftError, productionChoices, publicationManifest, readCatalogue, readForm, validateRelationships } from "../../catalogue/store.server";
+import { draftError, productionChoices, publicationManifest, readCatalogue, readForm, validateRelationships, validateArtwork } from "../../catalogue/store.server";
 
 function sectionOf(section: string | undefined): Section {
   if (!section || !Object.hasOwn(sections, section)) throw new Response("Catalogue page not found", { status: 404 });
@@ -40,14 +43,31 @@ export async function action({ request, params }: Route.ActionArgs) {
     return data({ error: "Invalid request origin." }, { status: 403, headers });
   try {
     const form = await request.formData();
-    const intent = z.enum(["save", "publish", "unpublish", "archive", "restore"]).parse(form.get("intent") ?? "save");
+    const intent = z.enum(["save", "publish", "unpublish", "archive", "restore", "reorder"]).parse(form.get("intent") ?? "save");
     const id = z.uuid().nullable().parse(form.get("id") || null);
     const kind = section === "journeys" && form.get("kind") === "journey-item" ? "journey-item" : sections[section].kind;
     const entries = await readCatalogue(supabase);
     const current = id ? entries.find((entry) => entry.id === id && entry.kind === kind) : undefined;
     if (id && (!current || Number(form.get("version")) !== current.version))
       throw new Error("This entry changed. Reload the page before editing it.");
-    if (intent === "publish" && current) {
+    if (intent === "reorder") {
+      if (!current || current.kind !== "journey-item" || !current.parent_id || current.archived_at)
+        throw new Error("Choose an active Journey association.");
+      const target = z.uuid().parse(form.get("target"));
+      const items = entries.filter((row) => row.parent_id === current.parent_id && row.kind === "journey-item" && !row.archived_at);
+      const index = items.findIndex((row) => row.id === target);
+      if (index < 0) throw new Error("The destination association is unavailable.");
+      const ordered = items.filter((row) => row.id !== current.id);
+      ordered.splice(index, 0, current);
+      const results = await Promise.all(ordered.map(async (row, position) => {
+        if (row.position === position) return true;
+        const result = await supabase.from("catalogue_entries")
+          .update({ position, version: row.version + 1, updated_at: new Date().toISOString() })
+          .eq("id", row.id).eq("version", row.version).select("id").maybeSingle();
+        return !result.error && !!result.data;
+      }));
+      if (results.some((ok) => !ok)) throw new Error("An association changed while reordering. Reload and check the draft order.");
+    } else if (intent === "publish" && current) {
       const manifest = await publicationManifest(supabase, current, entries);
       const { error } = await supabase.rpc("catalogue_publish", { p_id: current.id, p_expected: current.version, p_manifest: manifest });
       if (error) throw new Error(error.message);
@@ -66,6 +86,7 @@ export async function action({ request, params }: Route.ActionArgs) {
       if (current?.archived_at) throw new Error("Restore the entry before editing it.");
       const next = readForm(kind, form);
       validateRelationships({ ...next, kind, id: current?.id }, entries);
+      await validateArtwork(supabase, next.draft);
       const saved = current
         ? await supabase.from("catalogue_entries")
           .update({ ...next, updated_at: new Date().toISOString(), version: current.version + 1 })
@@ -89,8 +110,8 @@ export async function action({ request, params }: Route.ActionArgs) {
   }
 }
 
-const input = "w-full rounded border border-border bg-page px-3 py-2 text-sm";
-const button = "inline-flex rounded border border-border bg-surface px-3 py-2 text-sm hover:bg-soft disabled:opacity-50";
+const input = adminInput;
+const button = adminButton;
 function localDateTime(value: unknown) {
   if (typeof value !== "string") return "";
   const instant = Date.parse(value);
@@ -123,15 +144,26 @@ export default function Catalogue({ loaderData: state, actionData }: Route.Compo
   const editing = editingChild ? child : selected;
   const editKind = editingChild ? "journey-item" : kind;
   const base = `/admin/${section}`;
-  const results = entries.filter((entry) => entry.kind === kind && !!entry.archived_at === archived &&
+  const [entryType, setEntryType] = useState("");
+  const results = entries.filter((entry) => entry.kind === kind && (!entryType || ("entryType" in entry.draft && entry.draft.entryType === entryType)) && !!entry.archived_at === archived &&
     `${entry.draft.title} ${entry.slug} ${entry.draft.description}`.toLowerCase().includes(query.toLowerCase()));
   const busy = useNavigation().state !== "idle";
+  const submit = useSubmit();
+  const [dragged, setDragged] = useState<string | null>(null);
+  const activeChildren = children.filter((row) => !row.archived_at);
+  function move(entry: Entry, target?: Entry) {
+    if (busy || !target || target.id === entry.id) return;
+    submit({ intent: "reorder", kind: "journey-item", id: entry.id, version: String(entry.version),
+      target: target.id }, { method: "post" });
+  }
   const showEditor = settings || !!selected || id === "new";
-  return <main className="h-full overflow-y-auto p-4 sm:p-6">
-    <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-      <h1 className="text-2xl font-semibold">{title}</h1>
-      {!settings && <Link className={button} to={base + "?id=new"}>New {kind}</Link>}
-    </div>
+  return <main className={adminPage}>
+    <PageHeading title={title} description={{
+      subjects: "Organize the main areas of knowledge.", topics: "Organize concepts within subjects.",
+      flow: "Pair short summaries with interactive explorations.", journeys: "Manage cinematic releases and their production lineup.",
+      library: "Edit contextual explanations and scientific terminology.", editions: "Schedule artwork and theme changes for Journey releases.",
+      settings: "Manage platform identity, languages and visibility.",
+    }[section]} actions={!settings && <Link className={adminPrimary} to={base + "?id=new"}>New {kind === "library" ? "entry" : kind === "flow" ? "Flow" : kind}</Link>} />
     {state.error && <p role="alert" className="rounded border border-border bg-surface p-4">{state.error}</p>}
     {!state.error && <div className={settings ? "max-w-3xl" : "grid gap-4 lg:grid-cols-[minmax(15rem,1fr)_minmax(0,2fr)]"}>
       {!settings && <aside className="self-start rounded border border-border bg-surface p-3">
@@ -143,12 +175,31 @@ export default function Catalogue({ loaderData: state, actionData }: Route.Compo
         <Link className="mb-3 inline-block text-sm text-accent" to={archived ? base : base + "?archived=1"}>
           {archived ? "Show active entries" : "Show archived entries"}
         </Link>
-        <ul className="max-h-[55vh] space-y-1 overflow-auto">
+        {kind === "library" && <label className="mb-3 block text-sm">Entry type
+          <select className={input} value={entryType} onChange={(e) => setEntryType(e.target.value)}>
+            <option value="">All types</option>
+            {["definition", "concept", "law", "formula", "term"].map((type) => <option key={type}>{type}</option>)}
+          </select>
+        </label>}
+        <ul className="max-h-[60vh] divide-y divide-border overflow-auto">
           {results.map((entry) => <li key={entry.id}>
             <Link className={`block rounded px-2 py-2 hover:bg-soft ${selected?.id === entry.id ? "bg-soft" : ""}`}
               to={`${base}?id=${entry.id}${archived ? "&archived=1" : ""}`}>
-              <span className="block truncate text-sm font-medium">{entry.draft.title}</span>
-              <span className="text-xs text-muted">{status(entry)} · {entry.slug}</span>
+              <div className="flex items-start gap-2">
+                {(kind === "subject" || kind === "topic") && <Avatar source={"avatar" in entry.draft ? entry.draft.avatar : undefined} title={entry.draft.title} />}
+                {"artwork" in entry.draft && artworkUrl(entry.draft.artwork) && <img alt="" loading="lazy"
+                  referrerPolicy="no-referrer" src={artworkUrl(entry.draft.artwork)} className="h-12 w-16 shrink-0 rounded-md bg-soft object-cover" />}
+                <div className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-semibold">{entry.draft.title}</span>
+                  <span className="block truncate text-xs text-muted">
+                    {"presentation" in entry.draft ? `${entry.draft.presentation} · ${entries.filter((row) => row.parent_id === entry.id && !row.archived_at).length} productions`
+                      : "entryType" in entry.draft ? entry.draft.entryType : entry.slug}
+                  </span>
+                  {"body" in entry.draft && <span className="line-clamp-2 text-xs text-muted">{entry.draft.body}</span>}
+                  {kind === "topic" && entry.parent_id && <span className="block text-xs text-muted">{topicPath(entry, entries)}</span>}
+                </div>
+                <Status tone={entry.published_id ? "positive" : "neutral"}>{status(entry)}</Status>
+              </div>
             </Link>
           </li>)}
         </ul>
@@ -164,15 +215,33 @@ export default function Catalogue({ loaderData: state, actionData }: Route.Compo
               {!selected.archived_at && <Link className={button} to={`${base}?id=${selected.id}&item=new`}>Attach production</Link>}
             </div>
             <ol className="mt-2 space-y-1">
-              {children.map((entry) => <li key={entry.id} className="flex flex-wrap items-center gap-2 text-sm">
-                <Link className={button} to={`${base}?id=${selected.id}&item=${entry.id}`}>
-                  {entry.position} · {entry.draft.title}
-                </Link><span className="text-muted">{status(entry)}</span>
-              </li>)}
+              {children.map((entry) => {
+                const index = activeChildren.findIndex((row) => row.id === entry.id);
+                return <li key={entry.id} className="flex flex-wrap items-center gap-2 rounded-md border border-border p-2 text-sm"
+                  draggable={!busy && index >= 0}
+                  onDragStart={(event) => { setDragged(entry.id); event.dataTransfer.setData("text/plain", entry.id); }}
+                  onDragEnd={() => setDragged(null)}
+                  onDragOver={(event) => { if (dragged && index >= 0) event.preventDefault(); }}
+                  onDrop={(event) => {
+                    event.preventDefault();
+                    const moving = activeChildren.find((row) => row.id === dragged);
+                    setDragged(null);
+                    if (moving && index >= 0) move(moving, entry);
+                  }}>
+                  <Link className="min-w-0 flex-1 break-words font-medium hover:underline" to={`${base}?id=${selected.id}&item=${entry.id}`}>{entry.draft.title}</Link>
+                  <Status tone={entry.published_id ? "positive" : "neutral"}>{status(entry)}</Status>
+                  {index >= 0 && <>
+                    <button type="button" className={button} disabled={busy || index === 0}
+                      aria-label={"Move " + entry.draft.title + " up"} onClick={() => move(entry, activeChildren[index - 1])}>Up</button>
+                    <button type="button" className={button} disabled={busy || index === activeChildren.length - 1}
+                      aria-label={"Move " + entry.draft.title + " down"} onClick={() => move(entry, activeChildren[index + 1])}>Down</button>
+                  </>}
+                </li>;
+              })}
             </ol>
             {!children.length && <p className="mt-2 text-sm text-muted">Attach a production to create this Journey’s first entry.</p>}
           </section>}
-          <Editor key={editing?.id ?? editKind} entry={editing} kind={editKind} entries={entries}
+          <Editor key={editing ? `${editing.id}:${editing.version}` : editKind} entry={editing} kind={editKind} entries={entries}
             productionOptions={state.productions} revisionOptions={state.revisions}
             parent={editingChild ? selected?.id : undefined} busy={busy} publishedVersion={state.publishedVersion}
             newPosition={editingChild ? Math.max(-1, ...children.map((row) => row.position)) + 1 : 0} />
@@ -189,7 +258,16 @@ function Editor({ entry, kind, entries, productionOptions, revisionOptions, pare
   revisionOptions: RevisionOption[]; parent?: string; busy: boolean; publishedVersion?: number; newPosition: number;
 }) {
   const defaults = (entry?.draft ?? {}) as Draft & Record<string, unknown>;
-  const [artwork, setArtwork] = useState(String(defaults.artwork ?? ""));
+  const [dirty, setDirty] = useState(false);
+  const [slug, setSlug] = useState(entry?.slug ?? "");
+  const [customSlug, setCustomSlug] = useState(!!entry);
+  const changed = () => setDirty(true);
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
   const [theme, setTheme] = useState({
     accent: String(defaults.accent ?? ""), page: String(defaults.page ?? ""), text: String(defaults.text ?? ""),
   });
@@ -200,7 +278,7 @@ function Editor({ entry, kind, entries, productionOptions, revisionOptions, pare
       ? <textarea className={input} name={name} rows={4} required={options.required} defaultValue={String(defaults[name] ?? options.fallback ?? "")} />
       : <input className={input} name={name} type={options.type ?? "text"} required={options.required}
         min={options.type === "number" ? 1 : undefined}
-        onChange={name === "artwork" ? (event) => setArtwork(event.target.value) : undefined}
+        onChange={name === "title" ? (event) => { if (!customSlug) setSlug(slugify(event.target.value)); } : undefined}
         defaultValue={options.type === "datetime-local" ? localDateTime(defaults[name]) : String(defaults[name] ?? options.fallback ?? "")} />}
     </label>;
   const flag = (label: string, name: string, initial = true) => <label className="flex items-center gap-2 text-sm">
@@ -213,10 +291,11 @@ function Editor({ entry, kind, entries, productionOptions, revisionOptions, pare
       {required && !initial && <option value="">Choose</option>}
       {options.map(([value, caption]) => <option key={value} value={value}>{caption}</option>)}
     </select></label>;
+
   const choices = (type: Kind): [string, string][] => live(type).map((item) => [item.id, item.draft.title]);
   const production = (label: string, name: string) => <ProductionSelect label={label} name={name}
     value={defaults[name] as ProductionLink | undefined} options={productionOptions} revisions={revisionOptions} />;
-  return <Form method="post" className="space-y-4 rounded border border-border bg-surface p-4"
+  return <Form method="post" onChange={(e) => { if (!(e.target instanceof HTMLInputElement && e.target.type === "search")) changed(); }} className={adminSurface + " space-y-4 p-4 sm:p-5"}
     onSubmit={(event) => {
       const intent = ((event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null)?.value;
       const prompt = intent === "archive" ? (kind === "journey-item" ? "Remove this production from the Journey?" : "Archive this entry?")
@@ -229,24 +308,30 @@ function Editor({ entry, kind, entries, productionOptions, revisionOptions, pare
     {parent && <input type="hidden" name="parent" value={parent} />}
     <div className="flex items-center justify-between">
       <h2 className="font-semibold">{entry ? entry.draft.title : kind === "settings" ? "Platform identity" : kind === "journey-item" ? "Attach production" : `New ${kind}`}</h2>
+      {dirty && <Status tone="warning">Unsaved changes</Status>}
       {entry && <span className="text-xs text-muted">{status(entry)} · Version {entry.version}</span>}
     </div>
     <fieldset disabled={busy || !!entry?.archived_at} className="space-y-3">
       {field(kind === "settings" ? "Platform name" : "Title", "title", { required: true, fallback: kind === "settings" ? "Wisnip" : "" })}
       {field(kind === "journey" ? "Synopsis" : "Description", "description", { multiline: true })}
       {kind !== "settings" && <div className="grid gap-3 sm:grid-cols-2">
-        <label className="text-sm">Slug <input className={input} name="slug" required pattern="[a-z0-9]+(-[a-z0-9]+)*" maxLength={100} defaultValue={entry?.slug} /></label>
+        <label className="text-sm">Slug <input className={input} name="slug" required pattern="[a-z0-9]+(-[a-z0-9]+)*" maxLength={100} value={slug} onChange={(event) => { setCustomSlug(true); setSlug(event.target.value); }} /></label>
         <label className="text-sm">Order <input className={input} name="position" type="number" min={0} defaultValue={entry?.position ?? newPosition} /></label>
       </div>}
-      {(taxonomy || kind === "topic") && select("Subject", "subject", choices("subject"), "", kind === "topic")}
-      {taxonomy && select("Topic", "topic", choices("topic"))}
-      {kind === "topic" && select("Parent topic", "parent", choices("topic"), entry?.parent_id ?? "")}
-      {(kind === "topic" || kind === "subject") && flag("Visible", "visible")}
+      {(taxonomy || kind === "topic") && <SearchSelect label="Subject" name="subject"
+        options={choices("subject")} initial={String(defaults.subject ?? "")} required={kind === "topic"} />}
+      {taxonomy && <SearchSelect label="Topic" name="topic" options={choices("topic")} initial={String(defaults.topic ?? "")} />}
+      {kind === "topic" && <SearchSelect label="Parent topic" name="parent" options={choices("topic")} initial={entry?.parent_id ?? ""} />}
+      {(kind === "topic" || kind === "subject") && <>
+        {flag("Visible", "visible")}<AvatarEditor initial={String(defaults.avatar ?? "")} changed={changed} />
+      </>}
       {["flow", "journey", "journey-item", "edition"].includes(kind) &&
-        field(kind === "journey" ? "Poster URL" : kind === "flow" ? "Thumbnail URL" : "Artwork URL", "artwork", { type: "url" })}
+        <ArtworkEditor label={kind === "journey" ? "Poster" : kind === "flow" ? "Thumbnail" : "Artwork"}
+          name="artwork" ratio={kind === "journey" ? "2 / 3" : "16 / 9"}
+          initial={String(defaults.artwork ?? "")} changed={changed} />}
       {kind === "flow" && <>{production("Summary production", "summary")}{production("Exploration production", "exploration")}</>}
       {kind === "journey" && <>
-        {field("Banner URL", "banner", { type: "url" })}
+        <ArtworkEditor label="Banner" name="banner" ratio="3 / 1" initial={String(defaults.banner ?? "")} changed={changed} />
         {select("Presentation", "presentation", [["movie", "Movie"], ["collection", "Movie collection"], ["episodic", "Episodic"]], "movie", true)}
       </>}
       {kind === "journey-item" && <>{production("Production", "production")}
@@ -272,28 +357,35 @@ function Editor({ entry, kind, entries, productionOptions, revisionOptions, pare
         {field("Activation time (IST)", "startsAt", { type: "datetime-local" })}
         {field("Expiration time (IST)", "endsAt", { type: "datetime-local" })}
         {flag("Enable edition", "active", false)}
-        {entry && "startsAt" in entry.draft && <p className="text-sm text-muted">{editionActive(entry.draft, Date.now()) ? "Active under saved schedule" : "Inactive under saved schedule"}</p>}
+        {entry && "startsAt" in entry.draft && <Status tone={editionActive(entry.draft, Date.now()) ? "positive" : "neutral"}>
+          {editionActive(entry.draft, Date.now()) ? "Active schedule" : !entry.draft.active ? "Disabled"
+            : entry.draft.endsAt && Date.parse(entry.draft.endsAt) <= Date.now() ? "Expired" : "Upcoming"}
+        </Status>}
         <div className="grid grid-cols-3 gap-2">{(["accent", "page", "text"] as const).map((token) => <label key={token} className="text-sm capitalize">
-          {token} <input className={input} name={token} pattern="#[0-9A-Fa-f]{6}" placeholder="#000000" value={theme[token]}
+          {token} <input type="color" aria-label={token + " color"} className="ml-2 align-middle" value={/^#[0-9a-f]{6}$/i.test(theme[token]) ? theme[token] : "#000000"}
+            onChange={(event) => setTheme({ ...theme, [token]: event.target.value })} />
+          <input className={input} name={token} pattern="#[0-9A-Fa-f]{6}" placeholder="#000000" value={theme[token]}
             onChange={(event) => setTheme({ ...theme, [token]: event.target.value })} />
         </label>)}</div>
         <div className="rounded border border-border p-3" style={{ background: theme.page || "var(--page)", color: theme.text || "var(--text)" }}>
           <p className="font-medium" style={{ color: theme.accent || "var(--accent)" }}>Edition preview</p>
           <p>{entry?.draft.title ?? "Wisnip"}</p>
-          {/^https:\/\//i.test(artwork) && <img src={artwork} referrerPolicy="no-referrer"
-            alt="Edition promotional artwork" className="mt-2 max-h-36 max-w-full rounded object-contain" />}
+
         </div>
       </>}
       {kind === "settings" && <>
-        {field("Default language", "defaultLanguage", { required: true, fallback: "en" })}
-        {field("Supported language codes, comma-separated", "languages", { required: true, fallback: "en" })}
-        {flag("Platform visible", "visible")}{flag("Enable release editions", "editionsEnabled")}
+        <Languages initial={(defaults.languages as string[] | undefined) ?? ["en"]}
+          defaultLanguage={String(defaults.defaultLanguage ?? "en")} />
+        <section className="space-y-2 border-t border-border pt-3">
+          <h3 className="text-sm font-semibold">Visibility and release editions</h3>
+          {flag("Platform visible", "visible")}{flag("Enable release editions", "editionsEnabled")}
+        </section>
       </>}
-      <button className={button} name="intent" value="save">{busy ? "Saving…" : "Save draft"}</button>
+      <button className={adminPrimary} name="intent" value="save">{busy ? "Saving…" : "Save draft"}</button>
     </fieldset>
     {entry && <div className="flex flex-wrap gap-2 border-t border-border pt-3">
       {entry.archived_at ? <button className={button} disabled={busy} formNoValidate name="intent" value="restore">Restore</button> : <>
-        <button className={button} disabled={busy} formNoValidate name="intent" value="publish">{entry.published_id ? "Publish saved update" : "Publish saved draft"}</button>
+        <button className={button} disabled={busy || dirty} formNoValidate name="intent" value="publish">{entry.published_id ? "Publish saved update" : "Publish saved draft"}</button>
         {entry.published_id && <button className={button} disabled={busy} formNoValidate name="intent" value="unpublish">Unpublish</button>}
         <button className={button} disabled={busy} formNoValidate name="intent" value="archive">{kind === "journey-item" ? "Remove association" : "Archive"}</button>
       </>}
@@ -306,13 +398,18 @@ function ProductionSelect({ name, label, value, options, revisions }: {
 }) {
   const original = value ? `${value.productionId}|${value.revisionId ?? ""}` : "";
   const [selected, setSelected] = useState(original);
+  const [query, setQuery] = useState("");
+  const visible = options.filter((option) => option.title.toLowerCase().includes(query.toLowerCase()) || selected.startsWith(option.id + "|"));
   const [id, revision] = selected.split("|");
   return <div className="flex flex-wrap items-end gap-2">
+    <label className="w-full text-sm">Find {label.toLowerCase()}
+      <input type="search" className={input} value={query} onChange={(event) => setQuery(event.target.value)} />
+    </label>
     <label className="min-w-0 flex-1 text-sm">{label}
       <select className={input} name={name} value={selected} onChange={(event) => setSelected(event.target.value)}>
         <option value="">None</option>
         {!!value && !options.some((option) => option.id === value.productionId) && <option value={original}>Archived production</option>}
-        {options.map((option) => <optgroup key={option.id} label={option.title}>
+        {visible.map((option) => <optgroup key={option.id} label={option.title}>
           <option value={option.id + "|"}>{option.title} · Studio draft</option>
           {revisions.filter((item) => item.production_id === option.id).map((item) =>
             <option key={item.id} value={`${option.id}|${item.id}`}>{option.title} · {item.label ?? `Version ${item.version}`}</option>)}
@@ -321,5 +418,52 @@ function ProductionSelect({ name, label, value, options, revisions }: {
     </label>
     {id && <Link className={button} target="_blank" rel="noopener" to={revision
       ? `/admin/catalogue-preview?production=${id}&revision=${revision}` : `/admin/studio?id=${id}`}>Preview</Link>}
+    {id && <Link className={button} target="_blank" rel="noopener" to={`/admin/studio?id=${id}`}>Open Studio</Link>}
+  </div>;
+}
+
+function Languages({ initial, defaultLanguage }: { initial: string[]; defaultLanguage: string }) {
+  const labels: Record<string, string> = { en: "English", "hi-Latn": "Hindi in Roman script (Hinglish)" };
+  const choices = [...new Set(["en", "hi-Latn", ...initial])];
+  const [enabled, setEnabled] = useState(initial);
+  const [primary, setPrimary] = useState(defaultLanguage);
+  return <fieldset className="space-y-2 border-t border-border pt-3">
+    <legend className="text-sm font-semibold">Languages</legend>
+    {choices.map((code) => <label className="flex items-center gap-2 text-sm" key={code}>
+      <input type="checkbox" name="languages" value={code} checked={enabled.includes(code)}
+        onChange={(event) => {
+          const next = event.target.checked ? [...enabled, code] : enabled.filter((item) => item !== code);
+          setEnabled(next);
+          if (!next.includes(primary)) setPrimary(next[0] ?? "");
+        }} />{labels[code] ?? code}
+    </label>)}
+    <label className="block text-sm">Default language
+      <select className={input} name="defaultLanguage" required value={primary} onChange={(event) => setPrimary(event.target.value)}>
+        {!enabled.length && <option value="">Select a supported language</option>}
+        {enabled.map((code) => <option key={code} value={code}>{labels[code] ?? code}</option>)}
+      </select>
+    </label>
+    <p className="text-xs text-muted">Scientific terminology stays in English across localizations.</p>
+  </fieldset>;
+}
+
+
+function SearchSelect({ label, name, options, initial, required }: {
+  label: string; name: string; options: [string, string][]; initial: string; required?: boolean;
+}) {
+  const [selected, setSelected] = useState(initial);
+  const [query, setQuery] = useState("");
+  const visible = options.filter(([id, caption]) => id === selected || caption.toLowerCase().includes(query.trim().toLowerCase()));
+  return <div className="grid gap-2 sm:grid-cols-2">
+    <label className="text-sm">Find {label.toLowerCase()}
+      <input type="search" className={input} value={query} onChange={(event) => setQuery(event.target.value)} />
+    </label>
+    <label className="text-sm">{label}
+      <select className={input} name={name} required={required} value={selected} onChange={(event) => setSelected(event.target.value)}>
+        <option value="">{required ? "Choose" : "None"}</option>
+        {selected && !options.some(([id]) => id === selected) && <option value={selected}>Unavailable selection</option>}
+        {visible.map(([id, caption]) => <option key={id} value={id}>{caption}</option>)}
+      </select>
+    </label>
   </div>;
 }

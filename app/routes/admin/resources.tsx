@@ -1,3 +1,4 @@
+import { adminButton, adminPrimary, EmptyState } from "../../components/admin/management-ui";
 import { ResourceRegistry } from "../../resources/registry";
 import { MediaUpload } from "../../components/admin/media-upload";
 import { MEDIA_BUCKET } from "../../resources/media.server";
@@ -103,15 +104,14 @@ export async function action({ request }: Route.ActionArgs) {
     );
   }
 }
-const btn =
-  "rounded border border-border px-3 py-2 text-sm hover:bg-soft disabled:opacity-40";
+const btn = adminButton;
 export default function Resources({
   loaderData,
   actionData,
 }: Route.ComponentProps) {
   const [search, setSearch] = useState("");
   const [archived, setArchived] = useState(false);
-  const [kind, setKind] = useState<Resource["kind"]>("object");
+  const [kind, setKind] = useState<Resource["kind"] | "">("");
   const [draft, setDraft] = useState("");
   const [savedText, setSavedText] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
@@ -167,7 +167,7 @@ export default function Resources({
     setSavedText("");
     setDraft(
       JSON.stringify(
-        createResource("Untitled resource", kind, { type: "data", data: {} }),
+        createResource("Untitled resource", kind || "object", { type: "data", data: {} }),
         null,
         2,
       ),
@@ -241,7 +241,8 @@ export default function Resources({
             <button
               type="button"
               key={m}
-              className={btn + (mode === m ? " bg-soft" : "")}
+              className={btn + (mode === m ? " bg-soft ring-1 ring-accent" : "")}
+              aria-pressed={mode === m}
               onClick={() => setMode(m)}
             >
               {m}
@@ -298,7 +299,7 @@ export default function Resources({
           </button>}
           <button
             name="intent" value={base ? "revise" : "create"}
-            className={btn + " bg-soft font-semibold"}
+            className={adminPrimary}
             disabled={!valid || busy || scopedDraft !== null || componentPending || loaderData.archivedIds.includes(identity)}
           >
             {busy ? "Saving…" : base ? "Save revision" : "Create resource"}
@@ -329,7 +330,7 @@ export default function Resources({
         )}
         <div className="flex flex-1 min-h-0 min-w-0 gap-2 overflow-hidden">
           {library && (
-            <aside className="flex w-52 shrink-0 flex-col gap-2 overflow-auto rounded border border-border p-2">
+            <aside className="flex w-[clamp(10rem,17vw,13rem)] shrink-0 flex-col gap-2 overflow-auto rounded border border-border p-2">
               <input
                 className="w-full rounded border border-border bg-page p-2 text-sm"
                 placeholder="Search resources"
@@ -341,6 +342,7 @@ export default function Resources({
                 value={kind}
                 onChange={(e) => setKind(e.target.value as Resource["kind"])}
               >
+                <option value="">All categories</option>
                 {RESOURCE_KINDS.map((k) => (
                   <option key={k}>{k}</option>
                 ))}
@@ -375,7 +377,7 @@ export default function Resources({
               }} />
               {latest
                 .filter((r) =>
-                  r.kind === kind && loaderData.archivedIds.includes(r.id) === archived && `${r.name} ${r.kind}`
+                  (kind === "" || r.kind === kind) && loaderData.archivedIds.includes(r.id) === archived && `${r.name} ${r.kind}`
                     .toLowerCase()
                     .includes(search.toLowerCase()),
                 )
@@ -479,9 +481,7 @@ export default function Resources({
                   } : undefined}
                 />
               ) : (
-                <p className="p-4 text-sm text-muted">
-                  Create or import valid resource JSON to preview.
-                </p>
+                <EmptyState title="Resource preview">Create a resource or import valid resource JSON to preview it.</EmptyState>
               )}
             </section>
           </div>

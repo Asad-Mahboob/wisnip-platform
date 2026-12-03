@@ -19,6 +19,7 @@ export default [
     route("model-test", "routes/admin/model-test.tsx"),
     route("productions", "routes/admin/productions.tsx"),
     route("resources", "routes/admin/resources.tsx"),
+    route("catalogue-artwork", "routes/admin/catalogue-artwork.ts"),
     route("catalogue-preview", "routes/admin/catalogue-preview.tsx"),
     route(":section", "routes/admin/catalogue.tsx"),
   ]),

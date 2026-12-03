@@ -1,3 +1,4 @@
+import { adminPage, adminSurface, PageHeading, Status } from "../../components/admin/management-ui";
 import { data, Link } from "react-router";
 import type { Route } from "./+types/index";
 import { requireAdmin } from "../../lib/admin.server";
@@ -31,16 +32,16 @@ export default function AdminDashboard({ loaderData }: Route.ComponentProps) {
   ] as const;
   const content = entries.filter((row) => ["flow", "journey", "journey-item", "library"].includes(row.kind));
   const latest = [...entries].sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, 8);
-  return <main className="h-full overflow-y-auto p-4 sm:p-6">
-    <h1 className="mb-4 text-2xl font-semibold">Dashboard</h1>
+  return <main className={adminPage}>
+    <PageHeading title="Dashboard" description="Review your catalogue and jump back into your work." />
     {catalogueError && <p role="alert" className="mb-4 rounded border border-border p-3">{catalogueError}</p>}
     <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-      {cards.map(([label, to, total]) => <Link key={to} to={to} className="rounded-lg border border-border bg-surface p-3 hover:bg-soft">
+      {cards.map(([label, to, total]) => <Link key={to} to={to} className={adminSurface + " block p-4 hover:bg-soft focus-visible:outline-2 focus-visible:outline-accent"}>
         <div className="text-sm text-muted">{label}</div>
         <div className="mt-1 text-2xl font-semibold">{total ?? "—"}</div>
       </Link>)}
     </div>
-    <div className="my-4 flex flex-wrap gap-2">
+    <div className="my-5 flex flex-wrap gap-2">
       {[["New subject", "/admin/subjects?id=new"], ["New topic", "/admin/topics?id=new"], ["New Flow", "/admin/flow?id=new"],
         ["New Journey", "/admin/journeys?id=new"], ["New library entry", "/admin/library?id=new"], ["Manage productions", "/admin/productions"]]
         .map(([label, to]) => <Link key={to} className="rounded border border-border bg-surface px-3 py-2 text-sm hover:bg-soft" to={to}>{label}</Link>)}

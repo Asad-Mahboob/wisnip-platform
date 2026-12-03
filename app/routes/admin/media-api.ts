@@ -13,9 +13,12 @@ export async function action({ request }: Route.ActionArgs) {
   try {
     const filename = new URL(request.url).searchParams.get("filename") ?? "";
     if (!filename || filename.length > 255) throw new Error("Invalid file name.");
-    const bytes = await readBoundedUpload(request, 64 * 1024 * 1024);
+    const artwork = new URL(request.url).searchParams.get("use") === "artwork";
+    const bytes = await readBoundedUpload(request, (artwork ? 12 : 64) * 1024 * 1024);
     const { format, mimeType, category } = inspectBinaryAsset(filename,
       request.headers.get("content-type") ?? "", bytes);
+    if (artwork && !["image/jpeg", "image/png", "image/webp"].includes(mimeType))
+      throw new Error("Choose a PNG, JPEG or WebP image.");
     const checksum = createHash("sha256").update(bytes).digest("hex");
     const path = checksum + "." + format;
     const storage = supabase.storage.from(MEDIA_BUCKET);

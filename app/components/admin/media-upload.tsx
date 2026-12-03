@@ -1,27 +1,29 @@
 import { useRef, useState, useEffect } from "react";
 import type { AssetResourceSource } from "../../resources";
 
-export function MediaUpload({ onUploaded, disabled }: {
+export function MediaUpload({ onUploaded, disabled, artwork = false }: {
   onUploaded: (source: AssetResourceSource, category: string, name: string) => void;
   disabled: boolean;
+  artwork?: boolean;
 }) {
   const active = useRef<XMLHttpRequest | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
   const [status, setStatus] = useState("");
   useEffect(() => () => active.current?.abort(), []);
   return <div className="space-y-1 rounded border border-border p-2 text-xs">
-    <label className="block">Upload asset <input className="w-full" type="file"
-      accept=".glb,.png,.jpg,.jpeg,.webp,.ktx2,.wav,.mp3,.ogg,.woff2,.ttf,.mp4"
+    <label className="block">{artwork ? "Upload image" : "Upload asset"} <input className="w-full" type="file"
+      accept={artwork ? ".png,.jpg,.jpeg,.webp" : ".glb,.png,.jpg,.jpeg,.webp,.ktx2,.wav,.mp3,.ogg,.woff2,.ttf,.mp4"}
       disabled={disabled || progress !== null} onChange={(event) => {
         const file = event.target.files?.[0];
         event.target.value = "";
         if (!file) return;
-        if (file.size > 64 * 1024 * 1024) { setStatus("Choose a file of 64 MiB or less."); return; }
+        const limit = artwork ? 12 : 64;
+        if (file.size > limit * 1024 * 1024) { setStatus(`Choose a file of ${limit} MiB or less.`); return; }
         const request = new XMLHttpRequest();
         active.current = request;
         setStatus("Uploading…");
         setProgress(0);
-        request.open("POST", "/admin/media-api?" + new URLSearchParams({ filename: file.name }));
+        request.open("POST", "/admin/media-api?" + new URLSearchParams({ filename: file.name, ...(artwork ? { use: "artwork" } : {}) }));
         request.responseType = "json";
         request.setRequestHeader("Content-Type", file.type || "application/octet-stream");
         request.upload.onprogress = (upload) => {
@@ -30,7 +32,7 @@ export function MediaUpload({ onUploaded, disabled }: {
         request.onload = () => {
           if (request.status >= 200 && request.status < 300 && request.response?.source) {
             onUploaded(request.response.source, request.response.category, file.name);
-            setStatus("Uploaded. Save to create an immutable resource revision.");
+            setStatus(artwork ? "Uploaded. Save the draft to use this image." : "Uploaded. Save to create an immutable resource revision.");
           } else setStatus(request.response?.error ?? "Unable to upload the file.");
         };
         request.onerror = () => setStatus("Upload connection failed.");
@@ -39,7 +41,7 @@ export function MediaUpload({ onUploaded, disabled }: {
         request.send(file);
       }} /></label>
     {progress !== null && <div className="flex items-center gap-1">
-      <progress value={progress} max={1} /><button type="button" onClick={() => active.current?.abort()}>Cancel</button>
+      <progress aria-label="Upload progress" value={progress} max={1} /><button type="button" onClick={() => active.current?.abort()}>Cancel</button>
     </div>}
     {status && <p role="status">{status}</p>}
   </div>;

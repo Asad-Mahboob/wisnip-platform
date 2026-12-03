@@ -80,17 +80,18 @@ export const adminNavigation = [
 
 type AdminSidebarProps = {
   collapsed: boolean;
+  management?: boolean;
   onClose?: () => void;
 };
 
-export function AdminSidebar({ collapsed, onClose }: AdminSidebarProps) {
+export function AdminSidebar({ collapsed, onClose, management }: AdminSidebarProps) {
   return (
     <aside
       className={`
         flex h-full shrink-0 flex-col
         border-r border-border bg-surface
         transition-[width] duration-200
-        ${collapsed ? "w-[72px]" : "w-[248px]"}
+        ${collapsed ? "w-[72px]" : management ? "w-[220px]" : "w-[248px]"}
       `}
     >
       {/* Branding */}
@@ -139,7 +140,7 @@ export function AdminSidebar({ collapsed, onClose }: AdminSidebarProps) {
       {/* Navigation */}
       <nav
         aria-label="Administration navigation"
-        className="flex-1 space-y-6 overflow-y-auto px-3 py-5"
+        className={management ? "flex-1 space-y-5 overflow-y-auto px-3 py-4" : "flex-1 space-y-6 overflow-y-auto px-3 py-5"}
       >
         {adminNavigation.map((group) => (
           <div key={group.label}>
@@ -154,7 +155,7 @@ export function AdminSidebar({ collapsed, onClose }: AdminSidebarProps) {
                 const Icon = item.icon;
 
                 const baseClass = `
-                  flex h-10 items-center gap-3
+                  flex ${management ? "h-9" : "h-10"} items-center gap-3
                   rounded-lg text-sm font-medium
                   transition-colors
                   ${collapsed ? "justify-center" : "px-3"}

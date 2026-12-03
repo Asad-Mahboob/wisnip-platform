@@ -1,3 +1,4 @@
+import { artworkSchema as artwork } from "./artwork";
 import { z } from "zod";
 
 export const sections = {
@@ -15,15 +16,13 @@ export const kinds = ["subject", "topic", "flow", "journey", "journey-item", "li
 export type Kind = typeof kinds[number];
 const link = z.strictObject({ productionId: z.uuid(), revisionId: z.uuid().nullable() });
 export type ProductionLink = z.infer<typeof link>;
-const artwork = z.string().max(2048).refine((value) => !value || /^https:\/\//i.test(value),
-  "Use an HTTPS artwork URL.");
 const datetime = z.iso.datetime().nullable();
 const common = { title: z.string().trim().min(1).max(180), description: z.string().trim().max(10_000) };
 const taxonomy = { subject: z.uuid().nullable(), topic: z.uuid().nullable() };
 const hex = z.string().regex(/^#[0-9a-f]{6}$/i).or(z.literal(""));
 export const drafts = {
-  subject: z.strictObject({ ...common, visible: z.boolean() }),
-  topic: z.strictObject({ ...common, subject: z.uuid(), visible: z.boolean() }),
+  subject: z.strictObject({ ...common, visible: z.boolean(), avatar: z.string().max(80_000).optional() }),
+  topic: z.strictObject({ ...common, subject: z.uuid(), visible: z.boolean(), avatar: z.string().max(80_000).optional() }),
   flow: z.strictObject({ ...common, ...taxonomy, artwork, summary: link.nullable(), exploration: link.nullable() }),
   journey: z.strictObject({ ...common, ...taxonomy, artwork, banner: artwork,
     presentation: z.enum(["movie", "collection", "episodic"]), trailer: link.nullable(), releaseAt: datetime }),

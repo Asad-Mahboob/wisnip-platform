@@ -89,6 +89,7 @@ export default function AdminLayout({ loaderData }: Route.ComponentProps) {
           location.pathname.startsWith(`${item.to}/`),
     );
 
+  const management = currentPage !== undefined;
   const title = currentPage?.label || "Administration";
 
   return (
@@ -100,7 +101,7 @@ export default function AdminLayout({ loaderData }: Route.ComponentProps) {
     >
       {/* Desktop sidebar */}
       <div className="hidden h-full shrink-0 md:block">
-        <AdminSidebar collapsed={collapsed} />
+        <AdminSidebar collapsed={collapsed} management={management} />
       </div>
 
       {/* Mobile sidebar */}
@@ -116,6 +117,7 @@ export default function AdminLayout({ loaderData }: Route.ComponentProps) {
           <div className="relative h-full w-fit shadow-xl">
             <AdminSidebar
               collapsed={false}
+              management={management}
               onClose={() => setMobileOpen(false)}
             />
           </div>
@@ -126,6 +128,7 @@ export default function AdminLayout({ loaderData }: Route.ComponentProps) {
       <div className="flex min-w-0 flex-1 flex-col">
         <AdminHeader
           title={title}
+          management={management}
           email={loaderData.email}
           role={loaderData.role}
           onToggleSidebar={() => setCollapsed((current) => !current)}

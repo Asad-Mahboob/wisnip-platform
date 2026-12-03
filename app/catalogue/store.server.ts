@@ -1,3 +1,6 @@
+import { sanitizeAvatar } from "./avatar";
+import { artworkFields } from "./artwork";
+import { MEDIA_BUCKET } from "../resources/media.server";
 import { narrationKey, narrationSettings } from "../runtime/audio/narration/prepared";
 import { sceneFingerprint } from "../production/prerender";
 import { z } from "zod";
@@ -43,8 +46,8 @@ export function readForm(kind: Kind, form: FormData) {
   const taxonomy = { subject: nullable("subject"), topic: nullable("topic") };
   let draft: unknown;
   switch (kind) {
-    case "subject": draft = { ...common, visible: flag("visible") }; break;
-    case "topic": draft = { ...common, subject: value("subject"), visible: flag("visible") }; break;
+    case "subject": draft = { ...common, visible: flag("visible"), avatar: sanitizeAvatar(value("avatar")) }; break;
+    case "topic": draft = { ...common, subject: value("subject"), visible: flag("visible"), avatar: sanitizeAvatar(value("avatar")) }; break;
     case "flow": draft = { ...common, ...taxonomy, artwork: value("artwork"), summary: link("summary"), exploration: link("exploration") }; break;
     case "journey": draft = { ...common, ...taxonomy, artwork: value("artwork"), banner: value("banner"),
       trailer: link("trailer"), releaseAt: date("releaseAt"), presentation: value("presentation") }; break;
@@ -55,7 +58,7 @@ export function readForm(kind: Kind, form: FormData) {
     case "edition": draft = { ...common, journey: value("journey"), artwork: value("artwork"), accent: value("accent"),
       page: value("page"), text: value("text"), startsAt: date("startsAt"), endsAt: date("endsAt"), active: flag("active") }; break;
     case "settings": draft = { ...common, defaultLanguage: value("defaultLanguage"),
-      languages: [...new Set(value("languages").split(",").map((language) => language.trim()).filter(Boolean))],
+      languages: [...new Set(form.getAll("languages").flatMap((item) => String(item).split(",")).map((language) => language.trim()).filter(Boolean))],
       visible: flag("visible"), editionsEnabled: flag("editionsEnabled") }; break;
   }
   const parsed = drafts[kind].parse(draft);
@@ -105,8 +108,18 @@ export function validateRelationships(current: Pick<Entry, "kind" | "draft" | "p
     throw new Error("The default language must be in the supported languages list.");
 }
 
+export async function validateArtwork(db: Database, draft: Draft) {
+  for (const field of artworkFields) {
+    const value = field in draft ? (draft as Partial<Record<typeof field, string>>)[field] : undefined;
+    if (!value?.startsWith("storage:")) continue;
+    const { data, error } = await db.storage.from(MEDIA_BUCKET).exists(value.slice(8));
+    if (error || !data) throw new Error("Uploaded artwork is unavailable. Upload it again before saving.");
+  }
+}
+
 export async function publicationManifest(db: Database, entry: Entry, entries: Entry[]) {
   validateRelationships(entry, entries);
+  await validateArtwork(db, entry.draft);
   if ("summary" in entry.draft && (!entry.draft.summary || !entry.draft.exploration))
     throw new Error("Attach both the Flow summary and exploration before publishing.");
   if ("production" in entry.draft && !entry.draft.production)
