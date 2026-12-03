@@ -1,0 +1,20 @@
+import { describe,it,expect } from 'vitest';
+import { createProduction,createVisual } from '../app/production/create';
+import { StudioDocument,addScene,removeScene,duplicateScene,renameProduction,addVisual,updateScene } from '../app/studio';
+const setup=()=>new StudioDocument(createProduction('Original'));
+describe('StudioDocument',()=>{
+ it('isolates snapshots',()=>{const d=setup();d.getSnapshot().production.title='Changed';expect(d.getSnapshot().production.title).toBe('Original');});
+ it('rejects invalid initial data',()=>{expect(()=>new StudioDocument({})).toThrow();});
+ it('applies valid JSON',()=>{const d=setup();const p=d.getSnapshot().production;p.title='JSON';d.setDraft(JSON.stringify(p));expect(d.applyDraft().success).toBe(true);expect(d.getSnapshot().production.title).toBe('JSON');});
+ it('preserves valid production on invalid JSON',()=>{const d=setup();d.setDraft('{');expect(d.applyDraft().success).toBe(false);expect(d.getSnapshot().production.title).toBe('Original');expect(d.getSnapshot().pending).toBe(true);});
+ it('blocks commands with pending draft',()=>{const d=setup();d.setDraft('{');expect(d.edit(renameProduction('New')).success).toBe(false);d.discardDraft();expect(d.edit(renameProduction('New')).success).toBe(true);});
+ it('undoes and redoes edits',()=>{const d=setup();d.edit(renameProduction('New'));expect(d.undo()).toBe(true);expect(d.getSnapshot().production.title).toBe('Original');expect(d.redo()).toBe(true);expect(d.getSnapshot().production.title).toBe('New');});
+ it('clears redo after a new edit',()=>{const d=setup();d.edit(renameProduction('A'));d.undo();d.edit(renameProduction('B'));expect(d.redo()).toBe(false);});
+ it('rejects removing the final scene',()=>{const d=setup();expect(d.edit(removeScene(d.getSnapshot().production.scenes[0].id)).success).toBe(false);});
+ it('adds scenes',()=>{const d=setup();expect(d.edit(addScene('Second',90)).success).toBe(true);expect(d.getSnapshot().production.scenes).toHaveLength(2);});
+ it('duplicates nested visual identities',()=>{const d=setup();const id=d.getSnapshot().production.scenes[0].id;const v=createVisual('Parent',90);v.children.push(createVisual('Child',30));d.edit(addVisual(id,v));expect(d.edit(duplicateScene(id)).success).toBe(true);const [a,b]=d.getSnapshot().production.scenes;expect(a.visuals[0].children[0].id).not.toBe(b.visuals[0].children[0].id);});
+ it('rejects invalid timing atomically',()=>{const d=setup();const id=d.getSnapshot().production.scenes[0].id;d.edit(addVisual(id,createVisual('Visual',90)));expect(d.edit(updateScene(id,{durationInFrames:30})).success).toBe(false);expect(d.getSnapshot().production.scenes[0].durationInFrames).toBe(300);});
+ it('bounds history',()=>{const d=new StudioDocument(createProduction(),1);d.edit(renameProduction('A'));d.edit(renameProduction('B'));expect(d.undo()).toBe(true);expect(d.undo()).toBe(false);});
+ it('tracks saved revision',()=>{const d=setup();d.edit(renameProduction('A'));expect(d.markSaved(0)).toBe(false);expect(d.markSaved(d.getSnapshot().revision)).toBe(true);expect(d.getSnapshot().dirty).toBe(false);});
+ it('notifies and unsubscribes',()=>{const d=setup();let n=0;const off=d.subscribe(()=>n++);d.edit(renameProduction('A'));off();d.undo();expect(n).toBe(1);});
+});

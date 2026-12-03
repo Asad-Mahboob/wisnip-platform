@@ -1,0 +1,1178 @@
+
+========== app/runtime/audio/narration/types.ts ==========
+
+export type NarrationRequest = {
+  id: string;
+  text: string;
+  voice: string;
+  language: "en";
+  speed: number;
+};
+
+export type NarrationResult = {
+  id: string;
+  samples: Float32Array;
+  sampleRate: number;
+  duration: number;
+  generationTimeMs: number;
+};
+
+export type NarrationStatus =
+  | "idle"
+  | "loading"
+  | "ready"
+  | "generating"
+  | "error"
+  | "disposed";
+
+export type NarrationWorkerRequest =
+  | {
+      type: "initialize";
+    }
+  | {
+      type: "generate";
+      request: NarrationRequest;
+    };
+
+export type NarrationWorkerResponse =
+  | {
+      type: "status";
+      status: NarrationStatus;
+    }
+  | {
+      type: "progress";
+      progress: number;
+      file?: string;
+    }
+  | {
+      type: "result";
+      result: NarrationResult;
+    }
+  | {
+      type: "error";
+      id?: string;
+      message: string;
+    };
+
+
+========== app/runtime/audio/narration/kokoro.worker.ts ==========
+
+import { KokoroTTS } from "kokoro-js";
+
+import type {
+  NarrationRequest,
+  NarrationWorkerRequest,
+  NarrationWorkerResponse,
+} from "./types";
+
+import { isSupportedVoice } from "./voices";
+
+const MODEL_ID = "onnx-community/Kokoro-82M-v1.0-ONNX";
+
+const worker = self as unknown as {
+  postMessage(
+    message: NarrationWorkerResponse,
+    transfer?: Transferable[],
+  ): void;
+
+  onmessage: ((event: MessageEvent<NarrationWorkerRequest>) => void) | null;
+};
+
+let model: KokoroTTS | null = null;
+
+let initialization: Promise<KokoroTTS> | null = null;
+
+let generating = false;
+
+function send(message: NarrationWorkerResponse, transfer?: Transferable[]) {
+  worker.postMessage(message, transfer);
+}
+
+async function initialize(): Promise<KokoroTTS> {
+  if (model) return model;
+
+  if (initialization) return initialization;
+
+  send({
+    type: "status",
+    status: "loading",
+  });
+
+  initialization = KokoroTTS.from_pretrained(MODEL_ID, {
+    dtype: "q8",
+    device: "wasm",
+
+    progress_callback: (event) => {
+      if (event.status === "progress" && "progress" in event) {
+        send({
+          type: "progress",
+          progress: event.progress,
+          file: "file" in event ? String(event.file) : undefined,
+        });
+      }
+    },
+  })
+    .then((instance) => {
+      model = instance;
+
+      send({
+        type: "status",
+        status: "ready",
+      });
+
+      return instance;
+    })
+    .finally(() => {
+      initialization = null;
+    });
+
+  return initialization;
+}
+
+function validateRequest(request: NarrationRequest): void {
+  if (!request.text.trim()) {
+    throw new Error("Narration text cannot be empty.");
+  }
+
+  if (request.text.length > 5000) {
+    throw new Error("Narration text exceeds 5000 characters.");
+  }
+
+  if (request.language !== "en") {
+    throw new Error("Only English narration is currently supported.");
+  }
+
+  if (!isSupportedVoice(request.voice)) {
+    throw new Error(`Unsupported voice: ${request.voice}`);
+  }
+
+  if (
+    !Number.isFinite(request.speed) ||
+    request.speed < 0.5 ||
+    request.speed > 2
+  ) {
+    throw new Error("Speech speed must be between 0.5 and 2.");
+  }
+}
+
+async function generate(request: NarrationRequest): Promise<void> {
+  if (generating) {
+    throw new Error("Narration generation is already in progress.");
+  }
+
+  validateRequest(request);
+
+  generating = true;
+
+  try {
+    const tts = await initialize();
+
+    send({
+      type: "status",
+      status: "generating",
+    });
+
+    const startedAt = performance.now();
+
+    const audio = await tts.generate(request.text, {
+      voice: request.voice as Parameters<
+        KokoroTTS["generate"]
+      >[1] extends infer Options
+        ? NonNullable<Options> extends {
+            voice?: infer Voice;
+          }
+          ? Voice
+          : never
+        : never,
+
+      speed: request.speed,
+    });
+
+    const samples = new Float32Array(audio.audio);
+
+    const sampleRate = audio.sampling_rate;
+
+    const duration = samples.length / sampleRate;
+
+    send(
+      {
+        type: "result",
+        result: {
+          id: request.id,
+          samples,
+          sampleRate,
+          duration,
+          generationTimeMs: performance.now() - startedAt,
+        },
+      },
+      [samples.buffer],
+    );
+
+    send({
+      type: "status",
+      status: "ready",
+    });
+  } finally {
+    generating = false;
+  }
+}
+
+worker.onmessage = async (event) => {
+  const message = event.data;
+
+  try {
+    switch (message.type) {
+      case "initialize":
+        await initialize();
+        break;
+
+      case "generate":
+        await generate(message.request);
+        break;
+    }
+  } catch (error) {
+    send({
+      type: "error",
+      id: message.type === "generate" ? message.request.id : undefined,
+
+      message: error instanceof Error ? error.message : String(error),
+    });
+
+    send({
+      type: "status",
+      status: "error",
+    });
+  }
+};
+
+
+========== app/runtime/audio/narration/generator.ts ==========
+
+import type {
+  NarrationRequest,
+  NarrationResult,
+  NarrationStatus,
+  NarrationWorkerRequest,
+  NarrationWorkerResponse,
+} from "./types";
+
+import { isVoiceCompatible } from "./voices";
+
+export type NarrationSnapshot = {
+  status: NarrationStatus;
+  progress: number;
+  file: string | null;
+  error: string | null;
+};
+
+type PendingGeneration = {
+  id: string;
+  resolve: (result: NarrationResult) => void;
+  reject: (error: Error) => void;
+};
+
+const INITIALIZATION_TIMEOUT = 300_000;
+const GENERATION_TIMEOUT = 300_000;
+
+export class NarrationGenerator {
+  private worker: Worker | null = null;
+
+  private snapshot: NarrationSnapshot = {
+    status: "idle",
+    progress: 0,
+    file: null,
+    error: null,
+  };
+
+  private listeners = new Set<(snapshot: NarrationSnapshot) => void>();
+
+  private pending: PendingGeneration | null = null;
+
+  private initialization: Promise<void> | null = null;
+
+  private resolveInitialization: (() => void) | null = null;
+
+  private rejectInitialization: ((error: Error) => void) | null = null;
+
+  private initializationTimer: ReturnType<typeof setTimeout> | null = null;
+
+  private generationTimer: ReturnType<typeof setTimeout> | null = null;
+
+  private disposed = false;
+  private initialized = false;
+
+  constructor() {
+    console.info("[Wisnip Narration] Generator created");
+  }
+
+  private createWorker(): Worker {
+    if (this.disposed) {
+      throw new Error("Narration generator is disposed.");
+    }
+
+    if (this.worker) {
+      return this.worker;
+    }
+
+    console.info("[Wisnip Narration] Creating worker");
+
+    const worker = new Worker(new URL("./kokoro.worker.ts", import.meta.url), {
+      type: "module",
+      name: "wisnip-narration",
+    });
+
+    this.worker = worker;
+
+    worker.onmessage = (event: MessageEvent<NarrationWorkerResponse>) => {
+      if (this.worker !== worker) return;
+
+      if (event.data.type !== "result") {
+        console.debug("[Wisnip Narration] Worker message:", event.data);
+      }
+
+      this.handleMessage(event.data);
+    };
+
+    worker.onerror = (event) => {
+      if (this.worker !== worker) return;
+
+      console.error("[Wisnip Narration] Worker failed", event, {
+        message: event.message,
+        filename: event.filename,
+        line: event.lineno,
+        column: event.colno,
+        error: event.error,
+      });
+
+      const location = event.filename
+        ? `${event.filename}:${event.lineno}:${event.colno}`
+        : "unknown source";
+
+      this.fail(
+        new Error(
+          event.message ||
+            `Narration worker failed at ${location}. Check the worker request in Network.`,
+        ),
+      );
+    };
+
+    worker.onmessageerror = (event) => {
+      if (this.worker !== worker) return;
+
+      console.error("[Wisnip Narration] Message decoding failed", event);
+
+      this.fail(new Error("Unable to decode narration worker message."));
+    };
+
+    return worker;
+  }
+
+  private destroyWorker(): void {
+    const worker = this.worker;
+
+    this.worker = null;
+    this.initialized = false;
+
+    if (worker) {
+      worker.onmessage = null;
+      worker.onerror = null;
+      worker.onmessageerror = null;
+
+      worker.terminate();
+
+      console.info("[Wisnip Narration] Worker terminated");
+    }
+  }
+
+  private clearInitializationTimer(): void {
+    if (this.initializationTimer !== null) {
+      clearTimeout(this.initializationTimer);
+      this.initializationTimer = null;
+    }
+  }
+
+  private clearGenerationTimer(): void {
+    if (this.generationTimer !== null) {
+      clearTimeout(this.generationTimer);
+      this.generationTimer = null;
+    }
+  }
+
+  getSnapshot(): NarrationSnapshot {
+    return { ...this.snapshot };
+  }
+
+  subscribe(listener: (snapshot: NarrationSnapshot) => void): () => void {
+    this.listeners.add(listener);
+    listener(this.getSnapshot());
+
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  private update(changes: Partial<NarrationSnapshot>): void {
+    this.snapshot = {
+      ...this.snapshot,
+      ...changes,
+    };
+
+    for (const listener of this.listeners) {
+      try {
+        listener(this.getSnapshot());
+      } catch (error) {
+        console.error("[Wisnip Narration] Listener failed:", error);
+      }
+    }
+  }
+
+  private send(message: NarrationWorkerRequest): void {
+    if (this.disposed) {
+      throw new Error("Narration generator is disposed.");
+    }
+
+    const worker = this.createWorker();
+
+    console.info("[Wisnip Narration] Sending:", message.type);
+
+    worker.postMessage(message);
+  }
+
+  private handleMessage(message: NarrationWorkerResponse): void {
+    if (this.disposed) return;
+
+    switch (message.type) {
+      case "status": {
+        if (message.status === "ready") {
+          this.initialized = true;
+
+          this.clearInitializationTimer();
+
+          const resolve = this.resolveInitialization;
+
+          this.resolveInitialization = null;
+          this.rejectInitialization = null;
+          this.initialization = null;
+
+          this.update({
+            status: "ready",
+            progress: 100,
+            file: null,
+            error: null,
+          });
+
+          resolve?.();
+
+          console.info("[Wisnip Narration] Model ready");
+        } else {
+          this.update({
+            status: message.status,
+          });
+        }
+
+        break;
+      }
+
+      case "progress": {
+        this.update({
+          progress: Number.isFinite(message.progress)
+            ? Math.max(0, Math.min(100, message.progress))
+            : 0,
+          file: message.file ?? null,
+        });
+
+        break;
+      }
+
+      case "result": {
+        if (this.pending?.id !== message.result.id) {
+          return;
+        }
+
+        this.clearGenerationTimer();
+
+        const pending = this.pending;
+
+        this.pending = null;
+
+        this.update({
+          status: "ready",
+          progress: 100,
+          error: null,
+        });
+
+        console.info("[Wisnip Narration] Generation completed", {
+          duration: message.result.duration,
+          sampleRate: message.result.sampleRate,
+          generationTimeMs: message.result.generationTimeMs,
+        });
+
+        pending.resolve(message.result);
+
+        break;
+      }
+
+      case "error": {
+        this.fail(new Error(message.message));
+        break;
+      }
+    }
+  }
+
+  private fail(error: Error): void {
+    if (this.disposed) return;
+
+    console.error("[Wisnip Narration] Operation failed:", error);
+
+    this.clearInitializationTimer();
+    this.clearGenerationTimer();
+
+    const rejectInitialization = this.rejectInitialization;
+
+    const pending = this.pending;
+
+    this.resolveInitialization = null;
+    this.rejectInitialization = null;
+    this.initialization = null;
+    this.pending = null;
+
+    this.destroyWorker();
+
+    this.update({
+      status: "error",
+      error: error.message,
+    });
+
+    rejectInitialization?.(error);
+    pending?.reject(error);
+  }
+
+  initialize(): Promise<void> {
+    if (this.disposed) {
+      return Promise.reject(new Error("Narration generator is disposed."));
+    }
+
+    if (this.initialized && this.worker) {
+      return Promise.resolve();
+    }
+
+    if (this.initialization) {
+      return this.initialization;
+    }
+
+    const task = new Promise<void>((resolve, reject) => {
+      this.resolveInitialization = resolve;
+      this.rejectInitialization = reject;
+    });
+
+    this.initialization = task;
+
+    this.update({
+      status: "loading",
+      progress: 0,
+      file: null,
+      error: null,
+    });
+
+    this.initializationTimer = setTimeout(() => {
+      this.fail(
+        new Error(
+          "Kokoro initialization timed out after 5 minutes. Check the model download and worker requests.",
+        ),
+      );
+    }, INITIALIZATION_TIMEOUT);
+
+    try {
+      this.send({
+        type: "initialize",
+      });
+    } catch (error) {
+      this.fail(error instanceof Error ? error : new Error(String(error)));
+    }
+
+    return task;
+  }
+
+  async generate(request: NarrationRequest): Promise<NarrationResult> {
+    if (this.disposed) {
+      throw new Error("Narration generator is disposed.");
+    }
+
+    if (!request.text.trim()) {
+      throw new Error("Narration text cannot be empty.");
+    }
+
+    if (request.text.length > 5000) {
+      throw new Error("Narration text exceeds 5000 characters.");
+    }
+
+    if (request.language !== "en") {
+      throw new Error("Only English narration is currently enabled.");
+    }
+
+    if (!isVoiceCompatible(request.voice, request.language)) {
+      throw new Error("Invalid narration voice.");
+    }
+
+    if (
+      !Number.isFinite(request.speed) ||
+      request.speed < 0.5 ||
+      request.speed > 2
+    ) {
+      throw new Error("Narration speed must be between 0.5 and 2.");
+    }
+
+    await this.initialize();
+
+    if (this.disposed) {
+      throw new Error("Narration generator is disposed.");
+    }
+
+    if (this.pending) {
+      throw new Error("Narration generation is already running.");
+    }
+
+    return new Promise<NarrationResult>((resolve, reject) => {
+      this.pending = {
+        id: request.id,
+        resolve,
+        reject,
+      };
+
+      this.update({
+        status: "generating",
+        error: null,
+      });
+
+      this.generationTimer = setTimeout(() => {
+        this.fail(new Error("Narration generation timed out after 5 minutes."));
+      }, GENERATION_TIMEOUT);
+
+      try {
+        this.send({
+          type: "generate",
+          request,
+        });
+      } catch (error) {
+        this.fail(error instanceof Error ? error : new Error(String(error)));
+      }
+    });
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+
+    this.disposed = true;
+
+    this.clearInitializationTimer();
+    this.clearGenerationTimer();
+
+    const error = new Error("Narration generator disposed.");
+
+    this.rejectInitialization?.(error);
+    this.pending?.reject(error);
+
+    this.pending = null;
+    this.initialization = null;
+    this.resolveInitialization = null;
+    this.rejectInitialization = null;
+
+    this.destroyWorker();
+
+    this.update({
+      status: "disposed",
+    });
+
+    this.listeners.clear();
+
+    console.info("[Wisnip Narration] Generator disposed");
+  }
+}
+
+
+========== app/routes/admin/narration-test.tsx ==========
+
+import { useEffect, useRef, useState } from "react";
+
+import {
+  AudioLines,
+  Download,
+  LoaderCircle,
+  Mic,
+  RotateCcw,
+} from "lucide-react";
+
+import { data } from "react-router";
+
+import { requireAdmin } from "../../lib/admin.server";
+
+import {
+  NarrationGenerator,
+  type NarrationSnapshot,
+} from "../../runtime/audio/narration/generator";
+
+import {
+  DEFAULT_NARRATION_VOICE,
+  getVoicesByLanguage,
+} from "../../runtime/audio/narration/voices";
+
+import type { NarrationResult } from "../../runtime/audio/narration/types";
+
+import { createWavBlob } from "../../runtime/audio/narration/wav";
+
+export async function loader({ request }: { request: Request }) {
+  const { headers } = await requireAdmin(request);
+
+  return data(null, { headers });
+}
+
+const voices = getVoicesByLanguage("en");
+
+const defaultText =
+  "Imagine standing at the edge of a black hole. " +
+  "Beyond the event horizon, nothing can escape. " +
+  "Not even light. But what would happen to time " +
+  "as you approached this mysterious boundary?";
+
+const initialSnapshot: NarrationSnapshot = {
+  status: "idle",
+  progress: 0,
+  file: null,
+  error: null,
+};
+
+const buttonClass =
+  "inline-flex items-center justify-center gap-2 " +
+  "rounded-lg border border-border px-4 py-2.5 " +
+  "text-sm font-medium transition-colors " +
+  "hover:bg-soft disabled:opacity-50 " +
+  "disabled:cursor-not-allowed";
+
+const inputClass =
+  "w-full rounded-lg border border-border " +
+  "bg-page px-3 py-2.5 text-text outline-none " +
+  "focus:border-accent";
+
+export default function NarrationTest() {
+  const generatorRef = useRef<NarrationGenerator | null>(null);
+
+  const audioUrlRef = useRef<string | null>(null);
+  const unsubscribeRef = useRef<(() => void) | null>(null);
+  const operationRef = useRef(0);
+
+  const [text, setText] = useState(defaultText);
+
+  const [voice, setVoice] = useState(DEFAULT_NARRATION_VOICE);
+
+  const [speed, setSpeed] = useState(1);
+
+  const [snapshot, setSnapshot] = useState<NarrationSnapshot>(initialSnapshot);
+
+  const [result, setResult] = useState<NarrationResult | null>(null);
+
+  const [audioUrl, setAudioUrl] = useState<string | null>(null);
+
+  const [fileSize, setFileSize] = useState(0);
+
+  const [busy, setBusy] = useState(false);
+
+  const [localError, setLocalError] = useState<string | null>(null);
+
+  const [initializationTime, setInitializationTime] = useState<number | null>(
+    null,
+  );
+
+  function getGenerator() {
+    if (!generatorRef.current) {
+      const generator = new NarrationGenerator();
+
+      generatorRef.current = generator;
+
+      unsubscribeRef.current = generator.subscribe(setSnapshot);
+    }
+
+    return generatorRef.current;
+  }
+
+  function releaseAudio() {
+    if (audioUrlRef.current) {
+      URL.revokeObjectURL(audioUrlRef.current);
+      audioUrlRef.current = null;
+    }
+  }
+
+  useEffect(() => {
+    return () => {
+      operationRef.current++;
+
+      unsubscribeRef.current?.();
+      generatorRef.current?.dispose();
+
+      generatorRef.current = null;
+      unsubscribeRef.current = null;
+
+      if (audioUrlRef.current) {
+        URL.revokeObjectURL(audioUrlRef.current);
+        audioUrlRef.current = null;
+      }
+    };
+  }, []);
+
+  async function initialize() {
+    const operation = ++operationRef.current;
+
+    setBusy(true);
+    setLocalError(null);
+
+    try {
+      const generator = getGenerator();
+      const start = performance.now();
+
+      await generator.initialize();
+
+      if (operation !== operationRef.current) return;
+
+      setInitializationTime(performance.now() - start);
+    } catch (error) {
+      if (operation !== operationRef.current) return;
+
+      setLocalError(error instanceof Error ? error.message : String(error));
+    } finally {
+      if (operation === operationRef.current) {
+        setBusy(false);
+      }
+    }
+  }
+
+  async function generate() {
+    if (busy || !text.trim()) return;
+
+    const operation = ++operationRef.current;
+
+    setBusy(true);
+    setLocalError(null);
+
+    try {
+      const generator = getGenerator();
+
+      const narration = await generator.generate({
+        id: crypto.randomUUID(),
+        text: text.trim(),
+        voice,
+        language: "en",
+        speed,
+      });
+
+      if (operation !== operationRef.current) return;
+
+      const blob = createWavBlob(narration.samples, narration.sampleRate);
+
+      releaseAudio();
+
+      const url = URL.createObjectURL(blob);
+
+      audioUrlRef.current = url;
+
+      setAudioUrl(url);
+      setFileSize(blob.size);
+      setResult(narration);
+    } catch (error) {
+      if (operation !== operationRef.current) return;
+
+      setLocalError(error instanceof Error ? error.message : String(error));
+    } finally {
+      if (operation === operationRef.current) {
+        setBusy(false);
+      }
+    }
+  }
+
+  function reset() {
+    operationRef.current++;
+
+    unsubscribeRef.current?.();
+    generatorRef.current?.dispose();
+
+    generatorRef.current = null;
+    unsubscribeRef.current = null;
+
+    releaseAudio();
+
+    setAudioUrl(null);
+    setResult(null);
+    setFileSize(0);
+    setSnapshot(initialSnapshot);
+    setLocalError(null);
+    setInitializationTime(null);
+    setBusy(false);
+  }
+
+  const error = localError ?? snapshot.error;
+
+  const generationSeconds = result ? result.generationTimeMs / 1000 : 0;
+
+  const realTimeFactor =
+    result && result.duration > 0 ? generationSeconds / result.duration : 0;
+
+  return (
+    <div className="mx-auto max-w-6xl p-5 sm:p-8">
+      <header className="mb-8">
+        <div className="mb-2 flex items-center gap-2 text-muted">
+          <AudioLines size={18} />
+          <span className="text-sm">Audio Runtime / Diagnostics</span>
+        </div>
+
+        <h1 className="text-2xl font-semibold">Narration Laboratory</h1>
+
+        <p className="mt-2 text-sm text-muted">
+          Test local Kokoro speech generation, audio quality and inference
+          performance.
+        </p>
+      </header>
+
+      <div className="grid gap-5 lg:grid-cols-[1fr_340px]">
+        <section className="rounded-xl border border-border bg-surface p-5">
+          <h2 className="mb-5 font-semibold">Speech generation</h2>
+
+          <label className="mb-2 block text-sm font-medium">
+            Narration script
+          </label>
+
+          <textarea
+            className={`${inputClass} min-h-52 resize-y leading-relaxed`}
+            value={text}
+            maxLength={5000}
+            disabled={busy}
+            onChange={(event) => setText(event.target.value)}
+          />
+
+          <p className="mt-1 text-right text-xs text-muted">
+            {text.length} / 5000 characters
+          </p>
+
+          <div className="mt-5">
+            <label className="mb-2 block text-sm font-medium">Voice</label>
+
+            <select
+              className={inputClass}
+              value={voice}
+              disabled={busy}
+              onChange={(event) => setVoice(event.target.value)}
+            >
+              {["American", "British"].map((accent) => (
+                <optgroup key={accent} label={`${accent} English`}>
+                  {voices
+                    .filter((item) => item.accent === accent)
+                    .map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.name} — {item.gender}
+                      </option>
+                    ))}
+                </optgroup>
+              ))}
+            </select>
+
+            <p className="mt-2 text-xs text-muted">
+              {voices.length} English voices available in the catalogue.
+            </p>
+          </div>
+
+          <div className="mt-6">
+            <div className="mb-3 flex justify-between text-sm">
+              <label>Speech speed</label>
+
+              <span className="font-medium tabular-nums">
+                {speed.toFixed(2)}x
+              </span>
+            </div>
+
+            <input
+              className="w-full accent-accent"
+              type="range"
+              min={0.5}
+              max={2}
+              step={0.05}
+              value={speed}
+              disabled={busy}
+              onChange={(event) => setSpeed(Number(event.target.value))}
+            />
+
+            <div className="mt-1 flex justify-between text-xs text-muted">
+              <span>0.5x</span>
+              <span>1.0x</span>
+              <span>2.0x</span>
+            </div>
+          </div>
+
+          <div className="mt-6 flex flex-wrap gap-3">
+            <button
+              className={buttonClass}
+              disabled={busy || snapshot.status === "ready"}
+              onClick={initialize}
+            >
+              {snapshot.status === "loading" ? (
+                <LoaderCircle size={16} className="animate-spin" />
+              ) : (
+                <AudioLines size={16} />
+              )}
+              Load model
+            </button>
+
+            <button
+              className={buttonClass}
+              disabled={busy || !text.trim()}
+              onClick={generate}
+            >
+              {busy ? (
+                <LoaderCircle size={16} className="animate-spin" />
+              ) : (
+                <Mic size={16} />
+              )}
+              Generate narration
+            </button>
+
+            <button className={buttonClass} onClick={reset}>
+              <RotateCcw size={16} />
+              Reset worker
+            </button>
+          </div>
+
+          {error && (
+            <div
+              role="alert"
+              className="mt-5 rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-500"
+            >
+              {error}
+            </div>
+          )}
+
+          {audioUrl && result && (
+            <div className="mt-6 border-t border-border pt-5">
+              <h3 className="mb-4 text-sm font-semibold">
+                Generated narration
+              </h3>
+
+              <audio
+                key={audioUrl}
+                controls
+                src={audioUrl}
+                className="w-full"
+              />
+
+              <a
+                href={audioUrl}
+                download={`wisnip-${result.id}.wav`}
+                className={`${buttonClass} mt-4`}
+              >
+                <Download size={16} />
+                Download WAV
+              </a>
+            </div>
+          )}
+        </section>
+
+        <aside className="space-y-5">
+          <section className="rounded-xl border border-border bg-surface p-5">
+            <h2 className="mb-4 font-semibold">Model status</h2>
+
+            <div className="flex items-center justify-between text-sm">
+              <span className="text-muted">Status</span>
+
+              <span className="capitalize font-medium">{snapshot.status}</span>
+            </div>
+
+            <div className="mt-4 h-2 overflow-hidden rounded-full bg-soft">
+              <div
+                className="h-full rounded-full bg-accent transition-all"
+                style={{
+                  width: `${snapshot.progress}%`,
+                }}
+              />
+            </div>
+
+            <p className="mt-2 text-xs text-muted">
+              {snapshot.progress.toFixed(1)}%
+              {snapshot.file ? ` — ${snapshot.file}` : ""}
+            </p>
+
+            <div className="mt-5 space-y-3 border-t border-border pt-4 text-sm">
+              <Metric label="Model" value="Kokoro 82M" />
+
+              <Metric label="Backend" value="WASM" />
+
+              <Metric label="Precision" value="Q8" />
+
+              <Metric label="Execution" value="Web Worker" />
+
+              <Metric
+                label="Initialization"
+                value={
+                  initializationTime === null
+                    ? "—"
+                    : `${(initializationTime / 1000).toFixed(2)} s`
+                }
+              />
+            </div>
+          </section>
+
+          <section className="rounded-xl border border-border bg-surface p-5">
+            <h2 className="mb-4 font-semibold">Performance</h2>
+
+            <div className="space-y-4 text-sm">
+              <Metric
+                label="Audio duration"
+                value={result ? `${result.duration.toFixed(2)} s` : "—"}
+              />
+
+              <Metric
+                label="Generation time"
+                value={result ? `${generationSeconds.toFixed(2)} s` : "—"}
+              />
+
+              <Metric
+                label="Real-time factor"
+                value={result ? `${realTimeFactor.toFixed(3)}` : "—"}
+              />
+
+              <Metric
+                label="Sample rate"
+                value={
+                  result ? `${result.sampleRate.toLocaleString()} Hz` : "—"
+                }
+              />
+
+              <Metric
+                label="Samples"
+                value={result ? result.samples.length.toLocaleString() : "—"}
+              />
+
+              <Metric
+                label="WAV size"
+                value={result ? `${(fileSize / 1024).toFixed(1)} KB` : "—"}
+              />
+            </div>
+
+            {result && (
+              <p className="mt-5 rounded-lg bg-soft p-3 text-xs leading-relaxed text-muted">
+                {realTimeFactor <= 1
+                  ? "Generation is at least as fast as real-time playback."
+                  : "Generation takes longer than real-time playback."}
+              </p>
+            )}
+          </section>
+        </aside>
+      </div>
+    </div>
+  );
+}
+
+function Metric({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex items-center justify-between gap-3">
+      <span className="text-muted">{label}</span>
+
+      <span className="text-right font-medium tabular-nums">{value}</span>
+    </div>
+  );
+}
+

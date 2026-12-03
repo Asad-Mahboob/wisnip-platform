@@ -1,0 +1,409 @@
+import React, { useLayoutEffect } from "react";
+
+import * as JSXRuntime from "react/jsx-runtime";
+import * as JSXDevRuntime from "react/jsx-dev-runtime";
+
+import { createRoot } from "react-dom/client";
+
+import * as THREE from "three";
+
+import {
+  registerModels,
+  instantiateModel,
+  hasModel,
+  getModelDiagnostics,
+  disposeModels,
+} from "./model-api";
+
+import type {
+  RegisteredVisual,
+  VisualContext,
+  VisualRuntimeMessage,
+  VisualRuntimeResponse,
+  VisualModuleRegistration,
+} from "./types";
+
+const allowedModules: Record<string, unknown> = {
+  react: React,
+  "react/jsx-runtime": JSXRuntime,
+  "react/jsx-dev-runtime": JSXDevRuntime,
+  three: THREE,
+
+  "@wisnip/models": Object.freeze({
+    instantiateModel,
+    hasModel,
+    getModelDiagnostics,
+  }),
+};
+
+type VisualProps = VisualContext & {
+  children?: React.ReactNode;
+};
+
+type VisualComponent = React.ComponentType<VisualProps>;
+
+const registeredModules = new Map<string, VisualModuleRegistration>();
+
+const moduleCache = new Map<string, unknown>();
+
+const loadingModules = new Set<string>();
+
+function loadModule(moduleId: string): unknown {
+  if (moduleCache.has(moduleId)) {
+    return moduleCache.get(moduleId);
+  }
+
+  if (loadingModules.has(moduleId)) {
+    throw new Error(`Circular executable dependency: ${moduleId}`);
+  }
+
+  const definition = registeredModules.get(moduleId);
+
+  if (!definition) {
+    throw new Error(`Unknown visual module: ${moduleId}`);
+  }
+
+  const module: {
+    exports: unknown;
+  } = {
+    exports: {},
+  };
+
+  function runtimeRequire(name: string): unknown {
+    if (Object.prototype.hasOwnProperty.call(allowedModules, name)) {
+      return allowedModules[name];
+    }
+
+    const imports = definition?.imports ?? {};
+
+    if (Object.prototype.hasOwnProperty.call(imports, name)) {
+      return loadModule(imports[name]);
+    }
+
+    throw new Error(`Unsupported runtime import: ${name}`);
+  }
+
+  loadingModules.add(moduleId);
+
+  try {
+    const execute = new Function(
+      "require",
+      "module",
+      "exports",
+      `"use strict";\n${definition.code}`,
+    );
+
+    execute(runtimeRequire, module, module.exports);
+
+    moduleCache.set(moduleId, module.exports);
+
+    return module.exports;
+  } finally {
+    loadingModules.delete(moduleId);
+  }
+}
+
+function loadVisual(moduleId: string, entryPoint = "default"): VisualComponent {
+  const exports = loadModule(moduleId);
+
+  const namespace = exports as Record<string, unknown> | null | undefined;
+
+  const exported =
+    entryPoint === "default"
+      ? (namespace?.default ?? exports)
+      : namespace?.[entryPoint];
+
+  const valid =
+    typeof exported === "function" ||
+    (typeof exported === "object" &&
+      exported !== null &&
+      "$$typeof" in exported);
+
+  if (!valid) {
+    throw new Error(
+      `Module "${moduleId}" does not export a React component named "${entryPoint}".`,
+    );
+  }
+
+  return exported as VisualComponent;
+}
+
+function send(message: VisualRuntimeResponse): void {
+  window.parent.postMessage(message, "*");
+}
+
+class VisualErrorBoundary extends React.Component<
+  {
+    children: React.ReactNode;
+  },
+  {
+    error: string | null;
+  }
+> {
+  state = {
+    error: null as string | null,
+  };
+
+  static getDerivedStateFromError(error: Error) {
+    return {
+      error: error.message,
+    };
+  }
+
+  componentDidCatch(error: Error) {
+    send({
+      type: "wisnip:error",
+      message: error.message,
+    });
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <div
+          style={{
+            padding: 24,
+            color: "#fca5a5",
+            background: "#181818",
+            fontFamily: "monospace",
+            whiteSpace: "pre-wrap",
+          }}
+        >
+          {this.state.error}
+        </div>
+      );
+    }
+
+    return this.props.children;
+  }
+}
+
+function VisualNode({ visual }: { visual: RegisteredVisual }) {
+  const children = visual.children.map((child) => (
+    <VisualNode key={child.id} visual={child} />
+  ));
+
+  if (!visual.moduleId) {
+    return <>{children}</>;
+  }
+
+  const Component = loadVisual(visual.moduleId, visual.entryPoint);
+
+  return <Component {...visual.context}>{children}</Component>;
+}
+
+function RenderAcknowledgement({
+  sequence,
+  startedAt,
+}: {
+  sequence: number;
+  startedAt: number;
+}) {
+  useLayoutEffect(() => {
+    send({
+      type: "wisnip:rendered",
+      sequence,
+      renderTimeMs: performance.now() - startedAt,
+    });
+  }, [sequence, startedAt]);
+
+  return null;
+}
+
+function getVisualSignature(visuals: RegisteredVisual[]): unknown[] {
+  return visuals.map((visual) => [
+    visual.id,
+    visual.moduleId,
+    visual.entryPoint,
+    getVisualSignature(visual.children),
+  ]);
+}
+
+function collectModule(moduleId: string, active: Set<string>): void {
+  if (active.has(moduleId)) return;
+
+  active.add(moduleId);
+
+  const module = registeredModules.get(moduleId);
+
+  if (!module) return;
+
+  for (const dependency of Object.values(module.imports ?? {})) {
+    collectModule(dependency, active);
+  }
+}
+
+function collectActiveModules(
+  visuals: RegisteredVisual[],
+  active: Set<string>,
+): void {
+  for (const visual of visuals) {
+    if (visual.moduleId) {
+      collectModule(visual.moduleId, active);
+    }
+
+    collectActiveModules(visual.children, active);
+  }
+}
+
+const container = document.getElementById("root");
+
+if (!container) {
+  throw new Error("Visual runtime root is missing.");
+}
+
+const root = createRoot(container);
+
+let disposed = false;
+
+let modelStatus: "idle" | "loading" | "ready" | "error" = "idle";
+
+function handleMessage(event: MessageEvent<VisualRuntimeMessage>): void {
+  if (event.source !== window.parent || disposed) {
+    return;
+  }
+
+  const message = event.data;
+
+  if (message?.type === "wisnip:dispose") {
+    disposed = true;
+
+    try {
+      root.unmount();
+    } finally {
+      disposeModels();
+
+      registeredModules.clear();
+      moduleCache.clear();
+      loadingModules.clear();
+
+      window.removeEventListener("message", handleMessage);
+    }
+
+    return;
+  }
+
+  if (message?.type === "wisnip:register-models") {
+    if (modelStatus !== "idle") {
+      send({
+        type: "wisnip:models-error",
+        message: "Models have already been registered.",
+      });
+
+      return;
+    }
+
+    modelStatus = "loading";
+
+    void registerModels(message.payload)
+      .then(() => {
+        if (disposed) return;
+
+        modelStatus = "ready";
+
+        send({
+          type: "wisnip:models-ready",
+          diagnostics: getModelDiagnostics(),
+        });
+      })
+      .catch((error: unknown) => {
+        if (disposed) return;
+
+        modelStatus = "error";
+
+        disposeModels();
+
+        send({
+          type: "wisnip:models-error",
+          message: error instanceof Error ? error.message : String(error),
+        });
+      });
+
+    return;
+  }
+
+  if (message?.type === "wisnip:register") {
+    for (const module of message.modules) {
+      registeredModules.set(module.id, module);
+    }
+
+    return;
+  }
+
+  if (message?.type !== "wisnip:render") {
+    return;
+  }
+
+  const startedAt = performance.now();
+
+  const { sequence, width, height, visuals } = message.payload;
+
+  try {
+    if (modelStatus === "loading" || modelStatus === "error") {
+      throw new Error("Visual models are not ready.");
+    }
+
+    const active = new Set<string>();
+
+    collectActiveModules(visuals, active);
+
+    for (const moduleId of moduleCache.keys()) {
+      if (!active.has(moduleId)) {
+        moduleCache.delete(moduleId);
+      }
+    }
+
+    const boundaryKey = JSON.stringify(getVisualSignature(visuals));
+
+    root.render(
+      <div
+        style={{
+          position: "relative",
+          width,
+          height,
+          overflow: "hidden",
+          background: "transparent",
+        }}
+      >
+        <VisualErrorBoundary key={boundaryKey}>
+          {visuals.map((visual) => (
+            <VisualNode key={visual.id} visual={visual} />
+          ))}
+        </VisualErrorBoundary>
+
+        <RenderAcknowledgement sequence={sequence} startedAt={startedAt} />
+      </div>,
+    );
+  } catch (error) {
+    send({
+      type: "wisnip:error",
+      message: error instanceof Error ? error.message : String(error),
+    });
+
+    send({
+      type: "wisnip:rendered",
+      sequence,
+      renderTimeMs: performance.now() - startedAt,
+    });
+  }
+}
+
+window.addEventListener("message", handleMessage);
+
+window.addEventListener("error", (event) => {
+  send({
+    type: "wisnip:error",
+    message: event.message || "Visual execution failed.",
+  });
+});
+
+window.addEventListener("unhandledrejection", (event) => {
+  send({
+    type: "wisnip:error",
+    message: String(event.reason),
+  });
+});
+
+send({
+  type: "wisnip:ready",
+});

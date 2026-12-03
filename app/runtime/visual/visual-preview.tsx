@@ -1,0 +1,620 @@
+import { detectInitialQuality } from "../performance/device-quality";
+import type { CompiledVisual } from "./types";
+import { useEffect, useMemo, useRef, useState } from "react";
+
+import type { ProductionRuntime, RuntimeSnapshot } from "../production-runtime";
+
+import { AssetLoader } from "../../resources";
+
+import type { PreparedResources, AssetUrlResolver } from "../../resources";
+
+import { prepareVisualModels } from "./model-preparation";
+
+import { compileVisualResources } from "./resource-compiler";
+
+import { buildRenderRequest } from "./frame-builder";
+
+import type { VisualRuntimeResponse, VisualRuntimeMessage } from "./types";
+
+import { VisualTransport } from "./transport";
+
+import type { TransportMetrics } from "./transport";
+
+function createSandboxDocument(origin: string): string {
+  const scriptUrl = new URL("/runtime/visual-runtime.js", origin).href;
+
+  return `
+    <!DOCTYPE html>
+    <html>
+      <head>
+        <meta charset="UTF-8" />
+
+        <meta
+          http-equiv="Content-Security-Policy"
+          content="
+            default-src 'none';
+            script-src ${scriptUrl} 'unsafe-eval';
+            style-src 'unsafe-inline';
+            img-src data: blob:;
+            connect-src data: blob:;
+            object-src 'none';
+            base-uri 'none';
+            form-action 'none';
+          "
+        />
+
+        <style>
+          * {
+            box-sizing: border-box;
+          }
+
+          html, body, #root {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+          }
+
+          body {
+            font-family: system-ui, sans-serif;
+          }
+        </style>
+      </head>
+
+      <body>
+        <div id="root"></div>
+        <script src="${scriptUrl}"></script>
+      </body>
+    </html>
+  `;
+}
+
+type VisualPreviewProps = {
+  runtime: ProductionRuntime;
+
+  resources?: PreparedResources;
+
+  resolveAssetUrl?: AssetUrlResolver;
+
+  onMetrics?: (metrics: TransportMetrics) => void;
+
+  onReady?: (ready: boolean) => void;
+};
+
+export function VisualPreview(props: VisualPreviewProps) {
+  const { runtime, resources, resolveAssetUrl, onMetrics, onReady } = props;
+
+  const iframeRef = useRef<HTMLIFrameElement>(null);
+
+  const wrapperRef = useRef<HTMLDivElement>(null);
+
+  const readyRef = useRef(false);
+
+  const metricsCallback = useRef(onMetrics);
+
+  const readyCallback = useRef(onReady);
+
+  useEffect(() => {
+    metricsCallback.current = onMetrics;
+  }, [onMetrics]);
+
+  useEffect(() => {
+    readyCallback.current = onReady;
+  }, [onReady]);
+
+  const [sandboxDocument, setDocument] = useState("");
+
+  const [sandboxVersion, setSandboxVersion] = useState(0);
+
+  const [error, setError] = useState<string | null>(null);
+
+  const [ready, setReady] = useState(false);
+
+  const [scale, setScale] = useState(1);
+
+  const [status, setStatus] = useState("Initializing Visual Runtime...");
+
+  const production = useMemo(() => runtime.getProduction(), [runtime]);
+
+  const compilation = useMemo(() => {
+    try {
+      return {
+        resources: resources ? compileVisualResources(resources) : undefined,
+
+        error: null,
+      };
+    } catch (error) {
+      return {
+        resources: undefined,
+
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }, [resources]);
+
+  const { width, height } = production.settings;
+
+  useEffect(() => {
+    const wrapper = wrapperRef.current;
+
+    if (!wrapper) return;
+
+    const observer = new ResizeObserver((entries) => {
+      const rect = entries[0].contentRect;
+
+      setScale(Math.min(rect.width / width, rect.height / height));
+    });
+
+    observer.observe(wrapper);
+
+    return () => observer.disconnect();
+  }, [width, height]);
+
+  useEffect(() => {
+    readyRef.current = false;
+    runtime.setVisualReady(false);
+    runtime.quality.initializeAuto(detectInitialQuality());
+
+    setReady(false);
+
+    readyCallback.current?.(false);
+
+    setError(compilation.error);
+
+    setStatus("Initializing Visual Runtime...");
+
+    if (compilation.error) {
+      runtime.reportVisualError(new Error(compilation.error));
+      setDocument("");
+
+      return;
+    }
+
+    let cancelled = false;
+
+    let failed = false;
+
+    let sandboxStarted = false;
+    let firstFrameAcknowledged = false;
+
+    let transport: VisualTransport | null = null;
+
+    let assetLoader: AssetLoader | null = null;
+
+    let sandboxWindow: Window | null = null;
+
+    let lastFrameKey = "";
+
+    let lastMetricsTime = 0;
+    let lastReplacementCount = 0;
+    let lastPlaybackFrame = -1;
+    let lastPlaybackRate = 0;
+    let wasPlaying = false;
+
+    let timeout: number | undefined;
+
+    const controller = new AbortController();
+
+    function clearTimeoutTimer() {
+      if (timeout !== undefined) {
+        window.clearTimeout(timeout);
+
+        timeout = undefined;
+      }
+    }
+
+    function fail(error: unknown) {
+      if (cancelled || failed) return;
+
+      failed = true;
+
+      clearTimeoutTimer();
+
+      controller.abort();
+
+      assetLoader?.dispose();
+
+      transport?.dispose();
+
+      readyRef.current = false;
+
+      setReady(false);
+
+      readyCallback.current?.(false);
+
+      runtime.reportVisualError(error);
+      setDocument("");
+
+      setError(error instanceof Error ? error.message : String(error));
+    }
+
+    function startTimeout(message: string, duration: number) {
+      clearTimeoutTimer();
+
+      timeout = window.setTimeout(() => fail(new Error(message)), duration);
+    }
+
+    function send(
+      message: VisualRuntimeMessage,
+      transfer: Transferable[] = [],
+    ) {
+      if (!sandboxWindow) {
+        throw new Error("Visual sandbox is unavailable.");
+      }
+
+      sandboxWindow.postMessage(message, "*", transfer);
+    }
+
+    function publishMetrics(force = false) {
+      if (!transport) return;
+
+      const now = performance.now();
+
+      if (!force && now - lastMetricsTime < 250) {
+        return;
+      }
+
+      lastMetricsTime = now;
+
+      metricsCallback.current?.(transport.getMetrics());
+    }
+
+    function render(snapshot: RuntimeSnapshot) {
+      if (cancelled || failed || !readyRef.current || !transport) {
+        return;
+      }
+
+      const playing = snapshot.clock.status === "playing";
+      if (
+        playing &&
+        (!wasPlaying ||
+          snapshot.clock.frame < lastPlaybackFrame ||
+          snapshot.clock.playbackRate !== lastPlaybackRate)
+      ) {
+        runtime.performance.frames.reset();
+        runtime.quality.resetWindow();
+      }
+      wasPlaying = playing;
+      lastPlaybackFrame = snapshot.clock.frame;
+      lastPlaybackRate = snapshot.clock.playbackRate;
+      const frameKey = [
+        snapshot.clock.frame,
+        snapshot.clock.status,
+        snapshot.clock.playbackRate,
+        runtime.quality.getQuality().level,
+      ].join(":");
+
+      if (frameKey === lastFrameKey) {
+        return;
+      }
+
+      try {
+        const payload = buildRenderRequest(
+          production,
+          snapshot,
+          compilation.resources,
+        );
+
+        const quality = runtime.quality.getQuality();
+        function applyQuality(visual: CompiledVisual): CompiledVisual {
+          return {
+            ...visual,
+            context: { ...visual.context, quality },
+            children: visual.children.map(applyQuality),
+          };
+        }
+        payload.visuals = payload.visuals.map(applyQuality);
+        transport.submit(payload);
+
+        lastFrameKey = frameKey;
+
+        publishMetrics();
+      } catch (error) {
+        fail(error);
+      }
+    }
+
+    function finishPreparation() {
+      if (cancelled || failed) return;
+
+      clearTimeoutTimer();
+
+      assetLoader?.dispose();
+
+      assetLoader = null;
+
+      transport?.dispose();
+
+      transport = new VisualTransport((message) => send(message));
+      runtime.performance.frames.reset();
+      runtime.quality.resetWindow();
+      lastReplacementCount = 0;
+
+      lastFrameKey = "";
+
+      readyRef.current = true;
+
+      setStatus("Waiting for first rendered frame...");
+      startTimeout("First visual frame timed out.", 30000);
+
+      setError(null);
+
+      render(runtime.getSnapshot());
+
+      if (failed) return;
+
+      publishMetrics(true);
+    }
+
+    async function prepareModels() {
+      if (cancelled || failed) return;
+
+      const hasModels =
+        resources?.getAll().some((entry) => {
+          const resource = entry.resolved.resource;
+
+          return (
+            resource.target !== "audio" &&
+            resource.source.type === "asset" &&
+            resource.source.mimeType === "model/gltf-binary"
+          );
+        }) ?? false;
+
+      if (!hasModels) {
+        finishPreparation();
+
+        return;
+      }
+
+      if (!resources || !resolveAssetUrl) {
+        throw new Error("GLB resources require an asset URL resolver.");
+      }
+
+      setStatus("Downloading 3D models...");
+
+      startTimeout("Model download timed out.", 120000);
+
+      assetLoader = new AssetLoader({
+        resources,
+        resolveUrl: resolveAssetUrl,
+      });
+
+      const prepared = await prepareVisualModels(
+        resources,
+        assetLoader,
+        controller.signal,
+      );
+
+      if (cancelled || failed) return;
+
+      setStatus("Preparing geometry and skeletons...");
+
+      startTimeout("Model preparation timed out.", 120000);
+
+      send(
+        {
+          type: "wisnip:register-models",
+          payload: prepared,
+        },
+
+        prepared.models.map((model) => model.buffer),
+      );
+    }
+
+    function handleMessage(event: MessageEvent<VisualRuntimeResponse>) {
+      if (
+        cancelled ||
+        failed ||
+        event.source !== iframeRef.current?.contentWindow
+      ) {
+        return;
+      }
+
+      const message = event.data;
+
+      if (message?.type === "wisnip:ready") {
+        if (sandboxStarted) return;
+
+        sandboxStarted = true;
+
+        sandboxWindow = iframeRef.current?.contentWindow ?? null;
+
+        clearTimeoutTimer();
+
+        void prepareModels().catch(fail);
+
+        return;
+      }
+
+      if (message?.type === "wisnip:models-ready") {
+        if (sandboxStarted && !readyRef.current) {
+          finishPreparation();
+        }
+
+        return;
+      }
+
+      if (message?.type === "wisnip:models-error") {
+        fail(new Error(message.message));
+
+        return;
+      }
+
+      if (message?.type === "wisnip:rendered") {
+        try {
+          const acknowledged = transport?.acknowledge(
+            message.sequence,
+            message.renderTimeMs,
+          );
+          if (acknowledged && transport) {
+            const metrics = transport.getMetrics();
+            const replacedFrames = Math.max(
+              0,
+              metrics.replacedFrames - lastReplacementCount,
+            );
+            lastReplacementCount = metrics.replacedFrames;
+            if (runtime.clock.getSnapshot().status === "playing") {
+              const clock = runtime.clock.getSnapshot();
+              if (!document.hidden)
+                runtime.quality.observe(
+                  performance.now(),
+                  metrics.lastRoundTripMs,
+                  replacedFrames,
+                  clock.fps,
+                  clock.playbackRate,
+                );
+              runtime.recordVisualFrame({
+                timestampMs: performance.now(),
+                renderTimeMs: Math.max(0, metrics.lastRenderTimeMs),
+                roundTripMs: Math.max(0, metrics.lastRoundTripMs),
+                replacedFrames,
+              });
+            }
+          }
+
+          if (
+            !firstFrameAcknowledged &&
+            readyRef.current &&
+            transport &&
+            transport.getMetrics().renderedFrames > 0
+          ) {
+            firstFrameAcknowledged = true;
+            clearTimeoutTimer();
+            runtime.setVisualReady(true);
+            setReady(true);
+            readyCallback.current?.(true);
+          }
+
+          publishMetrics(runtime.clock.getSnapshot().status !== "playing");
+        } catch (error) {
+          fail(error);
+        }
+
+        return;
+      }
+
+      if (message?.type === "wisnip:error") {
+        fail(new Error(message.message));
+      }
+    }
+
+    window.addEventListener("message", handleMessage);
+
+    const unsubscribe = runtime.subscribe(render);
+    const unsubscribeQuality = runtime.quality.subscribe(() =>
+      render(runtime.getSnapshot()),
+    );
+    const resetQuality = () => runtime.quality.resetWindow();
+    document.addEventListener("visibilitychange", resetQuality);
+
+    setDocument(createSandboxDocument(window.location.origin));
+
+    setSandboxVersion((version) => version + 1);
+
+    startTimeout("Visual Runtime failed to initialize.", 10000);
+
+    return () => {
+      cancelled = true;
+
+      clearTimeoutTimer();
+
+      controller.abort();
+
+      assetLoader?.dispose();
+
+      unsubscribe();
+      unsubscribeQuality();
+      document.removeEventListener("visibilitychange", resetQuality);
+
+      window.removeEventListener("message", handleMessage);
+
+      transport?.dispose();
+
+      if (sandboxWindow) {
+        try {
+          sandboxWindow.postMessage(
+            {
+              type: "wisnip:dispose",
+            } satisfies VisualRuntimeMessage,
+            "*",
+          );
+        } catch {
+          // The iframe may already be removed.
+        }
+      }
+
+      readyRef.current = false;
+      runtime.setVisualReady(false);
+    };
+  }, [runtime, production, compilation, resources, resolveAssetUrl]);
+
+  return (
+    <div
+      ref={wrapperRef}
+      className="
+        relative flex h-full w-full
+        items-center justify-center
+        overflow-hidden bg-black
+      "
+    >
+      {sandboxDocument && (
+        <div
+          style={{
+            width: width * scale,
+            height: height * scale,
+            position: "relative",
+            flexShrink: 0,
+          }}
+        >
+          <iframe
+            key={sandboxVersion}
+            ref={iframeRef}
+            title="Wisnip production preview"
+            sandbox="allow-scripts"
+            srcDoc={sandboxDocument}
+            style={{
+              display: "block",
+              position: "absolute",
+              top: 0,
+              left: 0,
+              width,
+              height,
+              border: 0,
+              transform: `scale(${scale})`,
+              transformOrigin: "top left",
+            }}
+          />
+        </div>
+      )}
+
+      {!ready && !error && (
+        <div
+          className="
+            absolute inset-0 flex
+            items-center justify-center
+            bg-black/80
+            text-sm text-white/60
+          "
+        >
+          {status}
+        </div>
+      )}
+
+      {error && (
+        <div
+          className="
+            absolute inset-x-3 bottom-3
+            max-h-[50%] overflow-auto
+            rounded-lg border
+            border-red-500/30
+            bg-black/90 p-3
+            text-xs text-red-300
+          "
+        >
+          <pre className="whitespace-pre-wrap">{error}</pre>
+        </div>
+      )}
+    </div>
+  );
+}

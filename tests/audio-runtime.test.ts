@@ -1,0 +1,683 @@
+import { describe, expect, it, vi } from "vitest";
+
+import { createProduction, createScene, createAudio } from "../app/production";
+
+import {
+  AudioBufferCache,
+  buildAudioTimeline,
+  getActiveAudio,
+  getUpcomingAudio,
+  midiToFrequency,
+  createEnvelope,
+  amplitudeToDb,
+  dbToAmplitude,
+  createBusSettings,
+  AUDIO_CATEGORIES,
+  AudioScheduler,
+} from "../app/runtime/audio";
+
+import type { AudioMixer } from "../app/runtime/audio";
+
+import type { ClockSnapshot } from "../app/runtime/clock";
+
+// --------------------------------------------------
+// Test helpers
+// --------------------------------------------------
+
+function createBuffer(length = 48000, channels = 2): AudioBuffer {
+  return {
+    length,
+    numberOfChannels: channels,
+    sampleRate: 48000,
+    duration: length / 48000,
+  } as AudioBuffer;
+}
+
+function createTestProduction() {
+  const production = createProduction("Audio regression test", {
+    fps: 30,
+    width: 1280,
+    height: 720,
+  });
+
+  const first = createScene("Scene 1", 300);
+  const second = createScene("Scene 2", 300);
+
+  const source = {
+    type: "code" as const,
+    code: {
+      language: "javascript" as const,
+      source: "{}",
+    },
+  };
+
+  const score = createAudio(source, "Score", "score", 150);
+
+  score.startFrame = 30;
+
+  const effect = createAudio(source, "Effect", "effect", 60);
+
+  effect.startFrame = 60;
+
+  const disabled = createAudio(source, "Disabled", "ambience", 30);
+
+  disabled.enabled = false;
+
+  first.audio.push(score, disabled);
+  second.audio.push(effect);
+
+  production.scenes = [first, second];
+
+  return { production, score, effect };
+}
+
+function createClock(
+  time = 0,
+  status: ClockSnapshot["status"] = "playing",
+  playbackRate = 1,
+): ClockSnapshot {
+  return {
+    status,
+    time,
+    frame: Math.floor(time * 30),
+    fps: 30,
+    durationInFrames: 600,
+    durationInSeconds: 20,
+    playbackRate,
+    progress: time / 20,
+  };
+}
+
+// --------------------------------------------------
+// Audio timeline
+// --------------------------------------------------
+
+describe("Audio timeline", () => {
+  it("converts scene timing to global timing", () => {
+    const { production } = createTestProduction();
+
+    const timeline = buildAudioTimeline(production);
+
+    expect(timeline[0].startFrame).toBe(30);
+    expect(timeline[0].startTime).toBe(1);
+
+    expect(timeline[1].startFrame).toBe(360);
+    expect(timeline[1].startTime).toBe(12);
+  });
+
+  it("calculates audio duration correctly", () => {
+    const { production } = createTestProduction();
+
+    const timeline = buildAudioTimeline(production);
+
+    expect(timeline[0].duration).toBe(5);
+    expect(timeline[0].endTime).toBe(6);
+
+    expect(timeline[1].duration).toBe(2);
+    expect(timeline[1].endTime).toBe(14);
+  });
+
+  it("excludes disabled audio", () => {
+    const { production } = createTestProduction();
+
+    const timeline = buildAudioTimeline(production);
+
+    expect(timeline).toHaveLength(2);
+  });
+
+  it("finds active audio at an exact time", () => {
+    const { production, score } = createTestProduction();
+
+    const timeline = buildAudioTimeline(production);
+
+    expect(getActiveAudio(timeline, 0)).toHaveLength(0);
+
+    expect(getActiveAudio(timeline, 1)[0].id).toBe(score.id);
+
+    expect(getActiveAudio(timeline, 3)).toHaveLength(1);
+  });
+
+  it("excludes audio at its exact ending boundary", () => {
+    const { production } = createTestProduction();
+
+    const timeline = buildAudioTimeline(production);
+
+    expect(getActiveAudio(timeline, 5.99)).toHaveLength(1);
+
+    expect(getActiveAudio(timeline, 6)).toHaveLength(0);
+  });
+
+  it("finds upcoming audio inside a scheduling window", () => {
+    const { production, effect } = createTestProduction();
+
+    const timeline = buildAudioTimeline(production);
+
+    const upcoming = getUpcomingAudio(timeline, 11.8, 12.2);
+
+    expect(upcoming).toHaveLength(1);
+    expect(upcoming[0].id).toBe(effect.id);
+  });
+
+  it("excludes audio outside the scheduling window", () => {
+    const { production } = createTestProduction();
+
+    const timeline = buildAudioTimeline(production);
+
+    expect(getUpcomingAudio(timeline, 7, 8)).toHaveLength(0);
+  });
+});
+
+// --------------------------------------------------
+// Audio buffer cache
+// --------------------------------------------------
+
+describe("Audio buffer cache", () => {
+  it("stores and retrieves audio buffers", () => {
+    const cache = new AudioBufferCache();
+
+    const buffer = createBuffer();
+
+    cache.set("score", buffer);
+
+    expect(cache.get("score")).toBe(buffer);
+    expect(cache.getMetrics().entries).toBe(1);
+  });
+
+  it("calculates decoded memory usage", () => {
+    const cache = new AudioBufferCache();
+
+    cache.set("audio", createBuffer(1000, 2));
+
+    expect(cache.getMetrics().usedBytes).toBe(8000);
+  });
+
+  it("records cache hits and misses", () => {
+    const cache = new AudioBufferCache();
+
+    cache.set("audio", createBuffer());
+
+    cache.get("audio");
+    cache.get("missing");
+
+    expect(cache.getMetrics().hits).toBe(1);
+    expect(cache.getMetrics().misses).toBe(1);
+  });
+
+  it("evicts the least recently used buffer", () => {
+    const cache = new AudioBufferCache(1600);
+
+    cache.set("a", createBuffer(100));
+    cache.set("b", createBuffer(100));
+
+    cache.get("a");
+
+    cache.set("c", createBuffer(100));
+
+    expect(cache.get("a")).toBeDefined();
+    expect(cache.get("b")).toBeUndefined();
+    expect(cache.get("c")).toBeDefined();
+
+    expect(cache.getMetrics().evictions).toBe(1);
+  });
+
+  it("does not cache oversized buffers", () => {
+    const cache = new AudioBufferCache(100);
+
+    cache.set("large", createBuffer(1000));
+
+    expect(cache.getMetrics().entries).toBe(0);
+    expect(cache.getMetrics().usedBytes).toBe(0);
+  });
+
+  it("does not double-count replaced buffers", () => {
+    const cache = new AudioBufferCache();
+
+    cache.set("audio", createBuffer(100));
+    cache.set("audio", createBuffer(200));
+
+    expect(cache.getMetrics().entries).toBe(1);
+    expect(cache.getMetrics().usedBytes).toBe(1600);
+  });
+
+  it("deduplicates simultaneous loading requests", async () => {
+    const cache = new AudioBufferCache();
+
+    const buffer = createBuffer();
+
+    const loader = vi.fn(async () => buffer);
+
+    const [first, second] = await Promise.all([
+      cache.getOrLoad("score", loader),
+      cache.getOrLoad("score", loader),
+    ]);
+
+    expect(first).toBe(buffer);
+    expect(second).toBe(buffer);
+
+    expect(loader).toHaveBeenCalledTimes(1);
+  });
+
+  it("allows retrying a failed loading request", async () => {
+    const cache = new AudioBufferCache();
+
+    await expect(
+      cache.getOrLoad("audio", async () => {
+        throw new Error("Loading failed");
+      }),
+    ).rejects.toThrow("Loading failed");
+
+    const buffer = createBuffer();
+
+    const result = await cache.getOrLoad("audio", async () => buffer);
+
+    expect(result).toBe(buffer);
+  });
+
+  it("clears cached memory", () => {
+    const cache = new AudioBufferCache();
+
+    cache.set("audio", createBuffer());
+
+    cache.clear();
+
+    expect(cache.getMetrics().entries).toBe(0);
+    expect(cache.getMetrics().usedBytes).toBe(0);
+  });
+
+  it("prevents loading after disposal", async () => {
+    const cache = new AudioBufferCache();
+
+    cache.dispose();
+
+    await expect(
+      cache.getOrLoad("audio", async () => createBuffer()),
+    ).rejects.toThrow("disposed");
+  });
+
+  it("does not restore cleared pending buffers", async () => {
+    const cache = new AudioBufferCache();
+
+    let resolve!: (buffer: AudioBuffer) => void;
+
+    const pending = cache.getOrLoad(
+      "audio",
+      () =>
+        new Promise<AudioBuffer>((done) => {
+          resolve = done;
+        }),
+    );
+
+    await Promise.resolve();
+
+    cache.clear();
+
+    resolve(createBuffer());
+
+    await pending;
+
+    expect(cache.getMetrics().entries).toBe(0);
+    expect(cache.getMetrics().usedBytes).toBe(0);
+  });
+});
+
+// --------------------------------------------------
+// Musical synthesis utilities
+// --------------------------------------------------
+
+describe("Musical synthesis utilities", () => {
+  it("converts MIDI A4 to 440 Hz", () => {
+    expect(midiToFrequency(69)).toBe(440);
+  });
+
+  it("doubles frequency for an octave", () => {
+    expect(midiToFrequency(81)).toBe(880);
+  });
+
+  it("halves frequency for a lower octave", () => {
+    expect(midiToFrequency(57)).toBe(220);
+  });
+
+  it("creates a default ADSR envelope", () => {
+    const envelope = createEnvelope();
+
+    expect(envelope.attack).toBe(0.01);
+    expect(envelope.decay).toBe(0.1);
+    expect(envelope.sustain).toBe(0.7);
+    expect(envelope.release).toBe(0.15);
+  });
+
+  it("supports custom envelope parameters", () => {
+    const envelope = createEnvelope({
+      attack: 2,
+      release: 3,
+    });
+
+    expect(envelope.attack).toBe(2);
+    expect(envelope.release).toBe(3);
+    expect(envelope.sustain).toBe(0.7);
+  });
+});
+
+// --------------------------------------------------
+// Mixer utilities
+// --------------------------------------------------
+
+describe("Audio mixer utilities", () => {
+  it("provides all six audio categories", () => {
+    expect(AUDIO_CATEGORIES).toHaveLength(6);
+
+    expect(AUDIO_CATEGORIES).toContain("narration");
+    expect(AUDIO_CATEGORIES).toContain("dialogue");
+    expect(AUDIO_CATEGORIES).toContain("score");
+    expect(AUDIO_CATEGORIES).toContain("soundtrack");
+    expect(AUDIO_CATEGORIES).toContain("effect");
+    expect(AUDIO_CATEGORIES).toContain("ambience");
+  });
+
+  it("creates neutral mixer settings", () => {
+    expect(createBusSettings()).toEqual({
+      volume: 1,
+      muted: false,
+      solo: false,
+      pan: 0,
+    });
+  });
+
+  it("converts unity amplitude to zero decibels", () => {
+    expect(amplitudeToDb(1)).toBe(0);
+  });
+
+  it("converts half amplitude correctly", () => {
+    expect(amplitudeToDb(0.5)).toBeCloseTo(-6.0206, 3);
+  });
+
+  it("handles silent audio", () => {
+    expect(amplitudeToDb(0)).toBe(-120);
+  });
+
+  it("converts decibels back to amplitude", () => {
+    expect(dbToAmplitude(0)).toBe(1);
+
+    expect(dbToAmplitude(-6.0206)).toBeCloseTo(0.5, 4);
+  });
+});
+
+// --------------------------------------------------
+// Mock Web Audio environment
+// --------------------------------------------------
+
+function createMockAudioEnvironment() {
+  function createParam() {
+    return {
+      value: 1,
+      setValueAtTime: vi.fn(),
+      linearRampToValueAtTime: vi.fn(),
+    };
+  }
+
+  function createNode() {
+    return {
+      connect: vi.fn(),
+      disconnect: vi.fn(),
+    };
+  }
+
+  function createSource() {
+    return {
+      ...createNode(),
+
+      buffer: null as AudioBuffer | null,
+
+      loop: false,
+
+      playbackRate: createParam(),
+
+      start: vi.fn(),
+      stop: vi.fn(),
+
+      onended: null as (() => void) | null,
+    };
+  }
+
+  const sources: ReturnType<typeof createSource>[] = [];
+
+  const gains: ReturnType<typeof createGain>[] = [];
+
+  function createGain() {
+    return {
+      ...createNode(),
+      gain: createParam(),
+    };
+  }
+
+  const context = {
+    currentTime: 0,
+
+    state: "running",
+
+    createBufferSource: vi.fn(() => {
+      const source = createSource();
+
+      sources.push(source);
+
+      return source;
+    }),
+
+    createGain: vi.fn(() => {
+      const gain = createGain();
+
+      gains.push(gain);
+
+      return gain;
+    }),
+
+    createStereoPanner: vi.fn(() => ({
+      ...createNode(),
+      pan: createParam(),
+    })),
+  };
+
+  const mixer = {
+    context,
+    getInput: vi.fn(() => createNode()),
+  } as unknown as AudioMixer;
+
+  return {
+    mixer,
+    context,
+    sources,
+    gains,
+  };
+}
+
+function createSchedulerTest() {
+  const { production, score, effect } = createTestProduction();
+
+  const environment = createMockAudioEnvironment();
+
+  const timeline = buildAudioTimeline(production);
+
+  const scheduler = new AudioScheduler(environment.mixer, timeline, 30);
+
+  scheduler.setBuffer(score.id, createBuffer(48000 * 5));
+
+  scheduler.setBuffer(effect.id, createBuffer(48000 * 2));
+
+  return {
+    ...environment,
+    scheduler,
+    timeline,
+    score,
+    effect,
+  };
+}
+
+// --------------------------------------------------
+// Audio scheduler
+// --------------------------------------------------
+
+describe("Audio scheduler", () => {
+  it("does not schedule audio while paused", () => {
+    const { scheduler, sources } = createSchedulerTest();
+
+    scheduler.update(createClock(1, "paused"));
+
+    expect(sources).toHaveLength(0);
+    expect(scheduler.getMetrics().playing).toBe(false);
+  });
+
+  it("schedules audio inside the lookahead window", () => {
+    const { scheduler, sources } = createSchedulerTest();
+
+    scheduler.update(createClock(0.8));
+
+    expect(sources).toHaveLength(1);
+
+    expect(sources[0].start).toHaveBeenCalledWith(expect.closeTo(0.2, 5), 0);
+  });
+
+  it("does not schedule the same audio twice", () => {
+    const { scheduler, sources } = createSchedulerTest();
+
+    scheduler.update(createClock(1));
+    scheduler.update(createClock(1));
+
+    expect(sources).toHaveLength(1);
+  });
+
+  it("starts at the correct offset after seeking", () => {
+    const { scheduler, sources } = createSchedulerTest();
+
+    scheduler.update(createClock(3));
+
+    expect(sources[0].start).toHaveBeenCalledWith(0, 2);
+  });
+
+  it("stops active sources when paused", () => {
+    const { scheduler, sources } = createSchedulerTest();
+
+    scheduler.update(createClock(1));
+
+    scheduler.update(createClock(1, "paused"));
+
+    expect(sources[0].stop).toHaveBeenCalled();
+    expect(sources[0].disconnect).toHaveBeenCalled();
+
+    expect(scheduler.getMetrics().activeNodes).toBe(0);
+  });
+
+  it("resynchronizes when playback speed changes", () => {
+    const { scheduler, sources } = createSchedulerTest();
+
+    scheduler.update(createClock(1));
+
+    scheduler.update(createClock(1, "playing", 2));
+
+    expect(sources).toHaveLength(2);
+
+    expect(sources[1].playbackRate.value).toBe(2);
+  });
+
+  it("corrects significant clock drift", () => {
+    const { scheduler, context, sources } = createSchedulerTest();
+
+    scheduler.update(createClock(1));
+
+    context.currentTime = 0.1;
+
+    scheduler.update(createClock(2));
+
+    expect(sources).toHaveLength(2);
+
+    expect(scheduler.getMetrics().resynchronizations).toBe(2);
+  });
+
+  it("does not resynchronize for minor clock drift", () => {
+    const { scheduler, context, sources } = createSchedulerTest();
+
+    scheduler.update(createClock(1));
+
+    context.currentTime = 0.1;
+
+    scheduler.update(createClock(1.12));
+
+    expect(sources).toHaveLength(1);
+
+    expect(scheduler.getMetrics().resynchronizations).toBe(1);
+  });
+
+  it("supports explicit reset before seeking", () => {
+    const { scheduler, sources } = createSchedulerTest();
+
+    scheduler.update(createClock(1));
+
+    scheduler.reset();
+
+    scheduler.update(createClock(1.03));
+
+    expect(sources).toHaveLength(2);
+
+    expect(sources[1].start).toHaveBeenCalledWith(0, expect.closeTo(0.03, 5));
+  });
+
+  it("reports missing audio buffers", () => {
+    const { mixer, timeline } = createSchedulerTest();
+
+    const scheduler = new AudioScheduler(mixer, timeline, 30);
+
+    scheduler.update(createClock(1));
+
+    expect(scheduler.getMetrics().missingBuffers).toBe(1);
+
+    expect(scheduler.getMetrics().activeNodes).toBe(0);
+  });
+
+  it("schedules fade-in and fade-out automation", () => {
+    const { scheduler, timeline, gains } = createSchedulerTest();
+
+    timeline[0].element.fadeInFrames = 30;
+    timeline[0].element.fadeOutFrames = 30;
+
+    scheduler.update(createClock(1));
+
+    const gain = gains[0].gain;
+
+    expect(gain.setValueAtTime).toHaveBeenCalledWith(0, 0);
+
+    expect(gain.linearRampToValueAtTime).toHaveBeenCalledWith(1, 1);
+
+    expect(gain.linearRampToValueAtTime).toHaveBeenCalledWith(1, 4);
+
+    expect(gain.linearRampToValueAtTime).toHaveBeenCalledWith(0, 5);
+  });
+
+  it("supports looping audio with wrapped offsets", () => {
+    const { scheduler, timeline, sources, score } = createSchedulerTest();
+
+    timeline[0].element.loop = true;
+
+    scheduler.setBuffer(score.id, createBuffer(48000));
+
+    scheduler.update(createClock(3.5));
+
+    expect(sources[0].loop).toBe(true);
+
+    expect(sources[0].start).toHaveBeenCalledWith(0, 0.5);
+  });
+
+  it("releases audio nodes when disposed", () => {
+    const { scheduler, sources } = createSchedulerTest();
+
+    scheduler.update(createClock(1));
+
+    scheduler.dispose();
+
+    expect(sources[0].disconnect).toHaveBeenCalled();
+
+    expect(scheduler.getMetrics().activeNodes).toBe(0);
+
+    scheduler.update(createClock(2));
+
+    expect(sources).toHaveLength(1);
+  });
+});
