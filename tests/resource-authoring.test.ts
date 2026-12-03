@@ -35,3 +35,21 @@ it("duplicates children with new IDs and validates cycles without mutating the o
   delete resource.authoring;
   expect(validateResource(resource).success).toBe(true);
 });
+
+it("compiles saved image dependencies into sandbox-local asset imports", () => {
+  const image = createResource("Texture", "texture", {
+    type: "asset", bucket: "private", path: "example.png",
+    mimeType: "image/png", byteSize: 24, checksum: null,
+  });
+  const source = createResource("Panel", "object", { type: "code", entryPoint: "default", code: {
+    language: "jsx", source: 'import image from "@wisnip/dependency/map"; export default () => <img src={image} />;',
+  } });
+  const reference = { id: "panel", resourceId: source.id, revisionId: source.revisionId, parameters: {} };
+  const compiled = compileVisualResources(new PreparedResources([{
+    reference, parameters: {}, resolved: { resource: source, dependencies: {
+      map: { resource: image, dependencies: {} },
+    } },
+  }]));
+  expect(compiled.modules[0].code).toContain("@wisnip/assets");
+  expect(compiled.modules[1].imports["@wisnip/dependency/map"]).toBe(compiled.modules[0].id);
+});

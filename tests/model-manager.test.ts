@@ -95,6 +95,28 @@ describe("Model Manager", () => {
     }
   });
 
+  it("applies node overrides to one instance without recoloring its shared mesh", async () => {
+    const manager = await setup();
+    try {
+      const original = manager.instantiate("character");
+      const meshPath = [...original.nodes].find(([, node]) => node.name === "SkinnedBody")?.[0];
+      expect(meshPath).toBeDefined();
+      const styled = manager.instantiate("character", { [meshPath!]: { position: [2, 1, 0], color: "#dca422", visible: false } });
+      const mesh = styled.nodes.get(meshPath!) as THREE.SkinnedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+      const unchanged = original.nodes.get(meshPath!) as typeof mesh;
+      expect(mesh.position.toArray()).toEqual([2, 1, 0]);
+      expect(mesh.visible).toBe(false);
+      expect(unchanged.visible).toBe(true);
+      expect(mesh.geometry).toBe(unchanged.geometry);
+      expect(mesh.material).not.toBe(unchanged.material);
+      expect(mesh.material.color.getHexString()).toBe("dca422");
+      styled.resetPose();
+      expect(mesh.position.toArray()).toEqual([2, 1, 0]);
+    } finally {
+      manager.dispose();
+    }
+  });
+
   it("shares geometry between instances", async () => {
     const manager = await setup();
 

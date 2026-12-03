@@ -1,4 +1,8 @@
 export const ASSET_FORMATS = {
+  mp4: {
+    category: "video",
+    mimeType: "video/mp4",
+  },
   glb: {
     category: "model",
     mimeType: "model/gltf-binary",

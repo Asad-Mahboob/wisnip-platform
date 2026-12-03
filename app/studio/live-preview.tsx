@@ -1,3 +1,4 @@
+import { PrerenderedVideo } from "./prerendered-video";
 import { createRuntimeAudioResolver, type PreparedResources } from "../resources";
 import { resourceProvider, resolveLibraryAsset } from "./resource-library";
 import { Play, Pause, Square, RefreshCw, Activity } from "lucide-react";
@@ -11,8 +12,8 @@ import {
 } from "../runtime/production-runtime";
 import { VisualPreview } from "../runtime/visual/visual-preview";
 import {
-  waveformNarration as sharedNarration,
   waveformProcedural as renderProceduralAudio,
+  rememberWaveform,
 } from "./waveforms";
 import { subtitleStyle } from "./subtitle-designer";
 
@@ -46,6 +47,7 @@ export function LivePreview({
   const [subtitles, setSubtitles] = useState(true);
   const [inspector, setInspector] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [videoActive, setVideoActive] = useState(false);
   const runtime =
     session?.production === production && session.attempt === attempt
       ? session.runtime
@@ -121,7 +123,7 @@ export function LivePreview({
         r.attachAudio({
           resolveResource: createRuntimeAudioResolver(r, resolveLibraryAsset),
           renderProcedural: renderProceduralAudio,
-          renderNarration: sharedNarration,
+          onPreparedBuffer: rememberWaveform,
         });
       }
       await r.unlockAudio();
@@ -153,13 +155,15 @@ export function LivePreview({
         style={{ containerType: "size" }}
       >
         {runtime && (!production.resources.length || prepared?.runtime === runtime) && (
-          <VisualPreview
+          <div className={videoActive ? "invisible h-full" : "h-full"}><VisualPreview
             key={attempt}
             runtime={runtime}
             resources={prepared?.runtime === runtime ? prepared.resources : undefined}
             resolveAssetUrl={resolveLibraryAsset}
-          />
+            suspendRendering={videoActive}
+          /></div>
         )}
+        {runtime && <PrerenderedVideo production={production} snapshot={snapshot} onActive={setVideoActive} />}
         {runtime &&
           subtitles &&
           snapshot?.subtitles

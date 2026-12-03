@@ -24,8 +24,8 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
-export class AudioMixer {
-  readonly context: AudioContext;
+export class AudioMixer<Context extends BaseAudioContext = AudioContext> {
+  readonly context: Context;
 
   private readonly ownsContext: boolean;
 
@@ -35,14 +35,11 @@ export class AudioMixer {
 
   private disposed = false;
 
-  constructor(context?: AudioContext) {
+  constructor(context?: Context) {
     this.ownsContext = !context;
 
     this.context =
-      context ??
-      new AudioContext({
-        latencyHint: "interactive",
-      });
+      (context ?? new AudioContext({ latencyHint: "interactive" })) as Context;
 
     this.compressor = this.context.createDynamicsCompressor();
 
@@ -221,7 +218,7 @@ export class AudioMixer {
   async resume(): Promise<void> {
     this.assertAvailable();
 
-    if (this.context.state !== "running") {
+    if ("close" in this.context && "resume" in this.context && typeof this.context.resume === "function" && this.context.state !== "running") {
       await this.context.resume();
     }
   }
@@ -229,7 +226,7 @@ export class AudioMixer {
   async suspend(): Promise<void> {
     this.assertAvailable();
 
-    if (this.context.state === "running") {
+    if ("close" in this.context && "suspend" in this.context && typeof this.context.suspend === "function" && this.context.state === "running") {
       await this.context.suspend();
     }
   }
@@ -295,7 +292,7 @@ export class AudioMixer {
 
     this.buses.clear();
 
-    if (this.ownsContext && this.context.state !== "closed") {
+    if (this.ownsContext && "close" in this.context && typeof this.context.close === "function" && this.context.state !== "closed") {
       await this.context.close();
     }
   }

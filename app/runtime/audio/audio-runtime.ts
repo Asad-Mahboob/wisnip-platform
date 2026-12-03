@@ -1,3 +1,4 @@
+import type { AudioElement } from "../../production";
 import type { ProductionRuntime } from "../production-runtime";
 
 import { AudioMixer } from "./mixer";
@@ -20,6 +21,7 @@ export type AudioRuntimeOptions = {
   renderNarration?: NarrationAudioRenderer;
   cacheBytes?: number;
   onError?: (error: unknown) => void;
+  onPreparedBuffer?: (element: AudioElement, fps: number, buffer: AudioBuffer) => void;
 };
 
 export class AudioRuntime {
@@ -31,6 +33,7 @@ export class AudioRuntime {
 
   private readonly runtime: ProductionRuntime;
 
+  private readonly onPreparedBuffer?: AudioRuntimeOptions["onPreparedBuffer"];
   private readonly onError?: (error: unknown) => void;
 
   private unsubscribe: (() => void) | null = null;
@@ -45,6 +48,7 @@ export class AudioRuntime {
     this.runtime = options.runtime;
 
     this.onError = options.onError;
+    this.onPreparedBuffer = options.onPreparedBuffer;
 
     const production = this.runtime.getProduction();
 
@@ -103,6 +107,12 @@ export class AudioRuntime {
         }
 
         this.scheduler.setBuffers(buffers);
+        if (this.onPreparedBuffer) {
+          for (const element of elements) {
+            const buffer = buffers.get(element.id);
+            if (buffer) this.onPreparedBuffer(element, production.settings.fps, buffer);
+          }
+        }
 
         this.prepared = true;
 

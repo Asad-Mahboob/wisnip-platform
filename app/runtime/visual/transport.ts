@@ -35,12 +35,13 @@ export class VisualTransport {
 
   private nextSequence = 1;
 
-  private pending: VisualRenderRequest | null = null;
+  private pending: { request: VisualRenderRequest; frame?: number } | null = null;
 
   private active: {
     sequence: number;
 
     sentAt: number;
+    frame?: number;
   } | null = null;
 
   private disposed = false;
@@ -163,7 +164,7 @@ export class VisualTransport {
     };
   }
 
-  submit(request: VisualRenderRequest): void {
+  submit(request: VisualRenderRequest, frame?: number): void {
     if (this.disposed) return;
 
     this.metrics.submittedFrames++;
@@ -172,7 +173,7 @@ export class VisualTransport {
       this.metrics.replacedFrames++;
     }
 
-    this.pending = request;
+    this.pending = { request, frame };
 
     this.flush();
   }
@@ -182,7 +183,7 @@ export class VisualTransport {
       return;
     }
 
-    const request = this.pending;
+    const { request, frame } = this.pending;
 
     this.pending = null;
 
@@ -236,6 +237,7 @@ export class VisualTransport {
       sequence,
 
       sentAt: performance.now(),
+      frame,
     };
 
     this.metrics.inFlight = true;
@@ -261,6 +263,10 @@ export class VisualTransport {
 
       throw error;
     }
+  }
+
+  getFrameForSequence(sequence: number): number | undefined {
+    return this.active?.sequence === sequence ? this.active.frame : undefined;
   }
 
   acknowledge(

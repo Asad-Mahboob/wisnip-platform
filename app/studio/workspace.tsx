@@ -1,3 +1,5 @@
+import { sceneFingerprint } from "../production/prerender";
+import { VideoExport } from "./video-export-panel";
 import { SubtitleExport } from "./subtitle-export-panel";
 import { ResourceLibrary } from "./resource-library-panel";
 import { insertLibraryResource, updateLibraryReference, removeLibraryReference } from "./resource-commands";
@@ -286,6 +288,7 @@ function Workspace({
   const [openVisuals, setOpenVisuals] = useState<string[]>([]);
   const [menu, setMenu] = useState(false);
   const [library, setLibrary] = useState(false);
+  const [videoExport, setVideoExport] = useState(false);
   const [subtitlesExport, setSubtitlesExport] = useState(false);
   useEffect(() => {
     const close = (e: KeyboardEvent) => {
@@ -1030,6 +1033,23 @@ function Workspace({
           (!!tool && scope.kind !== "audio")
         }
         pending={!!tool && scope.kind === "audio"}
+        references={p.resources}
+        onPrepared={(resource, key) => {
+          if (pending || busy || timelineDraft || mixDraft) return;
+          const probe = new StudioDocument(p);
+          const result = probe.edit((candidate) => {
+            const clip = candidate.scenes.find((item) => item.id === scene.id)?.audio.find((item) => item.id === scope.id);
+            if (!clip || clip.source.type !== "narration") throw new Error("Select a narration clip.");
+            let reference = candidate.resources.find((item) => item.resourceId === resource.id && item.revisionId === resource.revisionId);
+            if (!reference) {
+              reference = { id: crypto.randomUUID(), resourceId: resource.id, revisionId: resource.revisionId, parameters: {} };
+              candidate.resources.push(reference);
+            }
+            clip.source = { ...clip.source, preparedResourceRefId: reference.id, preparedKey: key };
+          });
+          if (result.success) setTool(probe.getSnapshot().production);
+          else setIssue(result.issues.map((item) => item.message).join("\n"));
+        }}
         onSelect={(id) =>
           choose(
             id
@@ -1353,9 +1373,20 @@ function Workspace({
     <div className="flex h-full min-h-0 flex-col bg-page text-text">
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-surface p-2">
         <strong className="mr-2 text-sm">{p.title}</strong>
+        {scene.prerender && <>
+          <button className={button} onClick={() => {
+            const current = scene.prerender!;
+            const mode = current.mode === "coded" ? "video" : "coded";
+            if (mode === "video" && p.settings.mode !== "timeline" &&
+                !window.confirm("Prerendered video cannot respond to authored scene interactions. Enable video for this scene?")) return;
+            structural(updateScene(scene.id, { prerender: { ...current, mode } }));
+          }}>{scene.prerender.mode === "coded" ? "Use prerendered video" : "Use coded rendering"}</button>
+          <button className={button} onClick={() => structural(updateScene(scene.id, { prerender: undefined }))}>Remove prerender</button>
+        </>}
         <button className={button} aria-expanded={library} onClick={() => setLibrary(!library)}>
           Resource Library
         </button>
+        <button className={button} aria-expanded={videoExport} onClick={() => setVideoExport(!videoExport)}>Export MP4</button>
         <button className={button} aria-expanded={subtitlesExport} onClick={() => setSubtitlesExport(!subtitlesExport)}>
           Export subtitles
         </button>
@@ -1455,6 +1486,18 @@ function Workspace({
             Reset layout
           </button>
         </div>
+      </div>
+      <div hidden={!videoExport}>
+        <VideoExport production={snapshot.production} sceneId={scene.id}
+          locked={!videoExport || pending || !!tool || !!timelineDraft || !!mixDraft}
+          onAssociate={async (sceneId, prerender) => {
+            const current = doc.getSnapshot();
+            const target = current.production.scenes.find((item) => item.id === sceneId);
+            if (!target || prerender.fingerprint !== await sceneFingerprint(current.production, target) ||
+                current.revision !== doc.getSnapshot().revision)
+              throw new Error("The scene changed since export. Export it again before attaching a prerender.");
+            if (!structural(updateScene(sceneId, { prerender }))) throw new Error("Finish pending Studio edits.");
+          }} />
       </div>
       {subtitlesExport && <SubtitleExport production={snapshot.production} sceneId={scene.id} />}
       {library && (

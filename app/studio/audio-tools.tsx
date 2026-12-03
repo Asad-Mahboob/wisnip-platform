@@ -1,3 +1,7 @@
+import { narrationKey, narrationSettings } from "../runtime/audio/narration/prepared";
+import { prepareStoredNarration, previewResourceAudio } from "./stored-narration";
+import type { Resource } from "../resources";
+import type { ResourceReference } from "../production";
 import { NARRATION_VOICES } from "../runtime/audio/narration/voices";
 import { useEffect, useRef, useState } from "react";
 import type {
@@ -7,7 +11,7 @@ import type {
 } from "../production/types";
 import { createAudio } from "../production/create";
 import {
-  waveformNarration as sharedNarration,
+  rememberWaveform,
   waveformProcedural as renderProceduralAudio,
 } from "./waveforms";
 
@@ -34,12 +38,16 @@ export function AudioTools({
   onAdd,
   onDelete,
   pending,
+  references,
+  onPrepared,
 }: {
   scene: ProductionScene;
   fps: number;
   selected: string | null;
   locked: boolean;
   pending: boolean;
+  references: ResourceReference[];
+  onPrepared: (resource: Resource, key: string) => void;
   onSelect: (id: string) => void;
   onPatch: (patch: Partial<AudioElement>) => void;
   onSave: () => void;
@@ -56,8 +64,11 @@ export function AudioTools({
   const node = useRef<AudioBufferSourceNode | null>(null);
   const buffer = useRef<AudioBuffer | null>(null);
   const generation = useRef(0);
+  const request = useRef<AbortController | null>(null);
   const a = scene.audio.find((x) => x.id === selected);
-  const key = JSON.stringify(a ?? null);
+  const key = JSON.stringify(a?.source.type === "narration" ? {
+    ...a, source: { ...a.source, preparedResourceRefId: undefined, preparedKey: undefined },
+  } : a ?? null);
   function stop() {
     const n = node.current;
     node.current = null;
@@ -71,6 +82,7 @@ export function AudioTools({
   }
   useEffect(() => {
     generation.current++;
+    request.current?.abort();
     stop();
     buffer.current = null;
     setPeaks([]);
@@ -80,6 +92,7 @@ export function AudioTools({
   useEffect(
     () => () => {
       generation.current++;
+      request.current?.abort();
       try {
         node.current?.stop();
       } catch {}
@@ -87,8 +100,10 @@ export function AudioTools({
     },
     [],
   );
-  async function prepare() {
-    if (!a || busy) return;
+  async function prepare(regenerate = false) {
+    if (!a || busy || locked) return;
+    const controller = new AbortController();
+    request.current = controller;
     const token = ++generation.current;
     setBusy(true);
     setStatus("Preparing audio…");
@@ -96,19 +111,29 @@ export function AudioTools({
       const context = ctx.current ?? (ctx.current = new AudioContext());
       await context.resume();
       let b: AudioBuffer;
-      if (a.source.type === "narration" && !a.source.preparedResourceRefId) {
-        b = await sharedNarration({ element: a, fps, context });
-      } else if (a.source.type === "code") {
-        b = await renderProceduralAudio({
-          element: a,
-          fps,
-          sampleRate: context.sampleRate,
+      let prepared: Awaited<ReturnType<typeof prepareStoredNarration>> | undefined;
+      const source = a.source;
+      const stale = source.type === "narration" && source.preparedKey !== undefined &&
+        source.preparedKey !== await narrationKey(narrationSettings(a));
+      if (source.type === "narration" && (regenerate || stale || !source.preparedResourceRefId)) {
+        prepared = await prepareStoredNarration({
+          element: a, fps, context, signal: controller.signal, regenerate,
+          progress: (message) => { if (token === generation.current) setStatus(message); },
         });
-      } else
-        throw new Error(
-          "Resource preview requires the Resource Library integration.",
-        );
+        b = prepared.buffer;
+      } else if (source.type === "code") {
+        b = await renderProceduralAudio({
+          element: a, fps, sampleRate: context.sampleRate,
+        });
+      } else {
+        const refId = source.type === "resource" ? source.resourceRefId : source.preparedResourceRefId;
+        const reference = references.find((entry) => entry.id === refId);
+        if (!reference) throw new Error("The saved audio reference is missing.");
+        b = await previewResourceAudio(reference, context, controller.signal);
+      }
+      controller.signal.throwIfAborted();
       if (token !== generation.current) return;
+      rememberWaveform(a, fps, b);
       buffer.current = b;
       const samples = b.getChannelData(0);
       setPeaks(
@@ -122,10 +147,11 @@ export function AudioTools({
         }),
       );
       setStatus(
-        `${b.duration.toFixed(2)}s generated${b.duration - a.offsetInSeconds > a.durationInFrames / fps + 1 / fps ? " — clip is shorter than audio" : ""}`,
+        `${b.duration.toFixed(2)}s ready${b.duration - a.offsetInSeconds > a.durationInFrames / fps + 1 / fps ? " — clip is shorter than audio" : ""}`,
       );
+      if (prepared) onPrepared(prepared.resource, prepared.key);
     } catch (e) {
-      if (token === generation.current) setStatus(String(e));
+      if (token === generation.current) setStatus(controller.signal.aborted ? "Preparation cancelled." : String(e));
     } finally {
       if (token === generation.current) setBusy(false);
     }
@@ -313,6 +339,7 @@ export function AudioTools({
                             ...a.source,
                             text: e.target.value,
                             preparedResourceRefId: undefined,
+                            preparedKey: undefined,
                           },
                         });
                     }}
@@ -330,6 +357,7 @@ export function AudioTools({
                             ...a.source,
                             voice: e.target.value,
                             preparedResourceRefId: undefined,
+                            preparedKey: undefined,
                           },
                         });
                     }}
@@ -367,9 +395,9 @@ export function AudioTools({
                       if (
                         n >= 0.5 &&
                         n <= 2 &&
-                        n !== Number(a.properties.speed ?? 1)
+                        n !== Number(a.properties.speed ?? 1) && a.source.type === "narration"
                       )
-                        onPatch({ properties: { ...a.properties, speed: n } });
+                        onPatch({ properties: { ...a.properties, speed: n }, source: { ...a.source, preparedResourceRefId: undefined, preparedKey: undefined } });
                     }}
                   />
                 </label>
@@ -418,15 +446,18 @@ export function AudioTools({
           <div className="flex gap-2">
             <button
               className={btn}
-              disabled={busy}
+              disabled={busy || locked}
               onClick={() => void prepare()}
             >
               {busy
                 ? "Preparing…"
                 : a.source.type === "narration"
-                  ? "Generate narration"
+                  ? a.source.preparedResourceRefId ? "Load prepared narration" : "Prepare and store narration"
                   : "Prepare audio"}
             </button>
+            {busy && <button className={btn} onClick={() => request.current?.abort()}>Cancel preparation</button>}
+            {a.source.type === "narration" && a.source.preparedResourceRefId && !busy &&
+              <button className={btn} disabled={locked} onClick={() => void prepare(true)}>Regenerate narration</button>}
             <button
               className={btn}
               disabled={!peaks.length}

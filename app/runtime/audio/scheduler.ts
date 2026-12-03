@@ -22,7 +22,7 @@ export type AudioSchedulerMetrics = {
 };
 
 export class AudioScheduler {
-  private readonly mixer: AudioMixer;
+  private readonly mixer: AudioMixer<BaseAudioContext>;
 
   private readonly timeline: ScheduledAudio[];
 
@@ -50,7 +50,7 @@ export class AudioScheduler {
 
   private driftMs = 0;
 
-  constructor(mixer: AudioMixer, timeline: ScheduledAudio[], fps: number) {
+  constructor(mixer: AudioMixer<BaseAudioContext>, timeline: ScheduledAudio[], fps: number) {
     this.mixer = mixer;
     this.timeline = timeline;
     this.fps = fps;
@@ -70,8 +70,14 @@ export class AudioScheduler {
     }
   }
 
-  private get context(): AudioContext {
+  private get context(): BaseAudioContext {
     return this.mixer.context;
+  }
+
+  scheduleOffline(): void {
+    if (this.disposed || this.context.currentTime !== 0 || this.nodes.size)
+      throw new Error("Offline scheduling requires a new audio context.");
+    for (const entry of this.timeline) this.schedule(entry, 0);
   }
 
   private expectedProductionTime(): number {

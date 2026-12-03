@@ -1,7 +1,10 @@
+import { ResourceRegistry } from "../../resources/registry";
+import { MediaUpload } from "../../components/admin/media-upload";
+import { MEDIA_BUCKET } from "../../resources/media.server";
 import { ResourceComponents } from "../../components/admin/resource-components";
 import { createComponent } from "../../resources/authoring";
 import { duplicateResource } from "../../resources/create";
-import { Form, data, useNavigation } from "react-router";
+import { Form, data, useNavigation, useSubmit } from "react-router";
 import { useEffect, useState } from "react";
 import { ResourcePreview } from "../../components/admin/resource-preview";
 import type { Route } from "./+types/resources";
@@ -21,7 +24,9 @@ export async function loader({ request }: Route.LoaderArgs) {
     const r = validateResource(row.document);
     if (r.success) revisions.push(r.resource);
   }
-  return data({ revisions }, { headers });
+  const { data: catalog, error: catalogError } = await supabase.from("resources").select("id,archived_at");
+  if (catalogError) throw new Response("Unable to read resource archive status.", { status: 500, headers });
+  return data({ revisions, archivedIds: (catalog ?? []).filter((entry) => entry.archived_at).map((entry) => entry.id) }, { headers });
 }
 export async function action({ request }: Route.ActionArgs) {
   const { supabase, headers } = await requireAdmin(request);
@@ -29,13 +34,22 @@ export async function action({ request }: Route.ActionArgs) {
     throw new Response("Invalid origin", { status: 403, headers });
   try {
     const f = await request.formData();
+    const intent = f.get("intent");
+    if (intent === "archive" || intent === "restore") {
+      const id = String(f.get("resourceId") ?? "");
+      if (!/^[a-f0-9-]{36}$/i.test(id)) throw new Error("Select a saved resource.");
+      const { data: updated, error } = await supabase.from("resources")
+        .update({ archived_at: intent === "archive" ? new Date().toISOString() : null })
+        .eq("id", id).select("id").maybeSingle();
+      if (error || !updated) throw new Error("Unable to update resource archive status.");
+      return data({ saved: null, error: null }, { headers });
+    }
     const parsed = parseResource(String(f.get("document") ?? ""));
     if (!parsed.success)
       throw new Error(
         parsed.issues.map((i) => `${i.path}: ${i.message}`).join("\n"),
       );
     const original = parsed.resource;
-    const intent = f.get("intent");
     if (intent !== "create" && intent !== "revise")
       throw new Error("Invalid operation");
     if (intent === "revise") {
@@ -48,6 +62,14 @@ export async function action({ request }: Route.ActionArgs) {
       if (error || !base || original.revisionId !== String(f.get("base")))
         throw new Error("Resource identity cannot change");
     }
+    if (original.source.type === "asset") {
+      const { bucket, path, checksum, byteSize } = original.source;
+      const object = await supabase.storage.from(bucket).info(path);
+      if (object.error || !object.data || object.data.size !== byteSize)
+        throw new Error("The referenced asset is inaccessible or its saved size does not match.");
+      if (bucket === MEDIA_BUCKET && (!checksum || !path.startsWith(checksum + ".")))
+        throw new Error("Use an uploaded asset with a matching content checksum.");
+    }
     const r =
       intent === "create"
         ? {
@@ -57,6 +79,17 @@ export async function action({ request }: Route.ActionArgs) {
             createdAt: new Date().toISOString(),
           }
         : createResourceRevision(original);
+    if (r.dependencies.length) {
+      const registry = new ResourceRegistry(async ({ resourceId, revisionId }) => {
+        if (resourceId === r.id && revisionId === r.revisionId) return r;
+        const { data, error } = await supabase.from("resource_revisions").select("document")
+          .eq("resource_id", resourceId).eq("id", revisionId).maybeSingle();
+        if (error || !data) throw new Error(`Missing dependency ${resourceId}, revision ${revisionId}.`);
+        return data.document;
+      });
+      try { await registry.resolve({ resourceId: r.id, revisionId: r.revisionId }); }
+      finally { registry.dispose(); }
+    }
     const { error } = await supabase.rpc("studio_save_resource", {
       p_document: r,
       p_new: intent === "create",
@@ -77,14 +110,18 @@ export default function Resources({
   actionData,
 }: Route.ComponentProps) {
   const [search, setSearch] = useState("");
+  const [archived, setArchived] = useState(false);
   const [kind, setKind] = useState<Resource["kind"]>("object");
   const [draft, setDraft] = useState("");
+  const [savedText, setSavedText] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
   const [undo, setUndo] = useState<string[]>([]);
   const [redo, setRedo] = useState<string[]>([]);
   const [editError, setEditError] = useState("");
   const [scope, setScope] = useState("json");
   const [scopedDraft, setScopedDraft] = useState<string | null>(null);
+  const [componentPending, setComponentPending] = useState(false);
+  const submit = useSubmit();
   function clearEditing() {
     setUndo([]);
     setRedo([]);
@@ -92,6 +129,7 @@ export default function Resources({
     setEditError("");
     setScope("json");
     setScopedDraft(null);
+    setComponentPending(false);
   }
   function apply(resource: unknown) {
     const result = validateResource(resource);
@@ -118,12 +156,15 @@ export default function Resources({
     clearEditing();
     setBase(r.revisionId);
     setIdentity(r.id);
-    setDraft(JSON.stringify(r, null, 2));
+    const text = JSON.stringify(r, null, 2);
+    setSavedText(text);
+    setDraft(text);
   }
   function fresh() {
     clearEditing();
     setBase("");
     setIdentity("");
+    setSavedText("");
     setDraft(
       JSON.stringify(
         createResource("Untitled resource", kind, { type: "data", data: {} }),
@@ -162,6 +203,12 @@ export default function Resources({
   }
   const [ratio, setRatio] = useState(45);
   useEffect(() => {
+    if (draft === savedText && scopedDraft === null && !componentPending) return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [draft, savedText, scopedDraft, componentPending]);
+  useEffect(() => {
     if (actionData?.saved) open(actionData.saved);
   }, [actionData]);
   return (
@@ -170,10 +217,10 @@ export default function Resources({
         method="post"
         className="flex min-h-0 min-w-0 flex-1 flex-col gap-3"
         onSubmit={(e) => {
-          if (!valid || scopedDraft !== null) e.preventDefault();
+          if (!valid || scopedDraft !== null || componentPending) e.preventDefault();
         }}
       >
-        <input type="hidden" name="intent" value={base ? "revise" : "create"} />
+        <input type="hidden" name="resourceId" value={identity} />
         <input type="hidden" name="base" value={base} />
         <input type="hidden" name="document" value={draft} />
         <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border pb-3">
@@ -219,34 +266,40 @@ export default function Resources({
             Discard
           </button>
           {resource?.authoring && <button type="button" className={btn}
-            onClick={() => setComponents(!components)}>Components</button>}
+            disabled={componentPending} onClick={() => setComponents(!components)}>Components</button>}
           {resource?.source.type === "data" && resource.target !== "audio" && !resource.authoring &&
             Object.keys(resource.source.data).length === 0 && <button type="button" className={btn}
-              disabled={scopedDraft !== null} onClick={() => {
+              disabled={scopedDraft !== null || componentPending} onClick={() => {
                 const group = createComponent("group", null);
                 const mesh = createComponent("mesh", group.id);
                 if (apply({ ...resource, authoring: { version: 1, components: [group, mesh] } })) setSelected(mesh.id);
               }}>Enable component authoring</button>}
-          <button type="button" className={btn} disabled={!undo.length || scopedDraft !== null} onClick={() => {
+          <button type="button" className={btn} disabled={!undo.length || scopedDraft !== null || componentPending} onClick={() => {
             setRedo((future) => [draft, ...future]);
             setDraft(undo.at(-1)!);
             setUndo(undo.slice(0, -1));
           }}>Undo</button>
-          <button type="button" className={btn} disabled={!redo.length || scopedDraft !== null} onClick={() => {
+          <button type="button" className={btn} disabled={!redo.length || scopedDraft !== null || componentPending} onClick={() => {
             setUndo((past) => [...past, draft]);
             setDraft(redo[0]);
             setRedo(redo.slice(1));
           }}>Redo</button>
-          {resource && <button type="button" className={btn} disabled={scopedDraft !== null} onClick={() => {
+          {resource && <button type="button" className={btn} disabled={scopedDraft !== null || componentPending} onClick={() => {
             const copied = duplicateResource(resource);
             clearEditing();
             setBase("");
             setIdentity("");
             setDraft(JSON.stringify(copied, null, 2));
           }}>Duplicate resource</button>}
+          {identity && <button type="button" className={btn} disabled={busy || scopedDraft !== null || componentPending} onClick={() => {
+            submit({ intent: loaderData.archivedIds.includes(identity) ? "restore" : "archive", resourceId: identity }, { method: "post" });
+          }}>
+            {loaderData.archivedIds.includes(identity) ? "Restore resource" : "Archive resource"}
+          </button>}
           <button
+            name="intent" value={base ? "revise" : "create"}
             className={btn + " bg-soft font-semibold"}
-            disabled={!valid || busy || scopedDraft !== null}
+            disabled={!valid || busy || scopedDraft !== null || componentPending || loaderData.archivedIds.includes(identity)}
           >
             {busy ? "Saving…" : base ? "Save revision" : "Create resource"}
           </button>
@@ -266,6 +319,7 @@ export default function Resources({
                   type="button"
                   key={r.revisionId}
                   className="block text-xs p-2 hover:bg-soft"
+                  disabled={scopedDraft !== null || componentPending}
                   onClick={() => open(r)}
                 >
                   {new Date(r.createdAt).toLocaleString()} · {r.revisionId}
@@ -291,12 +345,13 @@ export default function Resources({
                   <option key={k}>{k}</option>
                 ))}
               </select>
-              <button type="button" className={btn} onClick={fresh}>
+              <button type="button" className={btn} disabled={scopedDraft !== null || componentPending} onClick={fresh}>
                 + New resource
               </button>
               <button
                 type="button"
                 className={btn}
+                disabled={scopedDraft !== null || componentPending}
                 onClick={() => {
                   clearEditing();
                   setBase("");
@@ -307,9 +362,20 @@ export default function Resources({
               >
                 Import JSON
               </button>
+              <label className="flex gap-2 text-xs"><input type="checkbox" checked={archived}
+                onChange={(event) => setArchived(event.target.checked)} /> Show archived resources</label>
+              <MediaUpload disabled={busy || scopedDraft !== null || componentPending} onUploaded={(source, category, name) => {
+                const assetKind = category === "video" ? "object" : category as Resource["kind"];
+                const next = createResource(name, assetKind, source);
+                clearEditing();
+                setBase("");
+                setIdentity("");
+                setKind(assetKind);
+                setDraft(JSON.stringify(next, null, 2));
+              }} />
               {latest
                 .filter((r) =>
-                  r.kind === kind && `${r.name} ${r.kind}`
+                  r.kind === kind && loaderData.archivedIds.includes(r.id) === archived && `${r.name} ${r.kind}`
                     .toLowerCase()
                     .includes(search.toLowerCase()),
                 )
@@ -321,7 +387,8 @@ export default function Resources({
                       "rounded border border-border p-2 text-left text-sm hover:bg-soft " +
                       (identity === r.id ? "bg-soft" : "")
                     }
-                    onClick={() => open(r)}
+                    disabled={scopedDraft !== null || componentPending}
+                  onClick={() => open(r)}
                   >
                     {r.name}
                     <span className="block text-xs text-muted">{r.kind}</span>
@@ -334,7 +401,8 @@ export default function Resources({
               <input type="range" min={180} max={380} className="mx-2" aria-label="Component panel width"
                 value={componentWidth} onChange={(event) => setComponentWidth(Number(event.target.value))} />
               <ResourceComponents resource={resource} selected={selected} select={setSelected}
-                apply={apply} locked={scopedDraft !== null || busy} />
+                apply={apply} locked={scopedDraft !== null || busy}
+                pending={componentPending} onPending={setComponentPending} />
             </aside>
           )}
           <div
@@ -349,7 +417,7 @@ export default function Resources({
             {mode !== "Visual" && (
               <section className="flex min-w-0 min-h-0 flex-col overflow-hidden rounded border border-border">
                 <div className="flex shrink-0 items-center justify-between border-b border-border p-2 text-sm">
-                  <select aria-label="Resource editor scope" className={btn} disabled={scopedDraft !== null}
+                  <select aria-label="Resource editor scope" className={btn} disabled={scopedDraft !== null || componentPending}
                     value={scope} onChange={(event) => setScope(event.target.value)}>
                     <option value="json">Resource JSON</option>
                     {resource?.source.type === "code" && <option value="source">Executable source</option>}
@@ -397,6 +465,18 @@ export default function Resources({
                   resource={parsed.resource}
                   revisions={loaderData.revisions}
                   selected={selected}
+                  onModelOverride={scopedDraft === null && !componentPending && !busy && resource ? (id, patch) => {
+                    const modelOverrides = { ...resource.modelOverrides };
+                    if (patch) modelOverrides[id] = { ...modelOverrides[id], ...patch };
+                    else delete modelOverrides[id];
+                    apply({ ...resource, modelOverrides });
+                  } : undefined}
+                  onSelect={scopedDraft === null && !componentPending && !busy ? setSelected : undefined}
+                  onTransform={scopedDraft === null && !componentPending && !busy && resource?.authoring ? (id, patch) => {
+                    apply({ ...resource, authoring: { ...resource.authoring!, components: resource.authoring!.components.map(
+                      (node) => node.id === id ? { ...node, ...patch } : node,
+                    ) } });
+                  } : undefined}
                 />
               ) : (
                 <p className="p-4 text-sm text-muted">

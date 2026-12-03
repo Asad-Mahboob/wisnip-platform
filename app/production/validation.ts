@@ -67,6 +67,7 @@ const audioSource = z.discriminatedUnion("type", [
     voice: z.string().min(1),
 
     preparedResourceRefId: id.optional(),
+    preparedKey: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   }),
 
   z.strictObject({
@@ -134,6 +135,12 @@ const productionScene = z.strictObject({
   durationInFrames: duration,
 
   code: codeModule.optional(),
+    prerender: z.strictObject({
+      resourceId: id,
+      revisionId: id,
+      fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
+      mode: z.enum(["coded", "video"]),
+    }).optional(),
 
   visuals: z.array(visualElement),
   audio: z.array(audioElement),

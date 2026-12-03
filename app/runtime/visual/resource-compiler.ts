@@ -1,3 +1,4 @@
+import { isVisualBinary, visualAssetIdentity } from "./model-preparation";
 import { structuredResourceSource } from "./structured-resource";
 import type { PreparedResources, ResolvedResource } from "../../resources";
 
@@ -66,9 +67,13 @@ export function compileVisualResources(
     }
 
     if (resource.source.type === "asset") {
-      throw new Error(
-        `Binary visual resource "${resource.name}" requires an asset loader.`,
-      );
+      if (!isVisualBinary(resource)) throw new Error(`Unsupported binary dependency "${resource.name}".`);
+      const identity = JSON.stringify(visualAssetIdentity(resource));
+      const code = resource.source.mimeType === "model/gltf-binary"
+        ? `module.exports = { __esModule: true, default: ${identity}, instantiate: () => require("@wisnip/models").instantiateModel(${identity}) };`
+        : `module.exports = { __esModule: true, default: require("@wisnip/assets").getAssetUrl(${identity}) };`;
+      modules.set(moduleId, { id: moduleId, code, imports: {} });
+      return moduleId;
     }
 
     const dependencyImports: Record<string, string> = Object.create(null);
@@ -115,7 +120,7 @@ export function compileVisualResources(
   for (const entry of prepared.getAll()) {
     const resource = entry.resolved.resource;
 
-    if (resource.target === "audio" || resource.source.type === "asset") {
+    if (resource.target === "audio" || (resource.source.type === "asset" && !isVisualBinary(resource))) {
       continue;
     }
 
@@ -123,6 +128,7 @@ export function compileVisualResources(
 
     imports[`@wisnip/resource/${entry.reference.id}`] = moduleId;
 
+    if (resource.source.type === "asset") continue;
     references.set(entry.reference.id, {
       moduleId,
 

@@ -55,6 +55,8 @@ export function createAudioResourceResolver(
 
     return {
       url,
+      byteSize: resource.source.byteSize,
+      checksum: resource.source.checksum,
 
       cacheKey: JSON.stringify([
         resource.id,

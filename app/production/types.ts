@@ -60,6 +60,7 @@ export type AudioSource =
       language: string;
       voice: string;
       preparedResourceRefId?: string;
+      preparedKey?: string;
     }
   | {
       type: "code";
@@ -116,6 +117,13 @@ export type SubtitleTrack = {
   style: JsonObject;
 };
 
+export type ScenePrerender = {
+  resourceId: string;
+  revisionId: string;
+  fingerprint: string;
+  mode: "coded" | "video";
+};
+
 export type ProductionScene = {
   id: string;
   name: string;
@@ -123,6 +131,8 @@ export type ProductionScene = {
   durationInFrames: number;
 
   code?: CodeModule;
+
+  prerender?: ScenePrerender;
 
   visuals: VisualElement[];
   audio: AudioElement[];

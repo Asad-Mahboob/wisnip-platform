@@ -1,3 +1,4 @@
+import { modelOverridesSchema } from "./model-overrides";
 import { resourceAuthoringSchema } from "./authoring";
 import { z } from "zod";
 
@@ -80,6 +81,7 @@ const sourceSchema = z.discriminatedUnion("type", [
       .refine(
         (path) =>
           !path.startsWith("/") &&
+          !/[\x00-\x1f\x7f]|%(?:00|2e|2f|5c)/i.test(path) &&
           !path.includes("\\") &&
           path
             .split("/")
@@ -168,12 +170,16 @@ export const resourceSchema = z
 
     metadata: jsonObject,
     authoring: resourceAuthoringSchema.optional(),
+    modelOverrides: modelOverridesSchema.optional(),
 
     createdAt: z.iso.datetime(),
   })
   .superRefine((resource, ctx) => {
     if (resource.authoring && (resource.target === "audio" || resource.source.type !== "data")) {
       ctx.addIssue({ code: "custom", path: ["authoring"], message: "Structured components require a visual or shared data resource." });
+    }
+    if (resource.modelOverrides && (resource.source.type !== "asset" || resource.source.mimeType !== "model/gltf-binary")) {
+      ctx.addIssue({ code: "custom", path: ["modelOverrides"], message: "Node overrides require a GLB asset." });
     }
     const parameterNames = new Set<string>();
 

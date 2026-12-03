@@ -27,7 +27,7 @@ export function ResourceLibrary({
     return () => controller.abort();
   }, []);
   const filtered = catalog?.filter((revision) =>
-    (!kind || revision.kind === kind) &&
+    !revision.archived && (!kind || revision.kind === kind) &&
     revision.name.toLowerCase().includes(search.trim().toLowerCase()),
   );
   const revision = filtered?.find((entry) => entry.revisionId === selected);

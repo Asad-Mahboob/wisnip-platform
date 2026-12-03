@@ -1,3 +1,4 @@
+import type { ModelOverrides } from "../../resources/model-overrides";
 import * as THREE from "three";
 
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
@@ -8,6 +9,8 @@ import type { GLTF } from "three/addons/loaders/GLTFLoader.js";
 
 export type ModelInstance = {
   root: THREE.Object3D;
+
+  nodes: Map<string, THREE.Object3D>;
 
   bones: Map<string, THREE.Bone>;
 
@@ -196,7 +199,7 @@ export class ModelManager {
     return this.models.has(id);
   }
 
-  instantiate(id: string): ModelInstance {
+  instantiate(id: string, overrides?: ModelOverrides): ModelInstance {
     this.assertAvailable();
 
     const entry = this.models.get(id);
@@ -207,6 +210,35 @@ export class ModelManager {
 
     const root = cloneSkeleton(entry.model.scene);
 
+    const nodes = new Map<string, THREE.Object3D>();
+    const pending = [{ path: "0", object: root }];
+    while (pending.length) {
+      const { path, object } = pending.pop()!;
+      nodes.set(path, object);
+      for (let index = object.children.length - 1; index >= 0; index--) {
+        pending.push({ path: path + "/" + index, object: object.children[index] });
+      }
+    }
+    const materials = new Set<THREE.Material>();
+    for (const [path, override] of Object.entries(overrides ?? {})) {
+      const object = nodes.get(path);
+      if (!object) continue;
+      if (override.position) object.position.fromArray(override.position);
+      if (override.rotation) object.rotation.set(...override.rotation);
+      if (override.scale) object.scale.fromArray(override.scale);
+      if (override.visible !== undefined) object.visible = override.visible;
+      if ((object as THREE.Mesh).isMesh && override.color) {
+        const mesh = object as THREE.Mesh;
+        const recolor = (material: THREE.Material) => {
+          if (!("color" in material) || !(material.color instanceof THREE.Color)) return material;
+          const clone = material.clone() as THREE.MeshStandardMaterial;
+          clone.color.set(override.color!);
+          materials.add(clone);
+          return clone;
+        };
+        mesh.material = Array.isArray(mesh.material) ? mesh.material.map(recolor) : recolor(mesh.material);
+      }
+    }
     const mixer = new THREE.AnimationMixer(root);
 
     const bones = new Map<string, THREE.Bone>();
@@ -280,6 +312,7 @@ export class ModelManager {
 
     const instance: ModelInstance = {
       root,
+      nodes,
 
       bones,
 
@@ -351,6 +384,9 @@ export class ModelManager {
           skeleton.dispose();
         }
 
+        for (const material of materials) material.dispose();
+        materials.clear();
+        nodes.clear();
         bones.clear();
 
         restPose.clear();

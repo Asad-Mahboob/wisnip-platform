@@ -1,3 +1,6 @@
+import { registerVisualAssets, getAssetUrl, disposeVisualAssets } from "./binary-api";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { TransformControls } from "three/addons/controls/TransformControls.js";
 import React, { useLayoutEffect } from "react";
 
 import * as JSXRuntime from "react/jsx-runtime";
@@ -28,6 +31,8 @@ const allowedModules: Record<string, unknown> = {
   "react/jsx-runtime": JSXRuntime,
   "react/jsx-dev-runtime": JSXDevRuntime,
   three: THREE,
+  "@wisnip/assets": Object.freeze({ getAssetUrl }),
+  "@wisnip/authoring": Object.freeze({ OrbitControls, TransformControls }),
 
   "@wisnip/models": Object.freeze({
     instantiateModel,
@@ -272,6 +277,7 @@ function handleMessage(event: MessageEvent<VisualRuntimeMessage>): void {
       root.unmount();
     } finally {
       disposeModels();
+      disposeVisualAssets();
 
       registeredModules.clear();
       moduleCache.clear();
@@ -297,6 +303,7 @@ function handleMessage(event: MessageEvent<VisualRuntimeMessage>): void {
 
     void registerModels(message.payload)
       .then(() => {
+        if (!disposed) registerVisualAssets(message.payload.assets ?? [], message.payload.aliases);
         if (disposed) return;
 
         modelStatus = "ready";
@@ -312,6 +319,7 @@ function handleMessage(event: MessageEvent<VisualRuntimeMessage>): void {
         modelStatus = "error";
 
         disposeModels();
+      disposeVisualAssets();
 
         send({
           type: "wisnip:models-error",

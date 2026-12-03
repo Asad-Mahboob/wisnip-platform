@@ -1,3 +1,4 @@
+import { NARRATION_MODEL_ID as MODEL_ID } from "./prepared";
 import { KokoroTTS } from "kokoro-js";
 
 import type {
@@ -10,7 +11,7 @@ import type {
 
 import { isSupportedVoice } from "./voices";
 
-const MODEL_ID = "onnx-community/Kokoro-82M-v1.0-ONNX";
+
 
 const worker = self as unknown as {
   postMessage(

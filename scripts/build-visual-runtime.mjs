@@ -1,12 +1,11 @@
 import { build } from "esbuild";
 
 await build({
-  entryPoints: [
-    "app/runtime/visual/sandbox-entry.tsx",
-  ],
-
-  outfile:
-    "public/runtime/visual-runtime.js",
+  entryPoints: {
+    "visual-runtime": "app/runtime/visual/sandbox-entry.tsx",
+    "export-renderer": "app/export/render-entry.tsx",
+  },
+  outdir: "public/runtime",
 
   bundle: true,
 

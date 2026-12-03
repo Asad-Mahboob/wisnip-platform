@@ -7,12 +7,14 @@ const field = "rounded border border-border bg-page px-2 py-1 text-xs";
 const axes = ["X", "Y", "Z"] as const;
 const kinds = ["group", "mesh", "bone", "light"] as const;
 
-export function ResourceComponents({ resource, selected, select, apply, locked }: {
+export function ResourceComponents({ resource, selected, select, apply, locked, pending, onPending }: {
   resource: Resource;
   selected: string | null;
   select: (id: string | null) => void;
   apply: (resource: Resource) => boolean;
   locked: boolean;
+  pending: boolean;
+  onPending: (pending: boolean) => void;
 }) {
   const [filter, setFilter] = useState("");
   const [collapsed, setCollapsed] = useState<string[]>([]);
@@ -64,6 +66,7 @@ export function ResourceComponents({ resource, selected, select, apply, locked }
             </button>}
             <button type="button" aria-pressed={entry.id === selected}
               className={`min-w-0 flex-1 truncate px-1 py-1 text-left ${entry.id === selected ? "bg-soft font-medium" : ""}`}
+              disabled={pending}
               onClick={() => select(entry.id)}>{entry.name} <span className="text-muted">· {entry.kind}</span></button>
           </div>
           {!closed && hasChildren && branches(entry.id)}
@@ -82,27 +85,27 @@ export function ResourceComponents({ resource, selected, select, apply, locked }
           onChange={(event) => setNewKind(event.target.value as ResourceComponent["kind"])}>
           {kinds.map((kind) => <option key={kind}>{kind}</option>)}
         </select>
-        <button type="button" className={field} onClick={() => {
+        <button type="button" className={field} disabled={pending} onClick={() => {
           const created = createComponent(newKind, node?.id ?? null);
           if (commit([...components, created])) select(created.id);
         }}>{node ? "Add child" : "Add component"}</button>
-        {node && <button type="button" className={field} onClick={() => select(null)}>Select root</button>}
+        {node && <button type="button" className={field} disabled={pending} onClick={() => select(null)}>Select root</button>}
       </div>
       {node && <>
         <h3 className="break-words font-semibold">{[resource.name, ...path].join(" / ")}</h3>
         <div className="flex flex-wrap gap-1">
-          <button type="button" className={field} onClick={() => {
+          <button type="button" className={field} disabled={pending} onClick={() => {
             const copies = duplicateComponentSubtree(components, node.id);
             const copy = copies.find((item) => item.parentId === node.parentId);
             if (commit([...components, ...copies]) && copy) select(copy.id);
           }}>Duplicate branch</button>
-          <button type="button" className={field} onClick={() => {
+          <button type="button" className={field} disabled={pending} onClick={() => {
             if (commit(components.filter(({ id }) => !descendants.has(id)))) select(node.parentId);
           }}>Remove branch</button>
           {[-1, 1].map((direction) => {
             const siblings = tree.get(node.parentId)!;
             const neighbor = siblings[siblings.findIndex(({ id }) => id === node.id) + direction];
-            return <button type="button" className={field} key={direction} disabled={!neighbor}
+            return <button type="button" className={field} key={direction} disabled={!neighbor || pending}
               onClick={() => {
                 const next = [...components];
                 const from = next.indexOf(node);
@@ -113,22 +116,23 @@ export function ResourceComponents({ resource, selected, select, apply, locked }
           })}
         </div>
         <label className="block">Parent
-          <select className={field + " ml-2"} value={node.parentId ?? ""} onChange={(event) =>
+          <select className={field + " ml-2"} value={node.parentId ?? ""} disabled={pending} onChange={(event) =>
             replace({ ...node, parentId: event.target.value || null })}>
             <option value="">Root</option>
             {components.filter(({ id }) => !descendants.has(id)).map((parent) =>
               <option value={parent.id} key={parent.id}>{parent.name}</option>)}
           </select>
         </label>
-        <Inspector key={node.id} node={node} replace={replace} />
+        <Inspector key={node.id} node={node} replace={replace} onPending={onPending} />
       </>}
     </fieldset>
   </section>;
 }
 
-function Inspector({ node, replace }: {
+function Inspector({ node, replace, onPending }: {
   node: ResourceComponent;
   replace: (node: ResourceComponent) => boolean;
+  onPending: (pending: boolean) => void;
 }) {
   function setNumber(value: string, update: (value: number) => ResourceComponent) {
     if (value.trim() && Number.isFinite(Number(value))) replace(update(Number(value)));
@@ -190,17 +194,17 @@ function Inspector({ node, replace }: {
     </fieldset>
     <label className="block">Component definition
       <textarea className={field + " block h-36 w-full font-mono"} value={draft ?? serialized}
-        onChange={(event) => setDraft(event.target.value)} spellCheck={false} />
+        onChange={(event) => { setDraft(event.target.value); onPending(true); }} spellCheck={false} />
     </label>
     {draft !== null && <div className="flex gap-1">
       <button type="button" className={field} onClick={() => {
         try {
           const next = componentSchema.parse(JSON.parse(draft));
           if (next.id !== node.id) throw new Error("Component identity cannot change.");
-          if (replace(next)) { setError(""); setDraft(null); }
+          if (replace(next)) { setError(""); setDraft(null); onPending(false); }
         } catch (error) { setError(error instanceof Error ? error.message : String(error)); }
       }}>Apply component</button>
-      <button type="button" className={field} onClick={() => { setDraft(null); setError(""); }}>Discard component edits</button>
+      <button type="button" className={field} onClick={() => { setDraft(null); setError(""); onPending(false); }}>Discard component edits</button>
     </div>}
     {error && <p role="alert" className="whitespace-pre-wrap text-red-500">{error}</p>}
   </>;

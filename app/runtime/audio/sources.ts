@@ -1,3 +1,5 @@
+import { calculateChecksum, readAssetResponse } from "../../resources/asset-loader";
+import { narrationKey, narrationSettings } from "./narration/prepared";
 import type { AudioElement, ResourceReference } from "../../production/types";
 
 import { AudioBufferCache } from "./buffer-cache";
@@ -5,6 +7,8 @@ import { AudioBufferCache } from "./buffer-cache";
 export type ResolvedAudioResource = {
   url: string;
   cacheKey: string;
+  byteSize?: number;
+  checksum?: string | null;
 };
 
 export type AudioResourceResolver = (
@@ -24,7 +28,7 @@ export type ProceduralAudioRenderer = (
 export type NarrationAudioRequest = {
   element: AudioElement;
   fps: number;
-  context: AudioContext;
+  context: BaseAudioContext;
 };
 
 export type NarrationAudioRenderer = (
@@ -32,7 +36,7 @@ export type NarrationAudioRenderer = (
 ) => Promise<AudioBuffer>;
 
 export type AudioSourceOptions = {
-  context: AudioContext;
+  context: BaseAudioContext;
   resources: ResourceReference[];
   resolveResource: AudioResourceResolver;
   renderProcedural?: ProceduralAudioRenderer;
@@ -43,7 +47,7 @@ export type AudioSourceOptions = {
 export class AudioSourceManager {
   readonly cache: AudioBufferCache;
 
-  private readonly context: AudioContext;
+  private readonly context: BaseAudioContext;
 
   private readonly resources = new Map<string, ResourceReference>();
 
@@ -109,7 +113,10 @@ export class AudioSourceManager {
         throw new Error(`Audio loading failed: ${response.status}`);
       }
 
-      const bytes = await response.arrayBuffer();
+      const bytes = resource.byteSize === undefined ? await response.arrayBuffer()
+        : await readAssetResponse(response, resource.byteSize, 64 * 1024 * 1024, () => this.assertAvailable());
+      if (resource.checksum && await calculateChecksum(bytes) !== resource.checksum.toLowerCase())
+        throw new Error("The saved audio asset failed checksum verification.");
 
       this.assertAvailable();
 
@@ -132,7 +139,9 @@ export class AudioSourceManager {
 
       case "narration": {
         if (source.preparedResourceRefId) {
-          return this.loadResource(source.preparedResourceRefId);
+          if (!source.preparedKey || source.preparedKey === await narrationKey(narrationSettings(element)))
+            return this.loadResource(source.preparedResourceRefId);
+          throw new Error(`Narration settings changed for "${element.name}". Prepare the clip again.`);
         }
 
         const render = this.renderNarration;
@@ -224,10 +233,13 @@ export class AudioSourceManager {
   async prepare(
     elements: AudioElement[],
     fps: number,
+    maximumBytes = 256 * 1024 * 1024,
   ): Promise<Map<string, AudioBuffer>> {
     this.assertAvailable();
 
     const prepared = new Map<string, AudioBuffer>();
+    const counted = new Set<AudioBuffer>();
+    let bytes = 0;
 
     for (const element of elements) {
       this.assertAvailable();
@@ -239,6 +251,11 @@ export class AudioSourceManager {
       this.assertAvailable();
 
       this.validateDuration(element, buffer, fps);
+      if (!counted.has(buffer)) {
+        counted.add(buffer);
+        bytes += buffer.length * buffer.numberOfChannels * 4;
+        if (bytes > maximumBytes) throw new Error("The decoded audio mix exceeds the preparation memory limit.");
+      }
 
       prepared.set(element.id, buffer);
     }

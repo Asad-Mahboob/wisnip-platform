@@ -1,3 +1,4 @@
+import type { ModelOverrides } from "./model-overrides";
 import type { ResourceAuthoring } from "./authoring";
 import type { JsonObject, JsonValue, CodeModule } from "../production";
 
@@ -101,6 +102,8 @@ export type Resource = {
   metadata: JsonObject;
 
   authoring?: ResourceAuthoring;
+
+  modelOverrides?: ModelOverrides;
 
   createdAt: string;
 };

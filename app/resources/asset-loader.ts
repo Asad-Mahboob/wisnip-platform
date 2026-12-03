@@ -43,6 +43,67 @@ export async function calculateChecksum(buffer: ArrayBuffer): Promise<string> {
     .join("");
 }
 
+export async function readAssetResponse(
+  response: Response,
+  expectedBytes: number,
+  maxAssetBytes: number,
+  assertAvailable: () => void = () => {},
+): Promise<ArrayBuffer> {
+  if (!Number.isSafeInteger(expectedBytes) || expectedBytes < 0 || expectedBytes > maxAssetBytes) {
+    await response.body?.cancel();
+    throw new Error("Invalid declared asset size.");
+  }
+  const length = response.headers.get("content-length");
+
+  if (length !== null && Number(length) > maxAssetBytes) {
+    await response.body?.cancel();
+
+    throw new Error("Asset exceeds maximum permitted size.");
+  }
+
+  if (!response.body) {
+    throw new Error("Asset response has no body.");
+  }
+
+  const reader = response.body.getReader();
+
+  const result = new Uint8Array(expectedBytes);
+
+  let received = 0;
+
+  try {
+    while (true) {
+      assertAvailable();
+
+      const { done, value } = await reader.read();
+
+      if (done) break;
+
+      if (received + value.byteLength > expectedBytes) {
+        throw new Error("Asset exceeds its declared byte size.");
+      }
+
+      result.set(value, received);
+
+      received += value.byteLength;
+    }
+
+    if (received !== expectedBytes) {
+      throw new Error(
+        `Asset size mismatch: expected ${expectedBytes}, received ${received}.`,
+      );
+    }
+
+    return result.buffer;
+  } catch (error) {
+    await reader.cancel().catch(() => {});
+
+    throw error;
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 export class AssetLoader {
   readonly cache: AssetCache;
 
@@ -74,67 +135,16 @@ export class AssetLoader {
     this.controller.signal.throwIfAborted();
   }
 
-  private async readResponse(
-    response: Response,
-    expectedBytes: number,
-  ): Promise<ArrayBuffer> {
-    const length = response.headers.get("content-length");
-
-    if (length !== null && Number(length) > this.maxAssetBytes) {
-      await response.body?.cancel();
-
-      throw new Error("Asset exceeds maximum permitted size.");
-    }
-
-    if (!response.body) {
-      throw new Error("Asset response has no body.");
-    }
-
-    const reader = response.body.getReader();
-
-    const result = new Uint8Array(expectedBytes);
-
-    let received = 0;
-
-    try {
-      while (true) {
-        this.assertAvailable();
-
-        const { done, value } = await reader.read();
-
-        if (done) break;
-
-        if (received + value.byteLength > expectedBytes) {
-          throw new Error("Asset exceeds its declared byte size.");
-        }
-
-        result.set(value, received);
-
-        received += value.byteLength;
-      }
-
-      if (received !== expectedBytes) {
-        throw new Error(
-          `Asset size mismatch: expected ${expectedBytes}, received ${received}.`,
-        );
-      }
-
-      return result.buffer;
-    } catch (error) {
-      await reader.cancel().catch(() => {});
-
-      throw error;
-    } finally {
-      reader.releaseLock();
-    }
-  }
-
   async load(referenceId: string): Promise<LoadedAsset> {
     this.assertAvailable();
 
     const prepared = this.options.resources.get(referenceId);
 
-    const resource = prepared.resolved.resource;
+    return this.loadResource(prepared.resolved.resource);
+  }
+
+  async loadResource(resource: Resource): Promise<LoadedAsset> {
+    this.assertAvailable();
 
     if (resource.source.type !== "asset") {
       throw new Error(`Resource "${resource.name}" is not a binary asset.`);
@@ -173,7 +183,7 @@ export class AssetLoader {
           throw new Error(`Asset download failed: HTTP ${response.status}`);
         }
 
-        const data = await this.readResponse(response, source.byteSize);
+        const data = await readAssetResponse(response, source.byteSize, this.maxAssetBytes, () => this.assertAvailable());
 
         this.assertAvailable();
 

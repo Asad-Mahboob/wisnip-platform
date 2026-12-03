@@ -8,7 +8,7 @@ import { AssetLoader } from "../../resources";
 
 import type { PreparedResources, AssetUrlResolver } from "../../resources";
 
-import { prepareVisualModels } from "./model-preparation";
+import { hasVisualBinary, prepareVisualModels } from "./model-preparation";
 
 import { compileVisualResources } from "./resource-compiler";
 
@@ -20,7 +20,8 @@ import { VisualTransport } from "./transport";
 
 import type { TransportMetrics } from "./transport";
 
-function createSandboxDocument(origin: string): string {
+type InlineRuntime = { source: string; sha256: string };
+function createSandboxDocument(origin: string, inline?: InlineRuntime): string {
   const scriptUrl = new URL("/runtime/visual-runtime.js", origin).href;
 
   return `
@@ -33,9 +34,11 @@ function createSandboxDocument(origin: string): string {
           http-equiv="Content-Security-Policy"
           content="
             default-src 'none';
-            script-src ${scriptUrl} 'unsafe-eval';
+            script-src ${inline ? "'sha256-" + inline.sha256 + "'" : scriptUrl} 'unsafe-eval';
             style-src 'unsafe-inline';
             img-src data: blob:;
+            font-src blob:;
+            media-src blob:;
             connect-src data: blob:;
             object-src 'none';
             base-uri 'none';
@@ -64,7 +67,7 @@ function createSandboxDocument(origin: string): string {
 
       <body>
         <div id="root"></div>
-        <script src="${scriptUrl}"></script>
+        ${inline ? "<script>" + inline.source + "</script>" : `<script src="${scriptUrl}"></script>`}
       </body>
     </html>
   `;
@@ -80,10 +83,15 @@ type VisualPreviewProps = {
   onMetrics?: (metrics: TransportMetrics) => void;
 
   onReady?: (ready: boolean) => void;
+  onFrameRendered?: (frame: number) => void;
+  fixedQuality?: boolean;
+  inlineRuntime?: InlineRuntime;
+  suspendRendering?: boolean;
+  onResourceMessage?: (message: unknown) => void;
 };
 
 export function VisualPreview(props: VisualPreviewProps) {
-  const { runtime, resources, resolveAssetUrl, onMetrics, onReady } = props;
+  const { runtime, resources, resolveAssetUrl, onMetrics, onReady, onFrameRendered, fixedQuality, inlineRuntime, onResourceMessage, suspendRendering } = props;
 
   const iframeRef = useRef<HTMLIFrameElement>(null);
 
@@ -94,6 +102,16 @@ export function VisualPreview(props: VisualPreviewProps) {
   const metricsCallback = useRef(onMetrics);
 
   const readyCallback = useRef(onReady);
+  const frameCallback = useRef(onFrameRendered);
+  const suspended = useRef(false);
+  const resumeRendering = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    suspended.current = !!suspendRendering;
+    if (!suspended.current) resumeRendering.current?.();
+  }, [suspendRendering]);
+  const resourceCallback = useRef(onResourceMessage);
+  useEffect(() => { resourceCallback.current = onResourceMessage; }, [onResourceMessage]);
+  useEffect(() => { frameCallback.current = onFrameRendered; }, [onFrameRendered]);
 
   useEffect(() => {
     metricsCallback.current = onMetrics;
@@ -154,7 +172,7 @@ export function VisualPreview(props: VisualPreviewProps) {
   useEffect(() => {
     readyRef.current = false;
     runtime.setVisualReady(false);
-    runtime.quality.initializeAuto(detectInitialQuality());
+    if (!fixedQuality) runtime.quality.initializeAuto(detectInitialQuality());
 
     setReady(false);
 
@@ -261,7 +279,7 @@ export function VisualPreview(props: VisualPreviewProps) {
     }
 
     function render(snapshot: RuntimeSnapshot) {
-      if (cancelled || failed || !readyRef.current || !transport) {
+      if (cancelled || failed || !readyRef.current || !transport || (suspended.current && firstFrameAcknowledged)) {
         return;
       }
 
@@ -305,7 +323,7 @@ export function VisualPreview(props: VisualPreviewProps) {
           };
         }
         payload.visuals = payload.visuals.map(applyQuality);
-        transport.submit(payload);
+        transport.submit(payload, snapshot.clock.frame);
 
         lastFrameKey = frameKey;
 
@@ -350,16 +368,7 @@ export function VisualPreview(props: VisualPreviewProps) {
     async function prepareModels() {
       if (cancelled || failed) return;
 
-      const hasModels =
-        resources?.getAll().some((entry) => {
-          const resource = entry.resolved.resource;
-
-          return (
-            resource.target !== "audio" &&
-            resource.source.type === "asset" &&
-            resource.source.mimeType === "model/gltf-binary"
-          );
-        }) ?? false;
+      const hasModels = resources && hasVisualBinary(resources);
 
       if (!hasModels) {
         finishPreparation();
@@ -368,12 +377,12 @@ export function VisualPreview(props: VisualPreviewProps) {
       }
 
       if (!resources || !resolveAssetUrl) {
-        throw new Error("GLB resources require an asset URL resolver.");
+        throw new Error("Binary visual resources require an asset URL resolver.");
       }
 
-      setStatus("Downloading 3D models...");
+      setStatus("Downloading visual assets...");
 
-      startTimeout("Model download timed out.", 120000);
+      startTimeout("Visual asset download timed out.", 120000);
 
       assetLoader = new AssetLoader({
         resources,
@@ -388,7 +397,7 @@ export function VisualPreview(props: VisualPreviewProps) {
 
       if (cancelled || failed) return;
 
-      setStatus("Preparing geometry and skeletons...");
+      setStatus("Preparing visual assets...");
 
       startTimeout("Model preparation timed out.", 120000);
 
@@ -398,7 +407,7 @@ export function VisualPreview(props: VisualPreviewProps) {
           payload: prepared,
         },
 
-        prepared.models.map((model) => model.buffer),
+        [...prepared.models, ...(prepared.assets ?? [])].map((asset) => asset.buffer),
       );
     }
 
@@ -412,6 +421,8 @@ export function VisualPreview(props: VisualPreviewProps) {
       }
 
       const message = event.data;
+      if (event.origin === "null" && message && (message as { type: string }).type === "wisnip:resource-authoring")
+        resourceCallback.current?.(message);
 
       if (message?.type === "wisnip:ready") {
         if (sandboxStarted) return;
@@ -443,11 +454,13 @@ export function VisualPreview(props: VisualPreviewProps) {
 
       if (message?.type === "wisnip:rendered") {
         try {
+          const frame = transport?.getFrameForSequence(message.sequence);
           const acknowledged = transport?.acknowledge(
             message.sequence,
             message.renderTimeMs,
           );
           if (acknowledged && transport) {
+            if (frame !== undefined) frameCallback.current?.(frame);
             const metrics = transport.getMetrics();
             const replacedFrames = Math.max(
               0,
@@ -501,6 +514,7 @@ export function VisualPreview(props: VisualPreviewProps) {
 
     window.addEventListener("message", handleMessage);
 
+    resumeRendering.current = () => render(runtime.getSnapshot());
     const unsubscribe = runtime.subscribe(render);
     const unsubscribeQuality = runtime.quality.subscribe(() =>
       render(runtime.getSnapshot()),
@@ -508,7 +522,7 @@ export function VisualPreview(props: VisualPreviewProps) {
     const resetQuality = () => runtime.quality.resetWindow();
     document.addEventListener("visibilitychange", resetQuality);
 
-    setDocument(createSandboxDocument(window.location.origin));
+    setDocument(createSandboxDocument(window.location.origin, inlineRuntime));
 
     setSandboxVersion((version) => version + 1);
 
@@ -523,6 +537,7 @@ export function VisualPreview(props: VisualPreviewProps) {
 
       assetLoader?.dispose();
 
+      resumeRendering.current = null;
       unsubscribe();
       unsubscribeQuality();
       document.removeEventListener("visibilitychange", resetQuality);
@@ -547,7 +562,7 @@ export function VisualPreview(props: VisualPreviewProps) {
       readyRef.current = false;
       runtime.setVisualReady(false);
     };
-  }, [runtime, production, compilation, resources, resolveAssetUrl]);
+  }, [runtime, production, compilation, resources, resolveAssetUrl, fixedQuality, inlineRuntime]);
 
   return (
     <div

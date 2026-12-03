@@ -1,3 +1,4 @@
+import { ResourceRegistry, prepareResources } from "../../resources";
 import type { Route } from "./+types/studio-api";
 import { requireAdmin } from "../../lib/admin.server";
 import { validateProduction } from "../../production/validation";
@@ -33,7 +34,8 @@ export async function loader({ request }: Route.LoaderArgs) {
     const pageSize = 100;
     for (let offset = 0; ; offset += pageSize) {
       const { data: rows, error } = await supabase.from("resource_revisions")
-        .select("document").order("created_at", { ascending: false }).order("id")
+        .select("document, resources!inner(archived_at)")
+        .order("created_at", { ascending: false }).order("id")
         .range(offset, offset + pageSize - 1);
       if (error) return Response.json({ error: "Unable to load the Resource Library." }, { headers, status: 500 });
       for (const row of rows) {
@@ -41,6 +43,7 @@ export async function loader({ request }: Route.LoaderArgs) {
         if (parsed.success) {
           const { id, revisionId, name, kind, createdAt, target, parameters, source } = parsed.resource;
           revisions.push({ id, revisionId, name, kind, createdAt, target, parameters,
+            archived: !!(row.resources as unknown as { archived_at?: string }).archived_at,
             sourceType: source.type, mimeType: source.type === "asset" ? source.mimeType : null });
         }
       }
@@ -73,6 +76,26 @@ export async function action({ request }: Route.ActionArgs) {
         { error: "Invalid save request" },
         { headers, status: 400 },
       );
+    const registry = new ResourceRegistry(async ({ resourceId, revisionId }) => {
+      const { data, error } = await supabase.from("resource_revisions").select("document")
+        .eq("resource_id", resourceId).eq("id", revisionId).maybeSingle();
+      if (error || !data) throw new Error(`Missing resource ${resourceId}, revision ${revisionId}.`);
+      return data.document;
+    });
+    try {
+      await prepareResources(result.production, registry, { signal: request.signal });
+      for (const scene of result.production.scenes) {
+        if (!scene.prerender) continue;
+        const resource = await registry.get(scene.prerender);
+        if (resource.source.type !== "asset" || resource.source.mimeType !== "video/mp4" ||
+            resource.metadata.sceneFingerprint !== scene.prerender.fingerprint)
+          throw new Error(`Invalid prerender asset for "${scene.name}".`);
+      }
+    } catch (error) {
+      return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 422, headers });
+    } finally {
+      registry.dispose();
+    }
     const { data: version, error } = await supabase.rpc("studio_save", {
       p_document: result.production,
       p_expected: body.expected,
