@@ -1,6 +1,9 @@
 import { Link, NavLink } from "react-router";
 import {
   LayoutDashboard,
+  Network,
+  BookOpen,
+  CalendarDays,
   FolderOpen,
   Clapperboard,
   Boxes,
@@ -39,34 +42,37 @@ export const adminNavigation = [
   {
     label: "Content",
     items: [
+      { label: "Subjects", to: "/admin/subjects", icon: BookOpen, available: true },
+      { label: "Topics", to: "/admin/topics", icon: Network, available: true },
       {
         label: "Flow",
         to: "/admin/flow",
         icon: Zap,
-        available: false,
+        available: true,
       },
       {
         label: "Journeys",
         to: "/admin/journeys",
         icon: Compass,
-        available: false,
+        available: true,
       },
       {
         label: "Library",
         to: "/admin/library",
         icon: Library,
-        available: false,
+        available: true,
       },
     ],
   },
   {
     label: "System",
     items: [
+      { label: "Release editions", to: "/admin/editions", icon: CalendarDays, available: true },
       {
         label: "Settings",
         to: "/admin/settings",
         icon: Settings,
-        available: false,
+        available: true,
       },
     ],
   },
