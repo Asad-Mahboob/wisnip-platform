@@ -1,3 +1,4 @@
+import { resourceAuthoringSchema } from "./authoring";
 import { z } from "zod";
 
 import type { JsonValue } from "../production";
@@ -166,10 +167,14 @@ export const resourceSchema = z
     tags: z.array(z.string()),
 
     metadata: jsonObject,
+    authoring: resourceAuthoringSchema.optional(),
 
     createdAt: z.iso.datetime(),
   })
   .superRefine((resource, ctx) => {
+    if (resource.authoring && (resource.target === "audio" || resource.source.type !== "data")) {
+      ctx.addIssue({ code: "custom", path: ["authoring"], message: "Structured components require a visual or shared data resource." });
+    }
     const parameterNames = new Set<string>();
 
     resource.parameters.forEach((parameter, index) => {

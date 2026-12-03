@@ -1,3 +1,6 @@
+import { ResourceComponents } from "../../components/admin/resource-components";
+import { createComponent } from "../../resources/authoring";
+import { duplicateResource } from "../../resources/create";
 import { Form, data, useNavigation } from "react-router";
 import { useEffect, useState } from "react";
 import { ResourcePreview } from "../../components/admin/resource-preview";
@@ -76,6 +79,35 @@ export default function Resources({
   const [search, setSearch] = useState("");
   const [kind, setKind] = useState<Resource["kind"]>("object");
   const [draft, setDraft] = useState("");
+  const [selected, setSelected] = useState<string | null>(null);
+  const [undo, setUndo] = useState<string[]>([]);
+  const [redo, setRedo] = useState<string[]>([]);
+  const [editError, setEditError] = useState("");
+  const [scope, setScope] = useState("json");
+  const [scopedDraft, setScopedDraft] = useState<string | null>(null);
+  function clearEditing() {
+    setUndo([]);
+    setRedo([]);
+    setSelected(null);
+    setEditError("");
+    setScope("json");
+    setScopedDraft(null);
+  }
+  function apply(resource: unknown) {
+    const result = validateResource(resource);
+    if (!result.success) {
+      setEditError(result.issues.map((issue) => `${issue.path}: ${issue.message}`).join("\n"));
+      return false;
+    }
+    const next = JSON.stringify(result.resource, null, 2);
+    if (next !== draft) {
+      setUndo((past) => [...past.slice(-49), draft]);
+      setRedo([]);
+      setDraft(next);
+    }
+    setEditError("");
+    return true;
+  }
   const [base, setBase] = useState("");
   const [identity, setIdentity] = useState("");
   const busy = useNavigation().state !== "idle";
@@ -83,11 +115,13 @@ export default function Resources({
     new Map([...loaderData.revisions].reverse().map((r) => [r.id, r])).values(),
   );
   function open(r: Resource) {
+    clearEditing();
     setBase(r.revisionId);
     setIdentity(r.id);
     setDraft(JSON.stringify(r, null, 2));
   }
   function fresh() {
+    clearEditing();
     setBase("");
     setIdentity("");
     setDraft(
@@ -106,6 +140,26 @@ export default function Resources({
   const [mode, setMode] = useState<"Code" | "Split" | "Visual">("Split");
   const [library, setLibrary] = useState(true);
   const [history, setHistory] = useState(false);
+  const [components, setComponents] = useState(true);
+  const [componentWidth, setComponentWidth] = useState(245);
+  const resource = parsed.success ? parsed.resource : null;
+  const scopeText = !resource ? "" : scope === "source"
+    ? resource.source.type === "code" ? resource.source.code.source : ""
+    : JSON.stringify(resource[scope as "parameters" | "metadata" | "dependencies"], null, 2);
+  function applyScope() {
+    if (scopedDraft === null) return;
+    try {
+      const next = scope === "json" ? JSON.parse(scopedDraft) : structuredClone(resource);
+      if (!next) throw new Error("Open a valid resource before editing a scope.");
+      if (base && (next.id !== identity || next.revisionId !== base))
+        throw new Error("Resource and revision identities cannot change.");
+      if (scope === "source") next.source.code.source = scopedDraft;
+      else if (scope !== "json") next[scope] = JSON.parse(scopedDraft);
+      if (apply(next)) setScopedDraft(null);
+    } catch (error) {
+      setEditError(error instanceof Error ? error.message : String(error));
+    }
+  }
   const [ratio, setRatio] = useState(45);
   useEffect(() => {
     if (actionData?.saved) open(actionData.saved);
@@ -116,7 +170,7 @@ export default function Resources({
         method="post"
         className="flex min-h-0 min-w-0 flex-1 flex-col gap-3"
         onSubmit={(e) => {
-          if (!valid) e.preventDefault();
+          if (!valid || scopedDraft !== null) e.preventDefault();
         }}
       >
         <input type="hidden" name="intent" value={base ? "revise" : "create"} />
@@ -164,13 +218,40 @@ export default function Resources({
           >
             Discard
           </button>
+          {resource?.authoring && <button type="button" className={btn}
+            onClick={() => setComponents(!components)}>Components</button>}
+          {resource?.source.type === "data" && resource.target !== "audio" && !resource.authoring &&
+            Object.keys(resource.source.data).length === 0 && <button type="button" className={btn}
+              disabled={scopedDraft !== null} onClick={() => {
+                const group = createComponent("group", null);
+                const mesh = createComponent("mesh", group.id);
+                if (apply({ ...resource, authoring: { version: 1, components: [group, mesh] } })) setSelected(mesh.id);
+              }}>Enable component authoring</button>}
+          <button type="button" className={btn} disabled={!undo.length || scopedDraft !== null} onClick={() => {
+            setRedo((future) => [draft, ...future]);
+            setDraft(undo.at(-1)!);
+            setUndo(undo.slice(0, -1));
+          }}>Undo</button>
+          <button type="button" className={btn} disabled={!redo.length || scopedDraft !== null} onClick={() => {
+            setUndo((past) => [...past, draft]);
+            setDraft(redo[0]);
+            setRedo(redo.slice(1));
+          }}>Redo</button>
+          {resource && <button type="button" className={btn} disabled={scopedDraft !== null} onClick={() => {
+            const copied = duplicateResource(resource);
+            clearEditing();
+            setBase("");
+            setIdentity("");
+            setDraft(JSON.stringify(copied, null, 2));
+          }}>Duplicate resource</button>}
           <button
             className={btn + " bg-soft font-semibold"}
-            disabled={!valid || busy}
+            disabled={!valid || busy || scopedDraft !== null}
           >
             {busy ? "Saving…" : base ? "Save revision" : "Create resource"}
           </button>
         </header>
+        {editError && <p role="alert" className="max-h-20 overflow-auto whitespace-pre-wrap text-sm text-red-500">{editError}</p>}
         {actionData?.error && (
           <p role="alert" className="text-sm text-red-500">
             {actionData.error}
@@ -217,6 +298,7 @@ export default function Resources({
                 type="button"
                 className={btn}
                 onClick={() => {
+                  clearEditing();
                   setBase("");
                   setIdentity("");
                   setDraft("");
@@ -227,7 +309,7 @@ export default function Resources({
               </button>
               {latest
                 .filter((r) =>
-                  `${r.name} ${r.kind}`
+                  r.kind === kind && `${r.name} ${r.kind}`
                     .toLowerCase()
                     .includes(search.toLowerCase()),
                 )
@@ -247,6 +329,14 @@ export default function Resources({
                 ))}
             </aside>
           )}
+          {components && resource?.authoring && (
+            <aside className="shrink-0 overflow-auto rounded border border-border" style={{ width: componentWidth }}>
+              <input type="range" min={180} max={380} className="mx-2" aria-label="Component panel width"
+                value={componentWidth} onChange={(event) => setComponentWidth(Number(event.target.value))} />
+              <ResourceComponents resource={resource} selected={selected} select={setSelected}
+                apply={apply} locked={scopedDraft !== null || busy} />
+            </aside>
+          )}
           <div
             className="grid flex-1 min-w-0 min-h-0 gap-2"
             style={{
@@ -259,22 +349,27 @@ export default function Resources({
             {mode !== "Visual" && (
               <section className="flex min-w-0 min-h-0 flex-col overflow-hidden rounded border border-border">
                 <div className="flex shrink-0 items-center justify-between border-b border-border p-2 text-sm">
-                  <span>Resource JSON</span>
-                  <button
-                    type="button"
-                    className={btn}
-                    disabled={!parsed.success}
-                    onClick={() => {
-                      if (parsed.success)
-                        setDraft(JSON.stringify(parsed.resource, null, 2));
-                    }}
-                  >
-                    Format
-                  </button>
+                  <select aria-label="Resource editor scope" className={btn} disabled={scopedDraft !== null}
+                    value={scope} onChange={(event) => setScope(event.target.value)}>
+                    <option value="json">Resource JSON</option>
+                    {resource?.source.type === "code" && <option value="source">Executable source</option>}
+                    {resource && <>
+                      <option value="parameters">Parameters</option>
+                      <option value="dependencies">Dependencies</option>
+                      <option value="metadata">Metadata</option>
+                    </>}
+                  </select>
+                  <div className="flex gap-1">
+                    <button type="button" className={btn} disabled={scopedDraft === null || busy} onClick={applyScope}>Apply</button>
+                    <button type="button" className={btn} disabled={scopedDraft === null} onClick={() => {
+                      setScopedDraft(null);
+                      setEditError("");
+                    }}>Discard edits</button>
+                  </div>
                 </div>
                 <textarea
-                  value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
+                  value={scopedDraft ?? (scope === "json" ? draft : scopeText)}
+                  onChange={(event) => setScopedDraft(event.target.value)}
                   placeholder="Paste resource JSON"
                   spellCheck={false}
                   wrap="off"
@@ -301,6 +396,7 @@ export default function Resources({
                 <ResourcePreview
                   resource={parsed.resource}
                   revisions={loaderData.revisions}
+                  selected={selected}
                 />
               ) : (
                 <p className="p-4 text-sm text-muted">

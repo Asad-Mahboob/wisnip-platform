@@ -1,3 +1,4 @@
+import { structuredResourceSource } from "./structured-resource";
 import type { PreparedResources, ResolvedResource } from "../../resources";
 
 import type { JsonObject } from "../../production";
@@ -79,14 +80,16 @@ export function compileVisualResources(
 
     let code: string;
 
-    if (resource.source.type === "data") {
+    if (resource.source.type === "data" && !resource.authoring) {
       code =
         "module.exports = { " +
         "__esModule: true, default: JSON.parse(" +
         JSON.stringify(JSON.stringify(resource.source.data)) +
         ") };";
     } else {
-      const result = compileVisual(resource.source.code);
+      const result = compileVisual(resource.source.type === "code" ? resource.source.code : {
+        language: "javascript", source: structuredResourceSource(resource.authoring!),
+      });
 
       if (!result.success) {
         throw new Error(

@@ -1,3 +1,4 @@
+import type { ResourceAuthoring } from "./authoring";
 import type { JsonObject, JsonValue, CodeModule } from "../production";
 
 export const RESOURCE_KINDS = [
@@ -98,6 +99,8 @@ export type Resource = {
   tags: string[];
 
   metadata: JsonObject;
+
+  authoring?: ResourceAuthoring;
 
   createdAt: string;
 };

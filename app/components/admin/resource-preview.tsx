@@ -18,9 +18,12 @@ export default function Scene({width,height,time,properties}) {
  const character=properties.model ? instantiateModel('preview') : asset[properties.entry]?.(properties.parameters);
  if(!character?.root?.isObject3D)throw new Error('Preview requires a factory returning {root: THREE.Object3D}');
  scene.add(character.root);scene.add(new THREE.HemisphereLight('#ffffff','#657080',2));const light=new THREE.DirectionalLight('#ffffff',3);light.position.set(4,5,6);scene.add(light);const rim=new THREE.DirectionalLight('#a5c9ff',2);rim.position.set(-3,3,-4);scene.add(rim);
+ const selected=character.nodes?.get(properties.selected);
+ const outline=selected ? new THREE.BoxHelper(selected,0xf9cc68) : null;
+ if(outline)scene.add(outline);
  const bounds=new THREE.Box3().setFromObject(character.root),center=bounds.getCenter(new THREE.Vector3()),size=bounds.getSize(new THREE.Vector3());const radius=Math.max(size.x,size.y,size.z,.1);
  world.current={scene,camera,renderer,character,center,radius};
- return()=>{character.dispose?.();scene.clear();renderer.dispose();renderer.domElement.remove();world.current=null;};
+ return()=>{outline?.dispose();character.dispose?.();scene.clear();renderer.dispose();renderer.domElement.remove();world.current=null;};
  },[width,height]);
  useLayoutEffect(()=>{const w=world.current;if(!w)return;const a=properties.angle*Math.PI/180+time*.35,d=w.radius*2.8/properties.zoom;w.camera.position.set(w.center.x+Math.sin(a)*d,w.center.y+properties.elevation*w.radius,w.center.z+Math.cos(a)*d);w.camera.lookAt(w.center);const clip=w.character.animations?.[0];if(clip)w.character.sampleAnimation(clip.name,time);else w.character.update?.(time);w.renderer.render(w.scene,w.camera);},[time,width,height,properties]);
  return <div ref={host}/>;
@@ -28,16 +31,18 @@ export default function Scene({width,height,time,properties}) {
 export function ResourcePreview({
   resource,
   revisions,
+  selected,
 }: {
   resource: Resource;
   revisions: Resource[];
+  selected?: string | null;
 }) {
   const savedRevision = revisions.find((revision) =>
     revision.id === resource.id && revision.revisionId === resource.revisionId &&
     JSON.stringify(revision.source) === JSON.stringify(resource.source),
   );
   const model = resource.source.type === "asset" && resource.source.mimeType === "model/gltf-binary";
-  const factory = ["character", "environment", "object"].includes(resource.kind) && resource.source.type === "code";
+  const factory = !!resource.authoring || (["character", "environment", "object"].includes(resource.kind) && resource.source.type === "code");
   const [angle, setAngle] = useState(0),
     [zoom, setZoom] = useState(1),
     [elevation, setElevation] = useState(0.1),
@@ -101,6 +106,7 @@ export function ResourcePreview({
           p.scenes[0].properties = {
             angle,
             model,
+            selected: selected ?? null,
             zoom,
             elevation,
             parameters,
@@ -148,7 +154,7 @@ export function ResourcePreview({
       active.current = null;
       r?.dispose();
     };
-  }, [key, revisionKey, angle, zoom, elevation, params]);
+  }, [key, revisionKey, angle, zoom, elevation, params, selected]);
   if (resource.source.type === "asset" && (!model || !savedRevision))
     return <StoredAssetPreview resource={resource} saved={!!savedRevision} />;
   if (!factory && !model)
