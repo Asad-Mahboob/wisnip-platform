@@ -3,20 +3,27 @@ import { data, Link } from "react-router";
 import type { Route } from "./+types/index";
 import { requireAdmin } from "../../lib/admin.server";
 import { readCatalogue, draftError } from "../../catalogue/store.server";
+import { managementDate } from "../../components/admin/catalogue-listing";
 import { sectionFor, type Entry } from "../../catalogue/model";
 
 export async function loader({ request }: Route.LoaderArgs) {
   const { supabase, headers } = await requireAdmin(request);
-  const [catalogue, productions, resources] = await Promise.allSettled([
+  const [catalogue, productions, resources, activity, recentProductions, recentResources] = await Promise.allSettled([
     readCatalogue(supabase),
     supabase.from("productions").select("id", { count: "exact", head: true }).is("archived_at", null),
     supabase.from("resources").select("id", { count: "exact", head: true }).is("archived_at", null),
+    supabase.from("catalogue_publications").select("entry_id,created_at").order("created_at", { ascending: false }).limit(8),
+    supabase.from("productions").select("id,title,updated_at").is("archived_at", null).order("updated_at", { ascending: false }).limit(5),
+    supabase.from("resource_revisions").select("resource_id,created_at,name:document->>name").order("created_at", { ascending: false }).limit(15),
   ]);
   const entries = catalogue.status === "fulfilled" ? catalogue.value.filter((entry) => !entry.archived_at) : [];
   const catalogueError = catalogue.status === "rejected" ? draftError(catalogue.reason) : null;
   const count = (result: typeof productions) =>
     result.status === "fulfilled" && !result.value.error ? result.value.count ?? 0 : null;
-  return data({ entries, catalogueError, productions: count(productions), resources: count(resources) }, { headers });
+  const rows = <T,>(result: PromiseSettledResult<{ data: T[] | null; error: unknown }>) =>
+    result.status === "fulfilled" && !result.value.error ? result.value.data ?? [] : null;
+  return data({ entries, catalogueError, productions: count(productions), resources: count(resources),
+    publishing: rows(activity), recentProductions: rows(recentProductions), recentResources: rows(recentResources) }, { headers });
 }
 
 export default function AdminDashboard({ loaderData }: Route.ComponentProps) {
@@ -32,7 +39,22 @@ export default function AdminDashboard({ loaderData }: Route.ComponentProps) {
   ] as const;
   const content = entries.filter((row) => ["flow", "journey", "journey-item", "library"].includes(row.kind));
   const latest = [...entries].sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, 8);
-  return <main className={adminPage}>
+  const upcoming = entries.flatMap((entry) => {
+    const draft = entry.draft;
+    const start = entry.kind === "journey" && "releaseAt" in draft ? draft.releaseAt
+      : "startsAt" in draft && draft.active ? draft.startsAt : null;
+    return start && Date.parse(start) > Date.now() ? [{ entry, start }] : [];
+  }).sort((a, b) => a.start.localeCompare(b.start)).slice(0, 6);
+  const entryLink = (entry: Entry) => "/admin/" + sectionFor(entry.kind) +
+    (entry.kind === "journey-item" ? "?id=" + entry.parent_id + "&item=" + entry.id : "?id=" + entry.id);
+  const byId = new Map(entries.map((entry) => [entry.id, entry]));
+  const publications = loaderData.publishing?.flatMap((event) => {
+    const entry = byId.get(event.entry_id);
+    return entry ? [{ key: event.entry_id + event.created_at, name: entry.draft.title, date: event.created_at, to: entryLink(entry) }] : [];
+  });
+  const resourceRows = loaderData.recentResources && [...new Map([...loaderData.recentResources].reverse()
+    .map((row) => [row.resource_id, row])).values()].sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 5);
+  return <div className={adminPage}>
     <PageHeading title="Dashboard" description="Review your catalogue and jump back into your work." />
     {catalogueError && <p role="alert" className="mb-4 rounded border border-border p-3">{catalogueError}</p>}
     <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
@@ -46,7 +68,15 @@ export default function AdminDashboard({ loaderData }: Route.ComponentProps) {
         ["New Journey", "/admin/journeys?id=new"], ["New library entry", "/admin/library?id=new"], ["Manage productions", "/admin/productions"]]
         .map(([label, to]) => <Link key={to} className="rounded border border-border bg-surface px-3 py-2 text-sm hover:bg-soft" to={to}>{label}</Link>)}
     </div>
-    {!catalogueError && <section className="max-w-3xl space-y-3 rounded-lg border border-border bg-surface p-4">
+    <div className="grid gap-4 lg:grid-cols-2">
+      <Activity title="Upcoming releases and editions" rows={catalogueError ? null : upcoming.map(({ entry, start }) =>
+        ({ key: entry.id, name: entry.draft.title, date: start, to: entryLink(entry) }))} empty="No upcoming releases or editions." />
+      <Activity title="Recent publishing" rows={publications ?? null} empty="Published snapshots appear here." />
+      <Activity title="Recent productions" rows={loaderData.recentProductions?.map((row) =>
+        ({ key: row.id, name: row.title, date: row.updated_at, to: "/admin/studio?id=" + row.id })) ?? null} empty="No productions yet." />
+      <Activity title="Recent resource revisions" rows={resourceRows?.map((row) =>
+        ({ key: row.resource_id, name: row.name ?? "Resource", date: row.created_at, to: "/admin/resources?resource=" + row.resource_id })) ?? null} empty="No resource revisions yet." />
+    {!catalogueError && <section className="lg:col-span-2 space-y-3 rounded-lg border border-border bg-surface p-4">
       <p className="text-sm text-muted">{content.filter((row) => !row.published_id).length} drafts · {content.filter((row) => row.published_id).length} published</p>
       <h2 className="font-semibold">Recently edited</h2>
       {latest.length ? <ul className="space-y-2">
@@ -59,5 +89,18 @@ export default function AdminDashboard({ loaderData }: Route.ComponentProps) {
         })}
       </ul> : <p className="text-sm text-muted">Catalogue updates appear here once entries are saved.</p>}
     </section>}
-  </main>;
+    </div>
+  </div>;
+}
+
+function Activity({ title, rows, empty }: {
+  title: string; rows: { key: string; name: string; date: string; to: string }[] | null; empty: string;
+}) {
+  return <section className={adminSurface + " p-4"}><h2 className="font-semibold">{title}</h2>
+    {rows?.length ? <ul className="mt-3 divide-y divide-border">{rows.map((row) =>
+      <li key={row.key} className="flex flex-wrap justify-between gap-2 py-2 text-sm">
+        <Link className="font-medium hover:underline" to={row.to}>{row.name}</Link>
+        <time className="text-muted" dateTime={row.date}>{managementDate.format(new Date(row.date))}</time>
+      </li>)}</ul> : <p className="mt-2 text-sm text-muted">{rows ? empty : "Activity is currently unavailable."}</p>}
+  </section>;
 }

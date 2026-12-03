@@ -258,6 +258,48 @@ if (!container) {
 }
 
 const root = createRoot(container);
+const fitWidth = document.body.hasAttribute("data-wisnip-fit-width");
+
+if (fitWidth) {
+  const canvasRoot = container;
+  let frame = 0;
+  let lastHeight = 0;
+  let canvas: Element | null = null;
+  let measuredChildren = new Set<Element>();
+  const resize = new ResizeObserver(scheduleMeasurement);
+
+  function scheduleMeasurement() {
+    if (frame) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      const current = canvasRoot.firstElementChild;
+      if (!(current instanceof HTMLElement)) return;
+      if (current !== canvas) {
+        resize.disconnect();
+        resize.observe(current);
+        canvas = current;
+        measuredChildren = new Set();
+      }
+      const children = new Set(current.children);
+      for (const child of measuredChildren) if (!children.has(child)) resize.unobserve(child);
+      for (const child of children) if (!measuredChildren.has(child)) resize.observe(child);
+      measuredChildren = children;
+      const height = current.scrollHeight;
+      if (height > 0 && height !== lastHeight) {
+        lastHeight = height;
+        window.parent.postMessage({ type: "wisnip:content-height", height }, "*");
+      }
+    });
+  }
+
+  const mutations = new MutationObserver(scheduleMeasurement);
+  mutations.observe(container, { subtree: true, childList: true, attributes: true, characterData: true });
+  window.addEventListener("pagehide", () => {
+    mutations.disconnect();
+    resize.disconnect();
+    cancelAnimationFrame(frame);
+  }, { once: true });
+}
 
 let disposed = false;
 
@@ -369,7 +411,7 @@ function handleMessage(event: MessageEvent<VisualRuntimeMessage>): void {
           position: "relative",
           width,
           height,
-          overflow: "hidden",
+          overflow: fitWidth ? "visible" : "hidden",
           background: "transparent",
         }}
       >
@@ -414,4 +456,19 @@ window.addEventListener("unhandledrejection", (event) => {
 
 send({
   type: "wisnip:ready",
+});
+
+window.addEventListener("click", (event) => {
+  if (!document.body.hasAttribute("data-wisnip-public-interactions")) return;
+  const target = event.target instanceof Element ? event.target : null;
+  const term = target?.closest("[data-library-id]");
+  if (term) {
+    event.preventDefault();
+    window.parent.postMessage({ type: "wisnip:library", id: term.getAttribute("data-library-id") }, "*");
+    return;
+  }
+  if (!target || event.defaultPrevented || target.closest(
+    'button,a,input,textarea,select,label,summary,[contenteditable],[role="button"],[role="slider"],[data-wisnip-interactive]'
+  )) return;
+  window.parent.postMessage({ type: "wisnip:surface-tap", canvas: !!target.closest("canvas") }, "*");
 });

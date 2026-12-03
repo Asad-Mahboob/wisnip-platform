@@ -1,6 +1,22 @@
-import { type RouteConfig, index, route } from "@react-router/dev/routes";
+import { type RouteConfig, index, layout, route } from "@react-router/dev/routes";
 export default [
-  index("routes/home.tsx"),
+  layout("routes/public/layout.tsx", [
+    index("routes/home.tsx"),
+    route("flow", "routes/public/flow.tsx"),
+    route("journeys", "routes/public/journeys.tsx"),
+    route("journeys/:id", "routes/public/journey.tsx"),
+    route("clusters/:id?", "routes/public/clusters.tsx"),
+    route("library", "routes/public/library.tsx"),
+    route("profile", "routes/public/profile.tsx"),
+    route("settings", "routes/public/settings.tsx"),
+    route("sign-in", "routes/public/sign-in.tsx"),
+  ]),
+  route("flow-page", "routes/public/flow-page.ts"),
+  route("public-artwork/:id/:field", "routes/public/artwork.ts"),
+  route("public-definition/:id", "routes/public/definition.ts"),
+  route("public-production/:entry/:revision", "routes/public/production.ts"),
+  route("public-action", "routes/public/action.ts"),
+  route("cluster-image/:id", "routes/public/cluster-image.ts"),
   route("auth/login", "routes/login.ts"),
   route("auth/callback", "routes/callback.ts"),
   route("auth/logout", "routes/logout.ts"),
@@ -20,6 +36,7 @@ export default [
     route("productions", "routes/admin/productions.tsx"),
     route("resources", "routes/admin/resources.tsx"),
     route("catalogue-artwork", "routes/admin/catalogue-artwork.ts"),
+    route("edition-preview", "routes/admin/edition-preview.tsx"),
     route("catalogue-preview", "routes/admin/catalogue-preview.tsx"),
     route(":section", "routes/admin/catalogue.tsx"),
   ]),

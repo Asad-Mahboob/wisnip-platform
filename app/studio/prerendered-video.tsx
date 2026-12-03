@@ -4,10 +4,13 @@ import { sceneFingerprint } from "../production/prerender";
 import type { RuntimeSnapshot } from "../runtime/production-runtime";
 import { fetchLibraryRevision, resolveLibraryAsset } from "./resource-library";
 
-export function PrerenderedVideo({ production, snapshot, onActive }: {
+export function PrerenderedVideo({ production, snapshot, onActive, fetchRevision = fetchLibraryRevision,
+  resolveAsset = resolveLibraryAsset }: {
   production: Production;
   snapshot: RuntimeSnapshot | null;
   onActive: (active: boolean) => void;
+  fetchRevision?: typeof fetchLibraryRevision;
+  resolveAsset?: typeof resolveLibraryAsset;
 }) {
   const scene = snapshot?.scene?.scene;
   const association = scene?.prerender;
@@ -34,18 +37,18 @@ export function PrerenderedVideo({ production, snapshot, onActive }: {
       try {
         if (await sceneFingerprint(production, target) !== association.fingerprint)
           throw new Error("Prerendered video is outdated. Showing coded scene.");
-        const resource = await fetchLibraryRevision(association.resourceId, association.revisionId, controller.signal);
+        const resource = await fetchRevision(association.resourceId, association.revisionId, controller.signal);
         if (resource.source.type !== "asset" || resource.source.mimeType !== "video/mp4" ||
           resource.metadata.sceneFingerprint !== association.fingerprint)
           throw new Error("Prerendered video does not match this scene.");
-        const url = await resolveLibraryAsset(resource.source, resource);
+        const url = await resolveAsset(resource.source, resource);
         if (!controller.signal.aborted) setAsset({ url, sceneId: target.id, revisionId: association.revisionId });
       } catch (error) {
         if (!controller.signal.aborted) setMessage(error instanceof Error ? error.message : String(error));
       }
     })();
     return () => controller.abort();
-  }, [production, scene?.id, association?.resourceId, association?.revisionId, association?.fingerprint, association?.mode]);
+  }, [production, scene?.id, association?.resourceId, association?.revisionId, association?.fingerprint, association?.mode, fetchRevision, resolveAsset]);
 
   const time = snapshot?.scene?.localTime ?? 0;
   const playing = snapshot?.clock.status === "playing";

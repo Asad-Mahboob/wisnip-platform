@@ -1,6 +1,8 @@
+import { ManagementDialog, SearchCombobox } from "../../components/admin/management-interactions";
+import { Clapperboard, MoreHorizontal } from "lucide-react";
 import { adminButton, adminInput, adminPage, adminPrimary, adminSurface, EmptyState, Notice, PageHeading, Status } from "../../components/admin/management-ui";
-import { Form, Link, redirect, data, useNavigation } from "react-router";
-import { useState } from "react";
+import { Form, Link, redirect, data, useBlocker, useNavigation } from "react-router";
+import { useEffect, useState } from "react";
 import type { Route } from "./+types/productions";
 import { requireAdmin } from "../../lib/admin.server";
 import { createProduction } from "../../production/create";
@@ -89,9 +91,9 @@ function formatMetadata(settings: unknown, stats: { count: number; frames: numbe
   if (Number.isSafeInteger(width) && Number.isSafeInteger(height) && width > 0 && height > 0) {
     let a = width, b = height;
     while (b) [a, b] = [b, a % b];
-    parts.push(`${width} × ${height}`, `${width / a}:${height / a}`);
+    parts.push(`${width} ï¿½ ${height}`, `${width / a}:${height / a}`);
   }
-  return parts.join(" · ");
+  return parts.join(" ï¿½ ");
 }
 
 export default function Productions({ loaderData, actionData }: Route.ComponentProps) {
@@ -100,25 +102,48 @@ export default function Productions({ loaderData, actionData }: Route.ComponentP
   const [mode, setMode] = useState("");
   const [create, setCreate] = useState(false);
   const busy = useNavigation().state !== "idle";
+  const [draftTitle, setDraftTitle] = useState("");
+  const blocker = useBlocker(({ currentLocation, nextLocation }) =>
+    create && !!draftTitle.trim() && !busy && currentLocation.pathname !== nextLocation.pathname);
+  useEffect(() => {
+    if (blocker.state !== "blocked") return;
+    if (window.confirm("Discard the production title?")) blocker.proceed();
+    else blocker.reset();
+  }, [blocker]);
+  useEffect(() => {
+    if (!create || !draftTitle.trim()) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [create, draftTitle]);
+  function close() {
+    if (draftTitle.trim() && !window.confirm("Discard the production title?")) return;
+    setCreate(false);
+    setDraftTitle("");
+  }
   const items = loaderData.items.filter((item) => Boolean(item.archived_at) === archived &&
     (!mode || (item.settings as { mode?: string } | null)?.mode === mode) &&
     `${item.title} ${item.description ?? ""}`.toLowerCase().includes(search.trim().toLowerCase()));
   return <main className={adminPage}>
     <PageHeading title="Productions" description="Manage the productions available in Unified Studio."
-      actions={<button className={adminPrimary} type="button" aria-expanded={create} onClick={() => setCreate(!create)}>New production</button>} />
-    {create && <Form method="post" className={adminSurface + " mb-4 flex flex-wrap items-end gap-2 p-3"}>
-      <label className="min-w-0 flex-1 text-sm">Production title<input name="title" required className={adminInput} autoFocus /></label>
-      <button disabled={busy} name="intent" value="create" className={adminPrimary}>Create and open Studio</button>
-      <button type="button" className={adminButton} onClick={() => setCreate(false)}>Cancel</button>
-    </Form>}
-    {actionData?.error && <Notice>{actionData.error}</Notice>}
-    <div className="mb-3 flex flex-wrap items-center gap-2">
+      actions={<button className={adminPrimary} type="button" aria-expanded={create} onClick={() => setCreate(true)}>New production</button>} />
+    {create && <ManagementDialog title="New production" description="Name the production to start editing it in Studio." close={close}>
+      <Form method="post" className="space-y-4 p-5">
+        {actionData?.error && <Notice>{actionData.error}</Notice>}
+        <label className="block text-sm">Production title<input name="title" required className={adminInput} autoFocus
+          value={draftTitle} onChange={(event) => setDraftTitle(event.target.value)} /></label>
+        <div className="flex flex-wrap justify-end gap-2">
+          <button type="button" className={adminButton} onClick={close}>Cancel</button>
+          <button disabled={busy || !draftTitle.trim()} name="intent" value="create" className={adminPrimary}>{busy ? "Creatingâ€¦" : "Create and open Studio"}</button>
+        </div>
+      </Form>
+    </ManagementDialog>}
+    {!create && actionData?.error && <Notice>{actionData.error}</Notice>}
+    <div className="mb-4 flex flex-wrap items-end gap-3 rounded-xl border border-border bg-surface p-3">
       <input value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search productions"
         placeholder="Search productions" type="search" className={adminInput + " max-w-xs"} />
-      <select className={adminInput + " w-auto"} aria-label="Production mode" value={mode} onChange={(e) => setMode(e.target.value)}>
-        <option value="">All modes</option><option value="timeline">Timeline</option>
-        <option value="interactive">Interactive</option><option value="hybrid">Hybrid</option>
-      </select>
+      <SearchCombobox label="Production mode" value={mode} empty="All modes" onSelect={setMode}
+        options={[["timeline", "Timeline"], ["interactive", "Interactive"], ["hybrid", "Hybrid"]]} />
       <div className="flex gap-1" aria-label="Archive filter">
         {[false, true].map((value) => <button key={String(value)} className={adminButton + (archived === value ? " bg-soft" : "")}
           aria-pressed={archived === value} onClick={() => setArchived(value)}>{value ? "Archived" : "Active"}</button>)}
@@ -129,7 +154,8 @@ export default function Productions({ loaderData, actionData }: Route.ComponentP
       {search || mode ? "Change the search or mode filter." : archived ? "Archived productions appear here." : "Create a production to get started."}
     </EmptyState> : <div className={adminSurface + " divide-y divide-border"}>
       {items.map((item) => <article key={item.id} className="flex flex-wrap items-center gap-x-5 gap-y-2 p-4">
-        <div className="min-w-0 flex-1 basis-56">
+        <span aria-hidden className="grid size-10 shrink-0 place-items-center rounded-lg bg-soft text-muted"><Clapperboard size={18} /></span>
+        <div className="min-w-0 flex-1 basis-44">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="break-words font-semibold">{item.title}</h2>
             <Status>{archived ? "Archived" : `Revision ${item.version}`}</Status>
@@ -139,9 +165,9 @@ export default function Productions({ loaderData, actionData }: Route.ComponentP
           <p className="mt-1 text-xs text-muted">Edited {dateFormat.format(new Date(item.updated_at))}</p>
         </div>
         {!archived && <Link className={adminPrimary} to={`/admin/studio?id=${encodeURIComponent(item.id)}`}>Open Studio</Link>}
-        <details className="min-w-24">
-          <summary className="cursor-pointer rounded-md px-2 py-1 text-sm text-muted hover:bg-soft">Actions</summary>
-          <Form method="post" className="mt-1 flex flex-wrap gap-2" onSubmit={(event) => {
+        <details className="relative">
+          <summary className="list-none cursor-pointer rounded-md p-2 text-muted hover:bg-soft" aria-label={"Actions for " + item.title}><MoreHorizontal size={18} /></summary>
+          <Form method="post" className="absolute right-0 z-10 mt-1 grid min-w-36 gap-1 rounded-lg border border-border bg-surface p-1 shadow-lg" onSubmit={(event) => {
             if (((event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement)?.value === "archive" &&
               !window.confirm("Archive this production?")) event.preventDefault();
           }}>

@@ -21,7 +21,7 @@ import { VisualTransport } from "./transport";
 import type { TransportMetrics } from "./transport";
 
 type InlineRuntime = { source: string; sha256: string };
-function createSandboxDocument(origin: string, inline?: InlineRuntime): string {
+function createSandboxDocument(origin: string, inline?: InlineRuntime, publicInteractions = false, fitWidth = false): string {
   const scriptUrl = new URL("/runtime/visual-runtime.js", origin).href;
 
   return `
@@ -65,7 +65,7 @@ function createSandboxDocument(origin: string, inline?: InlineRuntime): string {
         </style>
       </head>
 
-      <body>
+      <body${publicInteractions ? ' data-wisnip-public-interactions="true"' : ""}${fitWidth ? ' data-wisnip-fit-width="true"' : ""}>
         <div id="root"></div>
         ${inline ? "<script>" + inline.source + "</script>" : `<script src="${scriptUrl}"></script>`}
       </body>
@@ -88,10 +88,12 @@ type VisualPreviewProps = {
   inlineRuntime?: InlineRuntime;
   suspendRendering?: boolean;
   onResourceMessage?: (message: unknown) => void;
+  publicInteractions?: boolean;
+  fitWidth?: boolean;
 };
 
 export function VisualPreview(props: VisualPreviewProps) {
-  const { runtime, resources, resolveAssetUrl, onMetrics, onReady, onFrameRendered, fixedQuality, inlineRuntime, onResourceMessage, suspendRendering } = props;
+  const { runtime, resources, resolveAssetUrl, onMetrics, onReady, onFrameRendered, fixedQuality, inlineRuntime, onResourceMessage, suspendRendering, publicInteractions, fitWidth } = props;
 
   const iframeRef = useRef<HTMLIFrameElement>(null);
 
@@ -130,6 +132,7 @@ export function VisualPreview(props: VisualPreviewProps) {
   const [ready, setReady] = useState(false);
 
   const [scale, setScale] = useState(1);
+  const [expandedHeight, setExpandedHeight] = useState<number>();
 
   const [status, setStatus] = useState("Initializing Visual Runtime...");
 
@@ -161,16 +164,17 @@ export function VisualPreview(props: VisualPreviewProps) {
     const observer = new ResizeObserver((entries) => {
       const rect = entries[0].contentRect;
 
-      setScale(Math.min(rect.width / width, rect.height / height));
+      if (rect.width > 0) setScale(fitWidth ? rect.width / width : Math.min(rect.width / width, rect.height / height));
     });
 
     observer.observe(wrapper);
 
     return () => observer.disconnect();
-  }, [width, height]);
+  }, [width, height, fitWidth]);
 
   useEffect(() => {
     readyRef.current = false;
+    setExpandedHeight(undefined);
     runtime.setVisualReady(false);
     if (!fixedQuality) runtime.quality.initializeAuto(detectInitialQuality());
 
@@ -411,7 +415,7 @@ export function VisualPreview(props: VisualPreviewProps) {
       );
     }
 
-    function handleMessage(event: MessageEvent<VisualRuntimeResponse>) {
+    function handleMessage(event: MessageEvent<VisualRuntimeResponse | { type: "wisnip:content-height"; height: number }>) {
       if (
         cancelled ||
         failed ||
@@ -421,7 +425,13 @@ export function VisualPreview(props: VisualPreviewProps) {
       }
 
       const message = event.data;
-      if (event.origin === "null" && message && (message as { type: string }).type === "wisnip:resource-authoring")
+      if (message?.type === "wisnip:content-height") {
+        if (event.origin === "null" && fitWidth && Number.isFinite(message.height) && message.height >= height) {
+          setExpandedHeight(Math.min(message.height, 10_000_000));
+        }
+        return;
+      }
+      if (event.origin === "null" && message && ["wisnip:resource-authoring", "wisnip:surface-tap", "wisnip:library"].includes(message.type))
         resourceCallback.current?.(message);
 
       if (message?.type === "wisnip:ready") {
@@ -522,7 +532,7 @@ export function VisualPreview(props: VisualPreviewProps) {
     const resetQuality = () => runtime.quality.resetWindow();
     document.addEventListener("visibilitychange", resetQuality);
 
-    setDocument(createSandboxDocument(window.location.origin, inlineRuntime));
+    setDocument(createSandboxDocument(window.location.origin, inlineRuntime, publicInteractions, fitWidth));
 
     setSandboxVersion((version) => version + 1);
 
@@ -562,22 +572,20 @@ export function VisualPreview(props: VisualPreviewProps) {
       readyRef.current = false;
       runtime.setVisualReady(false);
     };
-  }, [runtime, production, compilation, resources, resolveAssetUrl, fixedQuality, inlineRuntime]);
+  }, [runtime, production, compilation, resources, resolveAssetUrl, fixedQuality, inlineRuntime, publicInteractions, fitWidth, height]);
 
   return (
     <div
       ref={wrapperRef}
-      className="
-        relative flex h-full w-full
-        items-center justify-center
-        overflow-hidden bg-black
-      "
+      className={fitWidth
+        ? "relative flex w-full overflow-hidden bg-black"
+        : "relative flex h-full w-full items-center justify-center overflow-hidden bg-black"}
     >
       {sandboxDocument && (
         <div
           style={{
             width: width * scale,
-            height: height * scale,
+            height: (fitWidth ? expandedHeight ?? height : height) * scale,
             position: "relative",
             flexShrink: 0,
           }}
@@ -594,7 +602,7 @@ export function VisualPreview(props: VisualPreviewProps) {
               top: 0,
               left: 0,
               width,
-              height,
+              height: fitWidth ? expandedHeight ?? height : height,
               border: 0,
               transform: `scale(${scale})`,
               transformOrigin: "top left",

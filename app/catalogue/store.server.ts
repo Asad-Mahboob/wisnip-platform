@@ -1,3 +1,4 @@
+import { paletteKeys } from "../public/theme";
 import { sanitizeAvatar } from "./avatar";
 import { artworkFields } from "./artwork";
 import { MEDIA_BUCKET } from "../resources/media.server";
@@ -55,8 +56,9 @@ export function readForm(kind: Kind, form: FormData) {
       season: number("season"), episode: number("episode"), movie: number("movie"), releaseAt: date("releaseAt") }; break;
     case "library": draft = { ...common, ...taxonomy, entryType: value("entryType"), body: value("body"),
       related: [...new Set(form.getAll("related").map(String))] }; break;
-    case "edition": draft = { ...common, journey: value("journey"), artwork: value("artwork"), accent: value("accent"),
-      page: value("page"), text: value("text"), startsAt: date("startsAt"), endsAt: date("endsAt"), active: flag("active") }; break;
+    case "edition": { const palette = (mode: string) => Object.fromEntries(paletteKeys.map(key => [key, value(mode + "-" + key)])); draft = { ...common, journey: value("journey"), artwork: value("artwork"), accent: value("accent"),
+      page: value("page"), text: value("text"), startsAt: date("startsAt"), endsAt: date("endsAt"), active: flag("active"), environment: link("environment"),
+      theme: { light: palette("light"), dark: palette("dark"), heading: value("heading") || "system", body: value("bodyFont") || "system" } }; break; }
     case "settings": draft = { ...common, defaultLanguage: value("defaultLanguage"),
       languages: [...new Set(form.getAll("languages").flatMap((item) => String(item).split(",")).map((language) => language.trim()).filter(Boolean))],
       visible: flag("visible"), editionsEnabled: flag("editionsEnabled") }; break;

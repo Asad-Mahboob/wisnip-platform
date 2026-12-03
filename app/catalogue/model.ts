@@ -1,3 +1,4 @@
+import { themeSchema } from "../public/theme";
 import { artworkSchema as artwork } from "./artwork";
 import { z } from "zod";
 
@@ -31,7 +32,7 @@ export const drafts = {
   library: z.strictObject({ ...common, ...taxonomy, entryType: z.enum(["definition", "concept", "law", "formula", "term"]),
     body: z.string().trim().min(1).max(40_000), related: z.array(z.uuid()).max(40) }),
   edition: z.strictObject({ ...common, journey: z.uuid(), artwork, accent: hex, page: hex, text: hex,
-    startsAt: datetime, endsAt: datetime, active: z.boolean() }),
+    startsAt: datetime, endsAt: datetime, active: z.boolean(), theme: themeSchema.optional(), environment: link.nullable().optional() }),
   settings: z.strictObject({ ...common, defaultLanguage: z.string().regex(/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/),
     languages: z.array(z.string().regex(/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/)).min(1).max(20),
     visible: z.boolean(), editionsEnabled: z.boolean() }),
@@ -44,7 +45,7 @@ export function sectionFor(kind: Kind): Section {
   return (Object.keys(sections) as Section[]).find((value) => sections[value].kind === kind) ?? "journeys";
 }
 export function productionLinks(draft: Draft): ProductionLink[] {
-  const keys = ["summary", "exploration", "production", "trailer"] as const;
+  const keys = ["summary", "exploration", "production", "trailer", "environment"] as const;
   const links = draft as Partial<Record<typeof keys[number], ProductionLink | null>>;
   return keys.flatMap((key) => links[key] ? [links[key]] : []);
 }

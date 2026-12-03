@@ -614,7 +614,7 @@ export class ProductionRuntime {
     this.assertAvailable();
   }
 
-  async play(): Promise<void> {
+  async play(options: { silent?: boolean } = {}): Promise<void> {
     this.assertAvailable();
 
     if (this.lifecycle.status !== "ready") {
@@ -624,7 +624,7 @@ export class ProductionRuntime {
     const request = ++this.playbackRequest;
 
     try {
-      await this.unlockAudio();
+      if (!options.silent) await this.unlockAudio();
 
       if (this.disposed || request !== this.playbackRequest) {
         return;
@@ -635,7 +635,7 @@ export class ProductionRuntime {
       }
 
       if (
-        this.audioRuntime &&
+        !options.silent && this.audioRuntime &&
         this.audioRuntime.mixer.context.state !== "running"
       ) {
         throw new Error("Audio context could not be started.");

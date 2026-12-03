@@ -1,3 +1,4 @@
+import { SearchCombobox } from "../../components/admin/management-interactions";
 import { adminButton, adminPrimary, EmptyState } from "../../components/admin/management-ui";
 import { ResourceRegistry } from "../../resources/registry";
 import { MediaUpload } from "../../components/admin/media-upload";
@@ -27,7 +28,7 @@ export async function loader({ request }: Route.LoaderArgs) {
   }
   const { data: catalog, error: catalogError } = await supabase.from("resources").select("id,archived_at");
   if (catalogError) throw new Response("Unable to read resource archive status.", { status: 500, headers });
-  return data({ revisions, archivedIds: (catalog ?? []).filter((entry) => entry.archived_at).map((entry) => entry.id) }, { headers });
+  return data({ revisions, selectedResource: new URL(request.url).searchParams.get("resource"), archivedIds: (catalog ?? []).filter((entry) => entry.archived_at).map((entry) => entry.id) }, { headers });
 }
 export async function action({ request }: Route.ActionArgs) {
   const { supabase, headers } = await requireAdmin(request);
@@ -209,6 +210,10 @@ export default function Resources({
     return () => window.removeEventListener("beforeunload", warn);
   }, [draft, savedText, scopedDraft, componentPending]);
   useEffect(() => {
+    const selected = loaderData.revisions.find((revision) => revision.id === loaderData.selectedResource);
+    if (selected) open(selected);
+  }, [loaderData.selectedResource]);
+  useEffect(() => {
     if (actionData?.saved) open(actionData.saved);
   }, [actionData]);
   return (
@@ -293,7 +298,10 @@ export default function Resources({
             setDraft(JSON.stringify(copied, null, 2));
           }}>Duplicate resource</button>}
           {identity && <button type="button" className={btn} disabled={busy || scopedDraft !== null || componentPending} onClick={() => {
-            submit({ intent: loaderData.archivedIds.includes(identity) ? "restore" : "archive", resourceId: identity }, { method: "post" });
+            const isArchived = loaderData.archivedIds.includes(identity);
+            if (isArchived || window.confirm("Archive this resource?")) {
+              submit({ intent: isArchived ? "restore" : "archive", resourceId: identity }, { method: "post" });
+            }
           }}>
             {loaderData.archivedIds.includes(identity) ? "Restore resource" : "Archive resource"}
           </button>}
@@ -330,23 +338,17 @@ export default function Resources({
         )}
         <div className="flex flex-1 min-h-0 min-w-0 gap-2 overflow-hidden">
           {library && (
-            <aside className="flex w-[clamp(10rem,17vw,13rem)] shrink-0 flex-col gap-2 overflow-auto rounded border border-border p-2">
+            <aside className="flex w-full sm:w-[clamp(11rem,20vw,16rem)] shrink-0 flex-col gap-3 overflow-auto rounded-xl border border-border bg-surface p-3">
+              <h2 className="font-semibold">Resource library</h2>
               <input
                 className="w-full rounded border border-border bg-page p-2 text-sm"
-                placeholder="Search resources"
+                placeholder="Search resources" aria-label="Search resources" type="search"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
               />
-              <select
-                className={btn}
-                value={kind}
-                onChange={(e) => setKind(e.target.value as Resource["kind"])}
-              >
-                <option value="">All categories</option>
-                {RESOURCE_KINDS.map((k) => (
-                  <option key={k}>{k}</option>
-                ))}
-              </select>
+              <SearchCombobox label="Category" value={kind} empty="All categories"
+                options={RESOURCE_KINDS.map((item) => [item, item])}
+                onSelect={(value) => setKind(value as Resource["kind"])} />
               <button type="button" className={btn} disabled={scopedDraft !== null || componentPending} onClick={fresh}>
                 + New resource
               </button>
@@ -386,7 +388,7 @@ export default function Resources({
                     type="button"
                     key={r.id}
                     className={
-                      "rounded border border-border p-2 text-left text-sm hover:bg-soft " +
+                      "rounded-lg border border-transparent px-3 py-2 text-left text-sm hover:bg-soft " +
                       (identity === r.id ? "bg-soft" : "")
                     }
                     disabled={scopedDraft !== null || componentPending}
@@ -408,7 +410,7 @@ export default function Resources({
             </aside>
           )}
           <div
-            className="grid flex-1 min-w-0 min-h-0 gap-2"
+            className={(library ? "hidden sm:grid" : "grid") + " flex-1 min-w-0 min-h-0 gap-2"}
             style={{
               gridTemplateColumns:
                 mode === "Split"

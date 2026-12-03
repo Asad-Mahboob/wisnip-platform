@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 
 export const adminInput = "min-w-0 w-full rounded-md border border-border bg-page px-3 py-2 text-sm text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
 export const adminButton = "inline-flex min-h-9 items-center justify-center gap-2 rounded-md border border-border bg-surface px-3 py-1.5 text-sm font-medium text-text hover:bg-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-50";
-export const adminPrimary = adminButton + " border-accent bg-accent/15 hover:bg-accent/25";
+export const adminPrimary = adminButton.replace("border-border bg-surface", "border-accent/50 bg-accent/15").replace("hover:bg-soft", "hover:bg-accent/25");
 export const adminSurface = "rounded-lg border border-border bg-surface";
 export const adminPage = "mx-auto max-w-[1440px] px-5 py-6 sm:px-8";
 
