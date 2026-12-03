@@ -16,7 +16,12 @@ export async function encodePreparedNarration(wav: Buffer, executable: string, s
       "-hide_banner", "-loglevel", "error", "-f", "wav", "-i", "pipe:0",
       "-c:a", "libopus", "-b:a", "64k", "-application", "voip", "-f", "ogg", "pipe:1",
     ], { encoding: "buffer", maxBuffer: 5_000_000, timeout: 45_000, signal, windowsHide: true },
-    (error, stdout) => error ? reject(new Error("Unable to encode Opus narration.")) : resolve(stdout));
+    (error, stdout) => {
+      if (!error) resolve(stdout);
+      else if (error.code === "ENOENT")
+        reject(new Error("FFmpeg was not found. Set WISNIP_EXPORT_FFMPEG to its executable path and restart Studio."));
+      else reject(new Error("Unable to encode Opus narration. Check that FFmpeg supports libopus."));
+    });
     child.stdin?.on("error", () => {});
     child.stdin?.end(wav);
   });

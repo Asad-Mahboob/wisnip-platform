@@ -26,12 +26,18 @@ export function LivePreview({
   visible,
   onRuntime,
   mix,
+  onPrepareNarration,
+  narrationLocked,
+  onAddNarration,
 }: {
   production: Production;
   selected: string;
   visible: boolean;
   onRuntime: (r: ProductionRuntime | null) => void;
   mix: Mix;
+  onPrepareNarration: (signal: AbortSignal, progress: (message: string) => void) => Promise<boolean>;
+  narrationLocked: boolean;
+  onAddNarration?: () => void;
 }) {
   const [session, setSession] = useState<{
     runtime: ProductionRuntime;
@@ -57,6 +63,25 @@ export function LivePreview({
   const lastSelected = useRef(selected);
 
   const busyRef = useRef(false);
+  const narrationRequest = useRef<AbortController | null>(null);
+  const [narrationProgress, setNarrationProgress] = useState("");
+  useEffect(() => () => narrationRequest.current?.abort(), []);
+  async function preparePreviewAudio(r: ProductionRuntime) {
+    if (narrationRequest.current || busyRef.current) return;
+    const controller = new AbortController();
+    narrationRequest.current = controller;
+    setError(null);
+    try {
+      setNarrationProgress("Checking narration…");
+      const changed = await onPrepareNarration(controller.signal, setNarrationProgress);
+      if (!changed) await prepareRuntime(r);
+    } catch (error) {
+      if (!controller.signal.aborted) setError(String(error));
+    } finally {
+      narrationRequest.current = null;
+      if (!controller.signal.aborted) setNarrationProgress("");
+    }
+  }
   const hasAudio = production.scenes.some((scene) => scene.audio.some((clip) => clip.enabled));
   useEffect(() => {
     const r = new ProductionRuntime(production, undefined, {
@@ -79,7 +104,7 @@ export function LivePreview({
     const waitingForNarration = production.scenes.some((scene) => scene.audio.some((clip) =>
       clip.enabled && clip.source.type === "narration" && !clip.source.preparedResourceRefId,
     ));
-    if (!waitingForNarration) void prepareRuntime(r, false);
+    if (!waitingForNarration) void prepareRuntime(r);
     return () => {
       lastFrame.current = r.getSnapshot().clock.frame;
       active.current = null;
@@ -110,7 +135,7 @@ export function LivePreview({
     const resources = r.getPreparedResources();
     if (active.current === r && resources) setPrepared({ runtime: r, resources });
   }
-  async function prepareRuntime(r: ProductionRuntime, unlock: boolean) {
+  async function prepareRuntime(r: ProductionRuntime) {
     if (r !== active.current || busyRef.current) return;
     busyRef.current = true;
     setBusy(true);
@@ -123,7 +148,6 @@ export function LivePreview({
           onPreparedBuffer: rememberWaveform,
         });
       }
-      if (unlock) await r.unlockAudio();
       await r.prepare();
       publishResources(r);
     } catch (e) {
@@ -190,12 +214,19 @@ export function LivePreview({
           {hasAudio && !ready && (
             <button
               className={button}
-              disabled={!runtime || busy}
-              onClick={() => { if (runtime) void prepareRuntime(runtime, true); }}
+              disabled={!runtime || busy || !!narrationProgress || narrationLocked}
+              title={narrationLocked ? "Apply or discard pending edits before preparing audio" : undefined}
+              onClick={() => { if (runtime) void preparePreviewAudio(runtime); }}
             >
               {busy ? "Preparing audioâ€¦" : "Prepare audio"}
             </button>
           )}
+          {onAddNarration && <button className={button} disabled={narrationLocked || !!narrationProgress}
+            onClick={onAddNarration}>Add narration from English subtitles</button>}
+          {narrationProgress && <><span role="status">{narrationProgress}</span><button className={button} onClick={() => {
+            narrationRequest.current?.abort();
+            setNarrationProgress("");
+          }}>Cancel preparation</button></>}
           <button
             className={button}
             title="Play or pause"

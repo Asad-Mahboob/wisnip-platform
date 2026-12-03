@@ -41,7 +41,7 @@ export async function action({ request }: Route.ActionArgs) {
     return Response.json({ error: "Invalid origin." }, { status: 403, headers });
   try {
     if (request.method !== "POST") throw new Error("Invalid narration operation.");
-    const executable = process.env.WISNIP_EXPORT_FFMPEG;
+    const executable = process.env.WISNIP_EXPORT_FFMPEG?.trim() || (import.meta.env.DEV ? "ffmpeg" : "");
     if (!executable) throw new Error("FFmpeg is required to prepare compressed narration.");
     const size = Number(request.headers.get("x-narration-settings-size"));
     if (!Number.isSafeInteger(size) || size < 2 || size > 100_000) throw new Error("Invalid narration settings.");

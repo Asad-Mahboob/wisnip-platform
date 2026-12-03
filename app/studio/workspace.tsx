@@ -1,3 +1,6 @@
+import { attachPreparedNarration, narrationFromSubtitles } from "./narration-commands";
+import { prepareStoredNarration } from "./stored-narration";
+import { narrationKey, narrationSettings } from "../runtime/audio/narration/prepared";
 import { sceneFingerprint } from "../production/prerender";
 import { VideoExport } from "./video-export-panel";
 import { SubtitleExport } from "./subtitle-export-panel";
@@ -549,6 +552,53 @@ function Workspace({
       </div>
     ));
   }
+  const pendingEdits = pending || !!tool || busy || !!mixDraft || !!timelineDraft;
+  const pendingEditsRef = useRef(pendingEdits);
+  pendingEditsRef.current = pendingEdits;
+  async function prepareNarration(signal: AbortSignal, progress: (message: string) => void) {
+    if (pendingEditsRef.current) throw new Error("Finish pending Studio edits before preparing narration.");
+    const current = doc.getSnapshot();
+    const updates: [sceneId: string, clipId: string, resource: Parameters<typeof attachPreparedNarration>[3], key: string][] = [];
+    const context = new AudioContext();
+    try {
+      for (const scene of current.production.scenes) {
+        for (const element of scene.audio) {
+          const source = element.source;
+          if (!element.enabled || source.type !== "narration") continue;
+          try {
+            const key = await narrationKey(narrationSettings(element));
+            if (source.preparedResourceRefId && (!source.preparedKey || source.preparedKey === key)) continue;
+            const report = (message: string) => progress(`${scene.name} · ${element.name} · ${message}`);
+            const prepared = await prepareStoredNarration({
+              element, fps: current.production.settings.fps, context, signal,
+              backend: "auto", regenerate: false, progress: report,
+              onSnapshot: (state) => {
+                if (state.status === "loading" || state.status === "generating")
+                  report([state.status === "loading" ? `Loading ${Math.round(state.progress)}%` : "Generating speech",
+                    state.device === "webgpu" ? "WebGPU" : state.device === "wasm" ? "WASM" : null, state.fallback]
+                    .filter(Boolean).join(" · "));
+              },
+            });
+            updates.push([scene.id, element.id, prepared.resource, prepared.key]);
+          } catch (error) {
+            signal.throwIfAborted();
+            throw new Error(`${scene.name} · ${element.name}: ${error instanceof Error ? error.message : String(error)}`);
+          }
+        }
+      }
+      signal.throwIfAborted();
+      if (!updates.length) return false;
+      if (pendingEditsRef.current || doc.getSnapshot().revision !== current.revision)
+        throw new Error("The production changed during preparation. Retry to insert the stored narration.");
+      const result = doc.edit((candidate) => {
+        for (const update of updates) attachPreparedNarration(candidate, ...update);
+      });
+      if (!result.success) throw new Error(result.issues.map((item) => item.message).join("\n"));
+      return true;
+    } finally {
+      await context.close();
+    }
+  }
   function structural(command: Parameters<StudioDocument["edit"]>[0]) {
     if (pending || tool || busy || mixDraft || timelineDraft) {
       setIssue("Finish pending edits first.");
@@ -994,6 +1044,18 @@ function Workspace({
             visible={shown("preview")}
             onRuntime={setRuntime}
             mix={mixDraft ?? readMix(p.properties.audioMixer)}
+            onPrepareNarration={prepareNarration}
+            narrationLocked={pendingEdits}
+            onAddNarration={
+              !scene.audio.some((clip) => clip.source.type === "narration") &&
+              scene.subtitles.some((track) => track.language === "en" && track.cues.some((cue) => cue.text.trim()))
+                ? () => {
+                    const clip = narrationFromSubtitles(scene);
+                    if (clip && structural(addAudio(scene.id, clip)))
+                      choose({ kind: "audio", sceneId: scene.id, id: clip.id });
+                  }
+                : undefined
+            }
           />
         </div>
       </div>
@@ -1038,14 +1100,7 @@ function Workspace({
           if (pending || busy || timelineDraft || mixDraft) return;
           const probe = new StudioDocument(p);
           const result = probe.edit((candidate) => {
-            const clip = candidate.scenes.find((item) => item.id === scene.id)?.audio.find((item) => item.id === scope.id);
-            if (!clip || clip.source.type !== "narration") throw new Error("Select a narration clip.");
-            let reference = candidate.resources.find((item) => item.resourceId === resource.id && item.revisionId === resource.revisionId);
-            if (!reference) {
-              reference = { id: crypto.randomUUID(), resourceId: resource.id, revisionId: resource.revisionId, parameters: {} };
-              candidate.resources.push(reference);
-            }
-            clip.source = { ...clip.source, preparedResourceRefId: reference.id, preparedKey: key };
+            attachPreparedNarration(candidate, scene.id, scope.id, resource, key);
           });
           if (result.success) setTool(probe.getSnapshot().production);
           else setIssue(result.issues.map((item) => item.message).join("\n"));
