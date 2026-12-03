@@ -1,9 +1,53 @@
 import type { Route } from "./+types/studio-api";
 import { requireAdmin } from "../../lib/admin.server";
 import { validateProduction } from "../../production/validation";
+import { validateResource } from "../../resources/validation";
 export async function loader({ request }: Route.LoaderArgs) {
   const { headers, supabase } = await requireAdmin(request);
   const url = new URL(request.url);
+  headers.set("Cache-Control", "private, no-store");
+  const resourceId = url.searchParams.get("resource");
+  if (resourceId !== null) {
+    const revisionId = url.searchParams.get("revision");
+    if (!resourceId || !revisionId)
+      return Response.json({ error: "Resource and revision are required." }, { headers, status: 400 });
+    const { data: row, error } = await supabase.from("resource_revisions")
+      .select("document").eq("resource_id", resourceId).eq("id", revisionId).maybeSingle();
+    if (error || !row)
+      return Response.json({ error: `Cannot load resource ${resourceId}, revision ${revisionId}.` }, { headers, status: error ? 500 : 404 });
+    const result = validateResource(row.document);
+    if (!result.success || result.resource.id !== resourceId || result.resource.revisionId !== revisionId)
+      return Response.json({ error: "Invalid saved resource revision." }, { headers, status: 422 });
+    const resource = result.resource;
+    if (!url.searchParams.has("asset")) return Response.json({ resource }, { headers });
+    if (resource.source.type !== "asset")
+      return Response.json({ error: "This resource has no stored asset." }, { headers, status: 422 });
+    const signed = await supabase.storage.from(resource.source.bucket)
+      .createSignedUrl(resource.source.path, 300);
+    if (signed.error)
+      return Response.json({ error: `Unable to access the asset for "${resource.name}".` }, { headers, status: 404 });
+    return Response.json({ url: signed.data.signedUrl }, { headers });
+  }
+  if (url.searchParams.has("catalog")) {
+    const revisions = [];
+    const pageSize = 100;
+    for (let offset = 0; ; offset += pageSize) {
+      const { data: rows, error } = await supabase.from("resource_revisions")
+        .select("document").order("created_at", { ascending: false }).order("id")
+        .range(offset, offset + pageSize - 1);
+      if (error) return Response.json({ error: "Unable to load the Resource Library." }, { headers, status: 500 });
+      for (const row of rows) {
+        const parsed = validateResource(row.document);
+        if (parsed.success) {
+          const { id, revisionId, name, kind, createdAt, target, parameters, source } = parsed.resource;
+          revisions.push({ id, revisionId, name, kind, createdAt, target, parameters,
+            sourceType: source.type, mimeType: source.type === "asset" ? source.mimeType : null });
+        }
+      }
+      if (rows.length < pageSize) break;
+    }
+    return Response.json({ revisions }, { headers });
+  }
   const { data: archive, error } = await supabase.rpc("studio_load", {
     p_id: url.searchParams.get("id") || null,
   });

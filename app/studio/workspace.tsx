@@ -1,3 +1,6 @@
+import { SubtitleExport } from "./subtitle-export-panel";
+import { ResourceLibrary } from "./resource-library-panel";
+import { insertLibraryResource, updateLibraryReference, removeLibraryReference } from "./resource-commands";
 import { MasterTimeline } from "./master-timeline";
 import { SubtitleDesigner } from "./subtitle-designer";
 import { ChevronRight, ChevronDown } from "lucide-react";
@@ -282,6 +285,8 @@ function Workspace({
   >(null);
   const [openVisuals, setOpenVisuals] = useState<string[]>([]);
   const [menu, setMenu] = useState(false);
+  const [library, setLibrary] = useState(false);
+  const [subtitlesExport, setSubtitlesExport] = useState(false);
   useEffect(() => {
     const close = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -547,7 +552,7 @@ function Workspace({
       return false;
     }
     const r = doc.edit(command);
-    if (!r.success) setIssue(r.issues.map((i) => i.message).join("\n"));
+    setIssue(r.success ? "" : r.issues.map((i) => i.message).join("\n"));
     return r.success;
   }
   const visible = (id: Panel) => !layout.hidden.includes(id);
@@ -1348,6 +1353,12 @@ function Workspace({
     <div className="flex h-full min-h-0 flex-col bg-page text-text">
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-surface p-2">
         <strong className="mr-2 text-sm">{p.title}</strong>
+        <button className={button} aria-expanded={library} onClick={() => setLibrary(!library)}>
+          Resource Library
+        </button>
+        <button className={button} aria-expanded={subtitlesExport} onClick={() => setSubtitlesExport(!subtitlesExport)}>
+          Export subtitles
+        </button>
         <span className="text-xs text-muted">
           {timelineDraft
             ? "Pending timeline edits"
@@ -1445,6 +1456,23 @@ function Workspace({
           </button>
         </div>
       </div>
+      {subtitlesExport && <SubtitleExport production={snapshot.production} sceneId={scene.id} />}
+      {library && (
+        <div className="max-h-56 shrink-0 overflow-auto bg-surface">
+          <ResourceLibrary
+            references={p.resources}
+            onInsert={(revision, placement) => {
+              const result = insertLibraryResource(scene, revision, placement);
+              if (!structural(result.command)) return;
+              if (result.visual) choose({ kind: "visual", sceneId: scene.id, id: result.visual.id });
+              if (result.audio) choose({ kind: "audio", sceneId: scene.id, id: result.audio.id });
+            }}
+            onUpdate={(id, revision, parameters) => structural(updateLibraryReference(id, revision, parameters))}
+            onRemove={(id) => structural(removeLibraryReference(id))}
+          />
+          {issue && <p role="alert" className="px-3 pb-2 text-xs text-red-500">{issue}</p>}
+        </div>
+      )}
       {history && (
         <div className="max-h-48 overflow-auto border-b border-border p-2 text-xs">
           {versions.length === 0

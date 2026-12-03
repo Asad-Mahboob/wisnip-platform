@@ -114,7 +114,7 @@ function validateParameter(
 }
 
 export function resolveResourceParameters(
-  resource: Resource,
+  resource: Pick<Resource, "name" | "parameters">,
 
   overrides: JsonObject = {},
 ): JsonObject {

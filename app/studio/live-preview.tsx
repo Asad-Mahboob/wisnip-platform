@@ -1,3 +1,5 @@
+import { createRuntimeAudioResolver, type PreparedResources } from "../resources";
+import { resourceProvider, resolveLibraryAsset } from "./resource-library";
 import { Play, Pause, Square, RefreshCw, Activity } from "lucide-react";
 import { applyMix, type Mix } from "./studio-mixer";
 import { useEffect, useState, useRef } from "react";
@@ -35,6 +37,7 @@ export function LivePreview({
     production: Production;
     attempt: number;
   } | null>(null);
+  const [prepared, setPrepared] = useState<{ runtime: ProductionRuntime; resources: PreparedResources } | null>(null);
   const [snapshot, setSnapshot] = useState<RuntimeSnapshot | null>(null);
   const [life, setLife] = useState<ProductionLifecycle | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -59,7 +62,10 @@ export function LivePreview({
     const r = new ProductionRuntime(production, undefined, {
       requireVisual: true,
     });
+    const controller = new AbortController();
+    r.attachResources({ provider: resourceProvider(controller.signal) });
     active.current = r;
+    setPrepared(null);
     setSession({ runtime: r, production, attempt });
     setSnapshot(r.getSnapshot());
     setError(null);
@@ -71,7 +77,7 @@ export function LivePreview({
       }),
       unsubLife = r.subscribeLifecycle(setLife);
     if (!hasAudio)
-      void r.prepare().catch((e) => {
+      void r.prepare().then(() => publishResources(r)).catch((e) => {
         if (active.current === r) setError(String(e));
       });
     return () => {
@@ -79,6 +85,7 @@ export function LivePreview({
       active.current = null;
       unsub();
       unsubLife();
+      controller.abort();
       r.dispose();
     };
   }, [production, attempt, hasAudio]);
@@ -99,6 +106,10 @@ export function LivePreview({
   useEffect(() => {
     if (!visible && runtime && active.current === runtime) runtime.pause();
   }, [visible, runtime]);
+  function publishResources(r: ProductionRuntime) {
+    const resources = r.getPreparedResources();
+    if (active.current === r && resources) setPrepared({ runtime: r, resources });
+  }
   async function prepare() {
     const r = active.current;
     if (!r || r !== runtime || busyRef.current) return;
@@ -108,17 +119,14 @@ export function LivePreview({
     try {
       if (!r.getAudioRuntime()) {
         r.attachAudio({
-          resolveResource: async () => {
-            throw new Error(
-              "External resources require the Resource Library integration.",
-            );
-          },
+          resolveResource: createRuntimeAudioResolver(r, resolveLibraryAsset),
           renderProcedural: renderProceduralAudio,
           renderNarration: sharedNarration,
         });
       }
       await r.unlockAudio();
       await r.prepare();
+      publishResources(r);
     } catch (e) {
       if (active.current === r) setError(String(e));
     } finally {
@@ -144,7 +152,14 @@ export function LivePreview({
         className="relative min-h-0 flex-1 bg-black"
         style={{ containerType: "size" }}
       >
-        {runtime && <VisualPreview key={attempt} runtime={runtime} />}{" "}
+        {runtime && (!production.resources.length || prepared?.runtime === runtime) && (
+          <VisualPreview
+            key={attempt}
+            runtime={runtime}
+            resources={prepared?.runtime === runtime ? prepared.resources : undefined}
+            resolveAssetUrl={resolveLibraryAsset}
+          />
+        )}
         {runtime &&
           subtitles &&
           snapshot?.subtitles
