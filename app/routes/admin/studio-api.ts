@@ -1,16 +1,18 @@
+import { validatedMutationOrigin } from "../../lib/request-origin.server";
 import { ResourceRegistry, prepareResources } from "../../resources";
 import type { Route } from "./+types/studio-api";
-import { requireAdmin } from "../../lib/admin.server";
+import { requireProductionStaff, requireStaffCapability } from "../../lib/admin.server";
 import { validateProduction } from "../../production/validation";
 import { validateResource } from "../../resources/validation";
 import { z } from "zod";
 import { listLibraryRevisions } from "../../resources/admin-library.server";
 export async function loader({ request, context }: Route.LoaderArgs) {
-  const { headers, supabase } = await requireAdmin(request, context);
+  const { headers, supabase, superAdmin } = await requireProductionStaff(request, context);
   const url = new URL(request.url);
   headers.set("Cache-Control", "private, no-store");
   const resourceId = url.searchParams.get("resource");
   if (resourceId !== null) {
+    if (!superAdmin) throw new Response("Access denied.", { status: 403, headers });
     const revisionId = url.searchParams.get("revision");
     if (!resourceId || !revisionId)
       return Response.json({ error: "Resource and revision are required." }, { headers, status: 400 });
@@ -32,6 +34,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
     return Response.json({ url: signed.data.signedUrl }, { headers });
   }
   if (url.searchParams.has("catalog")) {
+    if (!superAdmin) throw new Response("Access denied.", { status: 403, headers });
     const history = url.searchParams.get("history");
     if (history !== null && !z.uuid().safeParse(history).success)
       return Response.json({ error: "Invalid resource." }, { headers, status: 400 });
@@ -61,12 +64,14 @@ export async function loader({ request, context }: Route.LoaderArgs) {
   });
 }
 export async function action({ request }: Route.ActionArgs) {
-  const { headers, supabase } = await requireAdmin(request);
-  if (request.headers.get("origin") !== new URL(request.url).origin)
+  const session = await requireProductionStaff(request);
+  const { headers, supabase } = session;
+  if (!validatedMutationOrigin(request))
     return Response.json({ error: "Invalid origin" }, { headers, status: 403 });
   try {
     const body = await request.json();
     if (body.intent === "publish-revision") {
+      requireStaffCapability(session, "publish");
       const id = z.uuid().parse(body.id);
       const revision = z.uuid().parse(body.revision);
       const { data, error } = await supabase.from("productions")
@@ -75,6 +80,7 @@ export async function action({ request }: Route.ActionArgs) {
       return data && !error ? Response.json({ publishedRevision: data.published_revision_id }, { headers }) :
         Response.json({ error: "Choose a saved revision of an active production." }, { headers, status: 409 });
     }
+    requireStaffCapability(session, "edit");
     const result = validateProduction(body.production);
     if (
       !result.success ||
@@ -117,7 +123,8 @@ export async function action({ request }: Route.ActionArgs) {
     return Response.json({ version, revision: saved?.data?.id ?? null }, {
       headers,
     });
-  } catch {
+  } catch (error) {
+    if (error instanceof Response) throw error;
     return Response.json(
       { error: "Invalid request" },
       { headers, status: 400 },

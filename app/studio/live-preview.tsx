@@ -251,6 +251,7 @@ export const LivePreview = memo(function LivePreview({
     const mixer = runtime?.getAudioRuntime()?.mixer;
     if (mixer) applyMix(mixer, mix);
   }, [runtime, mix, life?.status, busy]);
+  const interactive = production.settings.mode === "interactive";
   const clock = runtime ? snapshot?.clock : undefined,
     ready = !!runtime && life?.status === "ready";
   return (
@@ -260,13 +261,14 @@ export const LivePreview = memo(function LivePreview({
         style={{ containerType: "size" }}
       >
         {runtime && (!production.resources.length || prepared?.runtime === runtime) ? (
-          <div className={videoActive ? "invisible h-full" : "h-full"}><VisualPreview
+          <div className={videoActive ? "invisible h-full" : interactive ? "h-full overflow-y-auto" : "h-full"}><VisualPreview
             key={attempt}
             runtime={runtime}
             resources={prepared?.runtime === runtime ? prepared.resources : undefined}
             resolveAssetUrl={resolveLibraryAsset}
             sharedAssetCache={visualCache}
             suspendRendering={videoActive}
+            fitWidth={interactive}
           /></div>
         ) : <AdminPlaceholder variant="preview" label="Preparing Visual Preview" />}
         {runtime && snapshot?.scene?.scene.prerender?.mode === "video" &&
@@ -282,7 +284,7 @@ export const LivePreview = memo(function LivePreview({
               return (
                 <div
                   key={`${trackId}:${cue.id}`}
-                  className="pointer-events-none absolute inset-x-0 text-center"
+                  className="pointer-events-none absolute inset-x-[8%] text-center"
                   style={{
                     bottom: `${Math.max(0, Math.min(90, Number(style.bottom ?? 7)))}%`,
                   }}

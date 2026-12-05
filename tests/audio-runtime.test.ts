@@ -763,7 +763,8 @@ describe("Public playback readiness", () => {
     scheduler.dispose();
   });
 
-  it.each(["running", "suspended"] as const)("handles opening narration with a %s audio context", async initialState => {
+  it.each([["running", false], ["suspended", false], ["running", true]] as const)(
+    "handles opening narration with a %s audio context and deferred preload %s", async (initialState, deferPreloadWhenMuted) => {
     const production = createProduction("Progressive audio");
     production.scenes[0].audio.push(createAudio({
       type: "code", code: { language: "javascript", source: "{}" },
@@ -789,8 +790,14 @@ describe("Public playback readiness", () => {
     const onBuffering = vi.fn();
     try {
       const audio = runtime.attachAudio({ context: audioContext as unknown as AudioContext, resolveResource: vi.fn(),
-        onBuffering, renderProcedural: render });
+        onBuffering, renderProcedural: render, deferPreloadWhenMuted });
+      if (deferPreloadWhenMuted) audio.setOutputEnabled(false);
       await runtime.prepare();
+      if (deferPreloadWhenMuted) {
+        expect(render).not.toHaveBeenCalled();
+        expect(sources).toHaveLength(0);
+        audio.setOutputEnabled(true);
+      }
       await runtime.play({ silent: true });
       if (initialState === "suspended") {
         expect(runtime.clock.getSnapshot().status).toBe("playing");

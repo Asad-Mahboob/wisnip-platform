@@ -1,3 +1,4 @@
+import { validatedMutationOrigin } from "../../lib/request-origin.server";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { sceneFingerprint } from "../../production/prerender";
@@ -51,7 +52,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
 export async function action({ request }: Route.ActionArgs) {
   const { user, headers, supabase } = await requireAdmin(request);
   const url = new URL(request.url);
-  if (request.headers.get("origin") !== url.origin)
+  if (!validatedMutationOrigin(request))
     return Response.json({ error: "Invalid origin." }, { status: 403, headers });
   if (request.method === "DELETE") {
     const job = jobs.get(url.searchParams.get("job") ?? "");

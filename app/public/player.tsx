@@ -42,8 +42,8 @@ function savedPosition(key: string, value?: string) {
 const publicAudioAssets = new AudioBufferCache(32 * 1024 * 1024);
 let rejectedHistoryViewer: string | undefined;
 
-export default function Player({ entry, revision, active, mode, opening, start = 0, onPlayingChange, onPlayIntent, onPreparedChange, reveal = true, fitExploration = false }: {
-  entry: string; revision: string; active: boolean; mode: "flow" | "journey" | "background" | "exploration"; opening?: Promise<Production | null>; start?: number; onPlayingChange?: (playing: boolean) => void; onPlayIntent?: (play: boolean) => void; onPreparedChange?: (ready: boolean) => void; reveal?: boolean; fitExploration?: boolean;
+export default function Player({ entry, revision, active, playbackEnabled = true, mode, opening, start = 0, onPlayingChange, onPlayIntent, onPreparedChange, reveal = true, fitExploration = false }: {
+  entry: string; revision: string; active: boolean; playbackEnabled?: boolean; mode: "flow" | "journey" | "background" | "exploration"; opening?: Promise<Production | null>; start?: number; onPlayingChange?: (playing: boolean) => void; onPlayIntent?: (play: boolean) => void; onPreparedChange?: (ready: boolean) => void; reveal?: boolean; fitExploration?: boolean;
 }) {
   const { blocked, muted, setMuted, open, user, preferences, preview } = usePlatform();
   const mutedPreference = useRef(muted);
@@ -188,6 +188,7 @@ export default function Player({ entry, revision, active, mode, opening, start =
             context: sharedPlaybackContext(),
             resolveResource: async reference => resolveAudioAsset(reference, await r.resolveResourceRevision(reference), signed, true),
             renderProcedural: request => import("../runtime/audio/procedural-renderer").then(module => module.renderProceduralAudio(request)),
+            deferPreloadWhenMuted: mode === "flow" || mode === "exploration",
             sharedAssetCache: publicAudioAssets, cacheBytes: 48 * 1024 * 1024,
             onBuffering: setBuffering,
             onState: (state, detail) => {
@@ -247,7 +248,7 @@ export default function Player({ entry, revision, active, mode, opening, start =
           if (reference) opening.set(reference.resourceId + ":" + reference.revisionId, reference);
         }
         const first = [...opening.values()];
-        const sign = !mutedPreference.current && r.getAudioRuntime()?.mixer.context.state === "running" ? first : [];
+        const sign = mode !== "flow" && mode !== "exploration" && !mutedPreference.current && r.getAudioRuntime()?.mixer.context.state === "running" ? first : [];
         loader.prime([...first, ...playable.resources.filter(reference =>
           !opening.has(reference.resourceId + ":" + reference.revisionId))], sign);
       }
@@ -362,7 +363,7 @@ export default function Player({ entry, revision, active, mode, opening, start =
       document.removeEventListener("keydown", onGesture, true);
     };
   }, [active, muted, blocked, background, hidden, audioContextState, runtime, unlock, mode, entry]);
-  const shouldPlay = active && !interactiveExploration && !hidden && !blocked && (manual ?? (automatic && !motion));
+  const shouldPlay = active && playbackEnabled && !interactiveExploration && !hidden && !blocked && (manual ?? (automatic && !motion));
   useEffect(() => {
     if (!runtime || !ready) return;
     if (shouldPlay && !waiting && runtime.getSnapshot().clock.status !== "ended") {
@@ -485,11 +486,14 @@ export default function Player({ entry, revision, active, mode, opening, start =
         </Suspense>
       </div>}
     {videoActive && !background && !interactiveExploration && <div className="absolute inset-0" onClick={toggle}/>}
-    {subtitle && <div className="wp-subtitle" style={subtitleStyle(subtitleTrack?.style ?? {})}>{subtitleContent}</div>}
+    {subtitle && <div className="wp-subtitle" style={typeof subtitleTrack?.style?.bottom === "number"
+      ? { bottom: Math.max(0, Math.min(90, subtitleTrack.style.bottom)) + "%" } : undefined}>
+      <span style={subtitleStyle(subtitleTrack?.style ?? {})}>{subtitleContent}</span>
+    </div>}
     {indicator && <div className="wp-play-indicator" aria-hidden="true">{indicator === "play" ? <Play/> : <Pause/>}</div>}
     {(!settled || !reveal) && !error && !background &&
       <Skeleton variant={mode === "exploration" && !prepared ? "exploration" : "flow"} label="Loading playback"/>}
-    {settled && reveal && (!ready || waiting) && !audioUnavailable && !error && !background &&
+    {settled && reveal && active && (!ready || waiting) && !audioUnavailable && !error && !background &&
       <div className="wp-player-buffering" role="status">Buffering playback…</div>}
     {audioUnavailable && !error && !background &&
       <div className="wp-player-status" role="alert">Audio is unavailable. <button onClick={audio}>Retry audio</button>

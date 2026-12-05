@@ -1,3 +1,4 @@
+import { validatedMutationOrigin } from "../../lib/request-origin.server";
 import { SearchCombobox } from "../../components/admin/management-interactions";
 import { adminButton, adminPrimary, EmptyState } from "../../components/admin/management-ui";
 import { ResourceRegistry } from "../../resources/registry";
@@ -27,7 +28,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
 }
 export async function action({ request }: Route.ActionArgs) {
   const { supabase, headers } = await requireAdmin(request);
-  if (request.headers.get("origin") !== new URL(request.url).origin)
+  if (!validatedMutationOrigin(request))
     throw new Response("Invalid origin", { status: 403, headers });
   try {
     const f = await request.formData();

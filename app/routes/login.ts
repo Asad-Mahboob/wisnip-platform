@@ -1,3 +1,4 @@
+import { validatedMutationOrigin } from "../lib/request-origin.server";
 import { redirect } from "react-router";
 import { serialize } from "cookie";
 import { publicConfig, serverSupabase } from "../lib/supabase.server";
@@ -8,11 +9,12 @@ export async function loader({ request }: { request: Request }) {
 }
 
 export async function action({ request }: { request: Request }) {
+  const origin = validatedMutationOrigin(request);
+  if (!origin) throw new Response("Invalid request origin.", { status: 403 });
   const next = returnPath((await request.formData()).get("next"));
   const errorPage = "/sign-in?" + new URLSearchParams({ next, authError: "login" });
   if (!publicConfig().configured) return redirect(errorPage);
   const { supabase, headers } = serverSupabase(request);
-  const origin = process.env.APP_ORIGIN ?? "http://localhost:5173";
   const { data, error } = await supabase.auth.signInWithOAuth({
     provider: "google",
     options: { redirectTo: new URL("/auth/callback", origin).href, skipBrowserRedirect: true },

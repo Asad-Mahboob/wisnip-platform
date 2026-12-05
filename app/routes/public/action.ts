@@ -1,3 +1,4 @@
+import { validatedMutationOrigin } from "../../lib/request-origin.server";
 import { clusterImages, maxClusterImage } from "../../public/cluster-media";
 import { inspectBinaryAsset } from "../../resources/binary-validation";
 import { readBoundedUpload } from "../../resources/media.server";
@@ -16,8 +17,7 @@ const settings = z.object({
 });
 
 export async function action({ request }: Route.ActionArgs) {
-  const origin = process.env.APP_ORIGIN || new URL(request.url).origin;
-  if (new URL(origin).origin !== request.headers.get("origin")) return data({ error: "Invalid request origin." }, { status: 403 });
+  if (!validatedMutationOrigin(request)) return data({ error: "Invalid request origin." }, { status: 403 });
   const { supabase: db, headers, user } = await requireVisitor(request);
   let form: FormData;
   try {

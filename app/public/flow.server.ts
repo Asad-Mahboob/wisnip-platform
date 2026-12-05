@@ -22,7 +22,7 @@ export async function loadFlow(request: Request, prepareOpening = false, context
   const url = new URL(request.url);
   const filter = filters(url);
   const firstId = uuid.safeParse(url.searchParams.get("entry")).data;
-  const offset = Math.min(20_000, Math.max(0, Number.parseInt(url.searchParams.get("offset") ?? "", 10) || 0));
+  const offset = prepareOpening ? 0 : Math.min(2_147_483_647, Math.max(0, Number.parseInt(url.searchParams.get("offset") ?? "", 10) || 0));
   if (!session) return { entries: [] as Publication[], taxonomy: [] as Publication[], reactions: [], more: false, filter, offset, opening: null };
   const { supabase, viewer, headers } = session;
   const options = { ...filter, offset, limit: pageSize + 1 };

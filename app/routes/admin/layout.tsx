@@ -4,7 +4,7 @@ import { AdminPlaceholder } from "../../components/admin/admin-loading";
 
 import type { Route } from "./+types/layout";
 
-import { requireAdmin } from "../../lib/admin.server";
+import { requireProductionStaff } from "../../lib/admin.server";
 
 import {
   AdminSidebar,
@@ -14,12 +14,13 @@ import {
 import { AdminHeader } from "../../components/admin/admin-header";
 
 export async function loader({ request, context }: Route.LoaderArgs) {
-  const { user, role, headers } = await requireAdmin(request, context);
+  const { user, roles, superAdmin, headers } = await requireProductionStaff(request, context);
 
   return data(
     {
       email: user.email,
-      role,
+      role: roles.join(", "),
+      superAdmin,
     },
     { headers },
   );
@@ -117,7 +118,7 @@ export default function AdminLayout({ loaderData }: Route.ComponentProps) {
     >
       {/* Desktop sidebar */}
       <div className="hidden h-full shrink-0 md:block">
-        <AdminSidebar collapsed={collapsed} management={management} />
+        <AdminSidebar productionOnly={!loaderData.superAdmin} collapsed={collapsed} management={management} />
       </div>
 
       {/* Mobile sidebar */}
@@ -132,6 +133,7 @@ export default function AdminLayout({ loaderData }: Route.ComponentProps) {
 
           <div className="relative h-full w-fit shadow-xl">
             <AdminSidebar
+              productionOnly={!loaderData.superAdmin}
               collapsed={false}
               management={management}
               onClose={() => setMobileOpen(false)}

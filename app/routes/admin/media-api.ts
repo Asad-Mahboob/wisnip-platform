@@ -1,3 +1,4 @@
+import { validatedMutationOrigin } from "../../lib/request-origin.server";
 import { createHash } from "node:crypto";
 import type { Route } from "./+types/media-api";
 import { requireAdmin } from "../../lib/admin.server";
@@ -8,7 +9,7 @@ import type { AssetResourceSource } from "../../resources";
 export async function action({ request }: Route.ActionArgs) {
   const { supabase, headers } = await requireAdmin(request);
   if (request.method !== "POST") return new Response(null, { status: 405, headers });
-  if (request.headers.get("origin") !== new URL(request.url).origin)
+  if (!validatedMutationOrigin(request))
     return Response.json({ error: "Invalid origin." }, { status: 403, headers });
   try {
     const filename = new URL(request.url).searchParams.get("filename") ?? "";

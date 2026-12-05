@@ -503,7 +503,7 @@ export function VisualPreview(props: VisualPreviewProps) {
             lastReplacementCount = metrics.replacedFrames;
             if (runtime.clock.getSnapshot().status === "playing") {
               const clock = runtime.clock.getSnapshot();
-              if (!document.hidden)
+              if (!document.hidden && !suspended.current)
                 runtime.quality.observe(
                   performance.now(),
                   metrics.lastRoundTripMs,

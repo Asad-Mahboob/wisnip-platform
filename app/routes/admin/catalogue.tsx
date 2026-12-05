@@ -1,3 +1,4 @@
+import { validatedMutationOrigin } from "../../lib/request-origin.server";
 import { paletteKeys } from "../../public/theme";
 import { CatalogueListing } from "../../components/admin/catalogue-listing";
 import { ManagementDialog, SearchCombobox } from "../../components/admin/management-interactions";
@@ -55,7 +56,7 @@ export async function loader({ request, params, context }: Route.LoaderArgs) {
 export async function action({ request, params }: Route.ActionArgs) {
   const { supabase, headers } = await requireAdmin(request);
   const section = sectionOf(params.section);
-  if (request.headers.get("origin") !== new URL(request.url).origin)
+  if (!validatedMutationOrigin(request))
     return data({ error: "Invalid request origin." }, { status: 403, headers });
   try {
     const form = await request.formData();

@@ -33,6 +33,8 @@ export default [
     route("production-test", "routes/admin/production-test.tsx"),
     route("resource-test", "routes/admin/resource-test.tsx"),
     route("model-test", "routes/admin/model-test.tsx"),
+    route("team", "routes/admin/team.tsx"),
+    route("production-review/:id", "routes/admin/production-review.tsx"),
     route("productions", "routes/admin/productions.tsx"),
     route("resources", "routes/admin/resources.tsx"),
     route("catalogue-artwork", "routes/admin/catalogue-artwork.ts"),

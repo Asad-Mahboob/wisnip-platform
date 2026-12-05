@@ -20,6 +20,7 @@ export type AudioRuntimeOptions = {
   renderProcedural?: ProceduralAudioRenderer;
   renderNarration?: NarrationAudioRenderer;
   cacheBytes?: number;
+  deferPreloadWhenMuted?: boolean;
   sharedAssetCache?: import("./buffer-cache").AudioBufferCache;
   onBuffering?: (buffering: boolean) => void;
   onState?: (state: string, detail?: string) => void;
@@ -55,6 +56,7 @@ export class AudioRuntime {
   private readonly failed = new Set<string>();
   private readonly contextState: () => void;
   private outputEnabled = true;
+  private readonly deferPreloadWhenMuted: boolean;
   private readonly onState?: AudioRuntimeOptions["onState"];
   private buffering = false;
   private blockedByFailure = false;
@@ -63,6 +65,7 @@ export class AudioRuntime {
 
   constructor(options: AudioRuntimeOptions) {
     this.runtime = options.runtime;
+    this.deferPreloadWhenMuted = options.deferPreloadWhenMuted ?? false;
 
     this.onError = options.onError;
     this.onBuffering = options.onBuffering;
@@ -138,6 +141,8 @@ export class AudioRuntime {
       this.onState?.(blockedByFailure ? "required-clip-failed" : "required-clip-recovering");
     }
     this.setBuffering(needsAudio && imminent.some(item => !this.loaded.has(item.id)));
+
+    if (!this.outputEnabled && this.deferPreloadWhenMuted) return;
 
     const window = this.scheduler.getUpcoming(Math.max(0, time - 1), time + 6 * rate);
     const retained = new Set(window.map(item => item.id));

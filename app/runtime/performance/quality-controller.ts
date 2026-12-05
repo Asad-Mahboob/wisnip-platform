@@ -58,6 +58,8 @@ export class QualityController {
   private slow = 0;
   private replacements = 0;
   private healthy = 0;
+  private lastSample: number | null = null;
+  private cooldownUntil = 0;
   private listeners = new Set<() => void>();
   getMode() {
     return this.mode;
@@ -85,6 +87,7 @@ export class QualityController {
       throw new RangeError("Invalid quality mode");
     if (mode === this.mode) return;
     this.mode = mode;
+    this.cooldownUntil = 0;
     if (mode !== "auto") this.level = mode;
     else if (this.level === "ultra") this.level = "high";
     this.resetWindow();
@@ -92,6 +95,7 @@ export class QualityController {
   }
   resetWindow() {
     this.start = null;
+    this.lastSample = null;
     this.count = 0;
     this.slow = 0;
     this.replacements = 0;
@@ -113,20 +117,25 @@ export class QualityController {
       replaced < 0
     )
       return;
-    if (this.start === null || now < this.start || now - this.start > 5000) {
+    const target = fps * rate;
+    const budget = 1000 / target;
+    if (this.start === null || (this.lastSample !== null &&
+        (now < this.lastSample || now - this.lastSample > Math.max(750, 4 * budget)))) {
       this.resetWindow();
       this.start = now;
     }
-    const budget = 1000 / (fps * rate);
-    this.count++;
+    if (this.lastSample !== null) this.count++;
+    this.lastSample = now;
     if (roundTripMs > budget * 0.9) this.slow++;
     this.replacements += replaced;
     if (now - this.start < 2000 || this.count < 8) return;
-    const overloaded =
-      this.slow / this.count > 0.25 || this.replacements / this.count > 0.1;
-    const comfortable = this.slow === 0 && this.replacements === 0;
+    const cadence = 1000 * this.count / (now - this.start) / target;
+    const overloaded = cadence < 0.78 || this.slow / this.count > 0.25 || this.replacements / this.count > 0.1;
+    const comfortable = cadence >= 0.94 && this.slow === 0 && this.replacements === 0;
     const old = this.level;
-    if (overloaded) {
+    if (now < this.cooldownUntil) {
+      this.healthy = 0;
+    } else if (overloaded) {
       this.level = levels[Math.max(0, levels.indexOf(this.level) - 1)];
       this.healthy = 0;
     } else if (comfortable) {
@@ -139,6 +148,9 @@ export class QualityController {
     this.count = 0;
     this.slow = 0;
     this.replacements = 0;
-    if (old !== this.level) this.notify();
+    if (old !== this.level) {
+      this.cooldownUntil = now + (overloaded ? 2000 : 6000);
+      this.notify();
+    }
   }
 }

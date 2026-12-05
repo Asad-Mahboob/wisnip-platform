@@ -1,7 +1,7 @@
 import { adminPage, adminSurface, PageHeading, Status } from "../../components/admin/management-ui";
-import { data, Link } from "react-router";
+import { data, Link, redirect } from "react-router";
 import type { Route } from "./+types/index";
-import { requireAdmin } from "../../lib/admin.server";
+import { requireAdmin, requireProductionStaff } from "../../lib/admin.server";
 import { draftError } from "../../catalogue/store.server";
 import { managementDate } from "../../components/admin/catalogue-listing";
 import { sectionFor, type Kind } from "../../catalogue/model";
@@ -24,7 +24,8 @@ async function dashboardEntries(db: Awaited<ReturnType<typeof requireAdmin>>["su
 }
 
 export async function loader({ request, context }: Route.LoaderArgs) {
-  const { supabase, headers } = await requireAdmin(request, context);
+  const { supabase, headers, superAdmin } = await requireProductionStaff(request, context);
+  if (!superAdmin) return redirect("/admin/productions", { headers });
   const [catalogue, productions, resources, activity, recentProductions, recentResources] = await Promise.allSettled([
     dashboardEntries(supabase),
     supabase.from("productions").select("id", { count: "exact", head: true }).is("archived_at", null),

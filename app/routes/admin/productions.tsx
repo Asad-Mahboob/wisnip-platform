@@ -1,10 +1,12 @@
+import { validatedMutationOrigin } from "../../lib/request-origin.server";
 import { ManagementDialog, SearchCombobox } from "../../components/admin/management-interactions";
 import { Clapperboard, MoreHorizontal } from "lucide-react";
 import { adminButton, adminInput, adminPage, adminPrimary, adminSurface, EmptyState, Notice, PageHeading, Status } from "../../components/admin/management-ui";
 import { Form, Link, redirect, data, useBlocker, useNavigation, useSearchParams } from "react-router";
 import { useEffect, useState } from "react";
 import type { Route } from "./+types/productions";
-import { requireAdmin } from "../../lib/admin.server";
+import { requireProductionStaff, requireStaffCapability } from "../../lib/admin.server";
+import { canStaff } from "../../lib/team-permissions";
 import { createProduction } from "../../production/create";
 import { validateProduction } from "../../production/validation";
 
@@ -23,7 +25,7 @@ type ProductionListRow = {
 };
 
 export async function loader({ request, context }: Route.LoaderArgs) {
-  const { supabase, headers } = await requireAdmin(request, context);
+  const { supabase, headers, roles, superAdmin } = await requireProductionStaff(request, context);
   const params = new URL(request.url).searchParams;
   const page = Math.max(1, Math.min(10000, Number.parseInt(params.get("page") ?? "", 10) || 1));
   const pageSize = 24;
@@ -39,15 +41,19 @@ export async function loader({ request, context }: Route.LoaderArgs) {
   return data({ items: pageRows.map(({ scene_count, frames, total, ...item }) => ({
     ...item, stats: { count: Number(scene_count), frames: Number(frames) },
   })),
-  page, more: page * pageSize < count, count }, { headers });
+  page, more: page * pageSize < count, count, canCreate: canStaff(roles, "create"), superAdmin }, { headers });
 }
 export async function action({ request }: Route.ActionArgs) {
-  const { supabase, headers } = await requireAdmin(request);
-  if (request.headers.get("origin") !== new URL(request.url).origin)
+  const session = await requireProductionStaff(request);
+  const { supabase, headers, superAdmin } = session;
+  if (!validatedMutationOrigin(request))
     throw new Response("Invalid origin", { status: 403, headers });
   const f = await request.formData(),
     intent = f.get("intent"),
     id = String(f.get("id") ?? "");
+  if (intent === "archive" || intent === "restore") {
+    if (!superAdmin) throw new Response("Access denied.", { status: 403, headers });
+  } else requireStaffCapability(session, "create");
   try {
     if (intent === "archive" || intent === "restore") {
       const { data: saved, error } = await supabase
@@ -158,7 +164,7 @@ export default function Productions({ loaderData, actionData }: Route.ComponentP
   const items = loaderData.items;
   return <main className={adminPage}>
     <PageHeading title="Productions" description="Manage the productions available in Unified Studio."
-      actions={<button className={adminPrimary} type="button" aria-expanded={create} onClick={() => setCreate(true)}>New production</button>} />
+      actions={loaderData.canCreate && <button className={adminPrimary} type="button" aria-expanded={create} onClick={() => setCreate(true)}>New production</button>} />
     {create && <ManagementDialog title="New production" description="Name the production to start editing it in Studio." close={close}>
       <Form method="post" className="space-y-4 p-5">
         {actionData?.error && <Notice>{actionData.error}</Notice>}
@@ -198,19 +204,20 @@ export default function Productions({ loaderData, actionData }: Route.ComponentP
           <p className="mt-1 text-xs text-muted">Edited {dateFormat.format(new Date(item.updated_at))}</p>
         </div>
         {!archived && <Link className={adminPrimary} to={`/admin/studio?id=${encodeURIComponent(item.id)}`}>Open Studio</Link>}
-        <details className="relative">
+        {!archived && <Link className={adminButton} to={`/admin/production-review/${item.id}`}>Review history</Link>}
+        {(loaderData.superAdmin || loaderData.canCreate) && <details className="relative">
           <summary className="list-none cursor-pointer rounded-md p-2 text-muted hover:bg-soft" aria-label={"Actions for " + item.title}><MoreHorizontal size={18} /></summary>
           <Form method="post" className="absolute right-0 z-10 mt-1 grid min-w-36 gap-1 rounded-lg border border-border bg-surface p-1 shadow-lg" onSubmit={(event) => {
             if (((event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement)?.value === "archive" &&
               !window.confirm("Delete this production from active use? Referenced productions are protected. Saved revisions are kept for restoration.")) event.preventDefault();
           }}>
             <input type="hidden" name="id" value={item.id} />
-            {!archived && <button className={adminButton} disabled={busy} name="intent" value="duplicate">Duplicate</button>}
-            <button className={adminButton} disabled={busy} name="intent" value={archived ? "restore" : "archive"}>
+            {!archived && loaderData.canCreate && <button className={adminButton} disabled={busy} name="intent" value="duplicate">Duplicate</button>}
+            {loaderData.superAdmin && <button className={adminButton} disabled={busy} name="intent" value={archived ? "restore" : "archive"}>
               {archived ? "Restore" : "Delete…"}
-            </button>
+            </button>}
           </Form>
-        </details>
+        </details>}
       </article>)}
     </div>}
     {(loaderData.page > 1 || loaderData.more) && <nav aria-label="Production pages" className="mt-4 flex items-center gap-3">

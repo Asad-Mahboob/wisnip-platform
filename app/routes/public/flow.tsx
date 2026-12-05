@@ -2,7 +2,7 @@ import { Skeleton } from "../../public/skeleton";
 import { pageSize } from "../../public/pagination";
 import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties } from "react";
 import { Link, useFetcher, useLocation, useNavigation } from "react-router";
-import { ChevronDown, Compass, Grid2X2, Shapes } from "lucide-react";
+import { Compass, Grid2X2, Shapes } from "lucide-react";
 import type { Route } from "./+types/flow";
 import { loadFlow } from "../../public/flow.server";
 import type { Publication } from "../../catalogue/published.server";
@@ -14,14 +14,6 @@ import type { loader as feedLoader } from "./flow-page";
 export function loader({ request, context }: Route.LoaderArgs) { return loadFlow(request, true, context); }
 const loadPlayer = () => import("../../public/player");
 const Player = lazy(loadPlayer);
-
-function trackReadiness(previous: ReadonlySet<string>, id: string, ready: boolean) {
-  if (previous.has(id) === ready) return previous;
-  const next = new Set(previous);
-  if (ready) next.add(id);
-  else next.delete(id);
-  return next;
-}
 
 function subjectFor(topic?: Publication) {
   return topic && "subject" in topic.metadata ? topic.metadata.subject : null;
@@ -39,11 +31,11 @@ function Feed({ loaderData }: Route.ComponentProps) {
   const [last, setLast] = useState<typeof fetcher.data>();
   const [active, setActive] = useState<string | undefined>(loaderData.entries[0]?.id);
   const [exploring, setExploring] = useState<Publication | null>(null);
+  const [lastExploration, setLastExploration] = useState<string>();
   const [desktop, setDesktop] = useState(false);
   const [desktopExploring, setDesktopExploring] = useState<string>();
-  const [summaryReady, setSummaryReady] = useState<ReadonlySet<string>>(() => new Set());
-  const [explorationReady, setExplorationReady] = useState<ReadonlySet<string>>(() => new Set());
-  const [preparingFrom, setPreparingFrom] = useState<string>();
+  const [lastFocused, setLastFocused] = useState(active);
+  const requestedOffset = useRef(0);
   const list = useRef<HTMLDivElement>(null);
   const sentinel = useRef<HTMLDivElement>(null);
   const location = useLocation();
@@ -74,18 +66,7 @@ function Feed({ loaderData }: Route.ComponentProps) {
     if (entries.length) void loadPlayer().catch(() => {});
   }, [entries.length]);
 
-  const anchor = active ?? preparingFrom;
-  const anchorIndex = entries.findIndex(entry => entry.id === anchor);
-  const upcoming = anchorIndex >= 0 ? entries[anchorIndex + 1]?.id : undefined;
-  const prepareNext = !!anchor && preparingFrom === anchor;
-  const currentReady = !!active && summaryReady.has(active);
-  useEffect(() => {
-    if (!active || !currentReady || matchMedia("(prefers-reduced-data: reduce)").matches) return;
-    const connection = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
-    if (connection?.saveData || connection?.effectiveType?.endsWith("2g")) return;
-    const timer = setTimeout(() => setPreparingFrom(active), 400);
-    return () => clearTimeout(timer);
-  }, [active, currentReady]);
+  const anchorIndex = entries.findIndex(entry => entry.id === (active ?? lastFocused));
 
   const entryIds = entries.map(entry => entry.id).join(",");
   useEffect(() => {
@@ -95,8 +76,7 @@ function Feed({ loaderData }: Route.ComponentProps) {
       const best = [...visible].filter(([, entry]) => entry.intersectionRatio >= .51)
         .sort(([, a], [, b]) => b.intersectionRatio - a.intersectionRatio)[0]?.[0];
       setActive(best);
-      setDesktopExploring(current => current === best ? current : undefined);
-
+      if (best) setLastFocused(best);
     }, { rootMargin: desktop ? "-64px 0px 0px" : "-64px 0px -64px", threshold: [0, .35, .51, .65, .8, 1] });
     list.current?.querySelectorAll("[data-flow-player]").forEach(node => observer.observe(node));
     return () => observer.disconnect();
@@ -114,8 +94,11 @@ function Feed({ loaderData }: Route.ComponentProps) {
   }, [next.more, extra.size, fetcher.state, location.search]);
 
   function loadNext() {
+    const offset = next.offset + pageSize;
+    if (!next.more || fetcher.state !== "idle" || requestedOffset.current >= offset) return;
+    requestedOffset.current = offset;
     const params = new URLSearchParams(location.search);
-    params.set("offset", String((extra.size + 1) * pageSize));
+    params.set("offset", String(offset));
     void fetcher.load("/flow-page?" + params);
   }
 
@@ -128,17 +111,18 @@ function Feed({ loaderData }: Route.ComponentProps) {
     return "/flow" + (search ? "?" + search : "");
   }
 
-  function exploration(entry?: Publication, playbackActive = false, reveal = true) {
+  function exploration(entry?: Publication, playbackActive = false) {
     const revision = entry && "exploration" in entry.metadata ? entry.metadata.exploration?.revisionId : null;
     if (!entry || !revision) return <p className="wp-flow-explore-empty">No exploration is available for this Flow.</p>;
     return <Suspense fallback={<Skeleton variant="exploration" label="Loading exploration"/>}>
       <Player key={entry.id + revision} entry={entry.id} revision={revision} mode="exploration" fitExploration active={playbackActive}
-        onPlayIntent={desktop ? play => setDesktopExploring(current => play ? entry.id : current === entry.id ? undefined : current) : undefined}
-        reveal={reveal} onPreparedChange={ready => setExplorationReady(current => trackReadiness(current, entry.id, ready))}/>
+        playbackEnabled={!desktop || desktopExploring === entry.id}
+        onPlayIntent={desktop ? play => setDesktopExploring(current => play ? entry.id : current === entry.id ? undefined : current) : undefined}/>
     </Suspense>;
   }
 
   function openExploration(entry: Publication) {
+    setLastExploration(entry.id);
     setExploring(entry);
   }
 
@@ -207,9 +191,10 @@ function Feed({ loaderData }: Route.ComponentProps) {
         </nav>
         {availableTopics.length > 0 && (
           <details className="wp-flow-topics" ref={topicMenu}>
-            <summary>
+            <summary className="wp-subject-option" data-selected={currentTopic ? "" : undefined}
+              aria-label={currentTopic ? "Topics: " + currentTopic.metadata.title : undefined}>
+              <SubjectAvatar subject={currentTopic} />
               <span>{currentTopic?.metadata.title ?? "Topics"}</span>
-              <ChevronDown size={15} aria-hidden="true" />
             </summary>
             <nav
               className="wp-flow-topic-list wp-flow-scrollbar"
@@ -223,6 +208,7 @@ function Feed({ loaderData }: Route.ComponentProps) {
                   if (topicMenu.current) topicMenu.current.open = false;
                 }}
               >
+                <SubjectAvatar all />
                 All topics
               </Link>
               {availableTopics.map((topic) => (
@@ -235,6 +221,7 @@ function Feed({ loaderData }: Route.ComponentProps) {
                     if (topicMenu.current) topicMenu.current.open = false;
                   }}
                 >
+                  <SubjectAvatar subject={topic} />
                   {topic.metadata.title}
                 </Link>
               ))}
@@ -249,7 +236,7 @@ function Feed({ loaderData }: Route.ComponentProps) {
       )}
       {entries.length > 0 && (
         <div ref={list} className="wp-flow-list">
-          {entries.map((entry) => {
+          {entries.map((entry, index) => {
             if (!("summary" in entry.metadata)) return null;
             const {
               summary,
@@ -271,10 +258,7 @@ function Feed({ loaderData }: Route.ComponentProps) {
             const image = artwork(entry);
             const isExploring = exploring?.id === entry.id;
             const isActive = active === entry.id;
-            const isPreparing = prepareNext && upcoming === entry.id;
-            const mounted = isActive || isPreparing || (active === undefined && anchor === entry.id);
-            const reveal = !desktop || !summary?.revisionId || !associatedExploration?.revisionId ||
-              (summaryReady.has(entry.id) && explorationReady.has(entry.id));
+            const mounted = anchorIndex >= 0 && Math.abs(index - anchorIndex) <= 1;
             return (
               <article className="wp-flow-row" key={entry.id}>
                 <header className="wp-flow-book-header">
@@ -294,9 +278,8 @@ function Feed({ loaderData }: Route.ComponentProps) {
                     {image && <img alt="" src={image} loading={entry === entries[0] ? "eager" : "lazy"}
                       fetchPriority={entry === entries[0] ? "high" : undefined} />}
                     {!summary?.revisionId && !image && <p className="wp-player-status">Playback is unavailable.</p>}
-                    {summary?.revisionId && !isActive && !image && <Skeleton variant="flow" label="Loading Flow"/>}
                     {mounted && summary?.revisionId && (
-                      <div className="wp-flow-player-slot" style={{ visibility: isActive ? undefined : "hidden" }} inert={!isActive}>
+                      <div className="wp-flow-player-slot" inert={!isActive}>
                       <Suspense
                         fallback={
                           <Skeleton variant="flow" label="Loading Flow" />
@@ -308,9 +291,7 @@ function Feed({ loaderData }: Route.ComponentProps) {
                           opening={loaderData.opening?.entry === entry.id &&
                             loaderData.opening.revision === summary.revisionId ? loaderData.opening.snapshot : undefined}
                           mode="flow"
-                          active={isActive && !changingFeed && !exploring && desktopExploring !== entry.id && reveal}
-                          reveal={reveal}
-                          onPreparedChange={ready => setSummaryReady(current => trackReadiness(current, entry.id, ready))}
+                          active={isActive && !changingFeed && !exploring && desktopExploring !== entry.id}
                         />
                       </Suspense>
                       </div>
@@ -325,15 +306,10 @@ function Feed({ loaderData }: Route.ComponentProps) {
                     >
                       {desktop &&
                         (mounted || !associatedExploration ? (
-                          <div style={{ visibility: isActive || !associatedExploration ? undefined : "hidden" }} inert={!isActive && !!associatedExploration}>
-                            {exploration(entry, isActive && !changingFeed && reveal, reveal)}
+                          <div inert={!isActive && !!associatedExploration}>
+                            {exploration(entry, isActive && !changingFeed)}
                           </div>
-                        ) : (
-                          <Skeleton
-                            variant="exploration"
-                            label="Loading exploration"
-                          />
-                        ))}
+                        ) : null)}
                     </div>
                   </div>
                 </div>
@@ -357,7 +333,7 @@ function Feed({ loaderData }: Route.ComponentProps) {
                     )}
                   </div>
                 </footer>
-                {!desktop && isExploring && (
+                {!desktop && (isExploring || mounted && lastExploration === entry.id) && (
                   <Modal
                     title={entry.metadata.title}
                     sheet

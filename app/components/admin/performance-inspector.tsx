@@ -90,7 +90,7 @@ export const PerformanceInspector = memo(function PerformanceInspector({
         <>
           <div className="flex flex-wrap gap-2 items-center">
             <label className="text-sm">
-              Quality{" "}
+              Requested quality{" "}
               <select
                 className={button + " bg-page"}
                 value={current?.mode ?? runtime.quality.getMode()}
@@ -107,7 +107,7 @@ export const PerformanceInspector = memo(function PerformanceInspector({
               </select>
             </label>
             <span className="text-sm text-muted">
-              Active: {current?.quality.level ?? "—"} ·{" "}
+              Effective: {current?.quality.level ?? "—"} ·{" "}
               {current?.quality.renderScale ?? "—"}×
             </span>
             <button
@@ -144,7 +144,7 @@ export const PerformanceInspector = memo(function PerformanceInspector({
                 ),
               ],
               ["Acknowledgement rate", fmt(f?.acknowledgementFps, " fps")],
-              ["Mean render commit", fmt(f?.meanRenderMs, " ms")],
+              ["Mean sandbox commit", fmt(f?.meanRenderMs, " ms")],
               ["P95 round trip", fmt(f?.p95RoundTripMs, " ms")],
               ["Frame budget", fmt(budget, " ms")],
               ["Replaced requests (window)", f?.replacedFrames ?? "—"],
@@ -201,9 +201,9 @@ export const PerformanceInspector = memo(function PerformanceInspector({
               />
             </svg>
             <p className="text-xs text-muted">
-              Dashed line: frame budget. Acknowledgements measure delivery, not
-              actual displayed FPS or GPU completion. Values may include earlier
-              playback samples.
+              The dashed line marks the frame budget. Acknowledgement rate counts
+              committed sandbox frames. Sandbox commit timing measures CPU-side
+              work, and round-trip latency includes message delivery.
             </p>
           </div>
           <div>

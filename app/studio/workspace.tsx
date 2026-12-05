@@ -196,7 +196,7 @@ function identitySignature(p: Production): string {
   ]);
 }
 
-export function StudioWorkspace({ opening }: { opening?: Promise<StudioOpening> } = {}) {
+export function StudioWorkspace({ opening, canEdit = true, canPublish = true }: { opening?: Promise<StudioOpening>; canEdit?: boolean; canPublish?: boolean } = {}) {
   // Initialize after hydration: factory IDs are random and must not differ between SSR and client.
   const [doc, setDoc] = useState<StudioDocument | null>(null);
   const [versions, setVersions] = useState<SavedVersion[]>([]);
@@ -227,7 +227,7 @@ export function StudioWorkspace({ opening }: { opening?: Promise<StudioOpening> 
   }, []);
   return doc ? (
     <Workspace doc={doc} versions={versions} setVersions={setVersions}
-      publishedRevision={publishedRevision} setPublishedRevision={setPublishedRevision} loadedVersion={loadedVersion} />
+      publishedRevision={publishedRevision} setPublishedRevision={setPublishedRevision} loadedVersion={loadedVersion} canEdit={canEdit} canPublish={canPublish} />
   ) : (
     loadError ? <div role="alert" className="p-6 text-muted">{loadError}</div> :
       <AdminPlaceholder variant="studio" label="Opening Unified Studio" />
@@ -240,6 +240,8 @@ function Workspace({
   publishedRevision,
   setPublishedRevision,
   loadedVersion,
+  canEdit,
+  canPublish,
 }: {
   doc: StudioDocument;
   versions: SavedVersion[];
@@ -247,6 +249,8 @@ function Workspace({
   publishedRevision: string | null;
   setPublishedRevision: (id: string) => void;
   loadedVersion: number;
+  canEdit: boolean;
+  canPublish: boolean;
 }) {
   const expectedVersion = useRef(loadedVersion);
   const [snapshot, setSnapshot] = useState(() => doc.getSnapshot());
@@ -475,6 +479,7 @@ function Workspace({
     else setIssue(r.issues.map((i) => i.message).join("\n"));
   }
   async function manageVersion(version: SavedVersion, publish: boolean) {
+    if (publish && !canPublish) return;
     if (busy || !window.confirm(publish
       ? "Publish this saved version for new Flow and Journey associations?"
       : "Replace the working production with this saved version?")) return;
@@ -491,6 +496,7 @@ function Workspace({
     }
   }
   async function persist(named = false) {
+    if (!canEdit) return;
     if (busy || pending || tool || mixDraft || timelineDraft) return;
     const name = named ? window.prompt("Version name") : null;
     if (named && !name?.trim()) return;
@@ -1548,14 +1554,14 @@ function Workspace({
         </button>
         <button
           className={button}
-          disabled={busy || pending || !!tool || !!mixDraft || !!timelineDraft}
+          disabled={!canEdit || busy || pending || !!tool || !!mixDraft || !!timelineDraft}
           onClick={() => void persist()}
         >
           Save production
         </button>
         <button
           className={button}
-          disabled={busy || pending || !!tool || !!mixDraft || !!timelineDraft}
+          disabled={!canEdit || busy || pending || !!tool || !!mixDraft || !!timelineDraft}
           onClick={() => void persist(true)}
         >
           Save as version
@@ -1646,10 +1652,10 @@ function Workspace({
                     disabled={busy}
                     onClick={() => { void manageVersion(v, false); }}
                   >
-                    Restore
+                    {canEdit ? "Restore" : "Preview version"}
                   </button>
                   {publishedRevision === v.id ? <span className="text-accent">Published</span> :
-                    !v.production && <button className={button} disabled={busy}
+                    canPublish && !v.production && <button className={button} disabled={busy}
                       onClick={() => { void manageVersion(v, true); }}>Publish version</button>}
                 </div>
               ))}

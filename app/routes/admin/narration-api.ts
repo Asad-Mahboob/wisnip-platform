@@ -1,3 +1,4 @@
+import { validatedMutationOrigin } from "../../lib/request-origin.server";
 import { createHash } from "node:crypto";
 import { encodePreparedNarration } from "../../runtime/audio/narration/encode.server";
 import type { Route } from "./+types/narration-api";
@@ -37,7 +38,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
 
 export async function action({ request }: Route.ActionArgs) {
   const { supabase, headers } = await requireAdmin(request);
-  if (request.headers.get("origin") !== new URL(request.url).origin)
+  if (!validatedMutationOrigin(request))
     return Response.json({ error: "Invalid origin." }, { status: 403, headers });
   try {
     if (request.method !== "POST") throw new Error("Invalid narration operation.");

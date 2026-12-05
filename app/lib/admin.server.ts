@@ -1,59 +1,65 @@
 import { redirect } from "react-router";
 import { serverSupabase } from "./supabase.server";
+import { canStaff, teamRoles, type StaffRole } from "./team-permissions";
 
-const adminRequests = new WeakMap<object, ReturnType<typeof authorizeAdmin>>();
+const adminRequests = new WeakMap<object, ReturnType<typeof authenticate>>();
+const teamRequests = new WeakMap<object, ReturnType<typeof authorizeTeam>>();
 
-export function requireAdmin(request: Request, context?: object) {
+function authenticateRequest(request: Request, context?: object) {
   const key = context ?? request;
   const existing = adminRequests.get(key);
   if (existing) return existing;
-  const session = authorizeAdmin(request);
+  const session = authenticate(request);
   adminRequests.set(key, session);
   return session;
 }
 
-async function authorizeAdmin(request: Request) {
+function denied(headers: Headers): never {
+  throw new Response("Access denied.", { status: 403, headers });
+}
+
+export async function requireAdmin(request: Request, context?: object) {
+  const session = await authenticateRequest(request, context);
+  if (!session.superAdmin) denied(session.headers);
+  return { ...session, role: "super_admin" as const };
+}
+
+export async function requireProductionStaff(request: Request, context?: object) {
+  const key = context ?? request;
+  const existing = teamRequests.get(key);
+  if (existing) return existing;
+  const session = authorizeTeam(request, context);
+  teamRequests.set(key, session);
+  return session;
+}
+
+export function requireStaffCapability(
+  session: Awaited<ReturnType<typeof requireProductionStaff>>,
+  capability: Parameters<typeof canStaff>[1],
+) {
+  if (!canStaff(session.roles, capability)) denied(session.headers);
+}
+
+async function authenticate(request: Request) {
   const { supabase, headers } = serverSupabase(request);
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  if (authError || !user) throw redirect("/", { headers });
+  const { data, error } = await supabase.from("admin_roles").select("role")
+    .eq("user_id", user.id).eq("role", "super_admin").limit(1).maybeSingle();
+  if (error) throw new Response("Unable to verify admin access.", { status: 500, headers });
+  return { supabase, user, headers, superAdmin: !!data };
+}
 
-  // Verify the authenticated user.
-  const {
-    data: { user },
-    error: authError,
-  } = await supabase.auth.getUser();
-
-  if (authError || !user) {
-    throw redirect("/", { headers });
+async function authorizeTeam(request: Request, context?: object) {
+  const session = await authenticateRequest(request, context);
+  if (session.superAdmin) {
+    return { ...session, roles: ["super_admin"] as StaffRole[] };
   }
-
-  // Verify administrative privileges.
-  const { data, error } = await supabase
-    .from("admin_roles")
-    .select("role")
-    .eq("user_id", user.id)
-    .eq("role", "super_admin")
-    .limit(1)
-    .maybeSingle();
-
-  if (error) {
-    console.error("Admin authorization failed:", error.message);
-
-    throw new Response("Unable to verify admin access.", {
-      status: 500,
-      headers,
-    });
-  }
-
-  if (!data) {
-    throw new Response("Access denied.", {
-      status: 403,
-      headers,
-    });
-  }
-
-  return {
-    supabase,
-    user,
-    role: data.role,
-    headers,
-  };
+  if (session.user.is_anonymous) denied(session.headers);
+  const { data, error } = await session.supabase.from("wisnip_team_roles")
+    .select("role").eq("user_id", session.user.id);
+  if (error) throw new Response("Unable to verify team access.", { status: 500, headers: session.headers });
+  const roles = teamRoles.filter(role => data?.some(row => row.role === role));
+  if (!roles.length) denied(session.headers);
+  return { ...session, roles };
 }

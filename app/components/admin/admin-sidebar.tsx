@@ -67,6 +67,7 @@ export const adminNavigation = [
   {
     label: "System",
     items: [
+      { label: "Team", to: "/admin/team", icon: Network, available: true },
       { label: "Release editions", to: "/admin/editions", icon: CalendarDays, available: true },
       {
         label: "Settings",
@@ -81,10 +82,11 @@ export const adminNavigation = [
 type AdminSidebarProps = {
   collapsed: boolean;
   management?: boolean;
+  productionOnly?: boolean;
   onClose?: () => void;
 };
 
-export function AdminSidebar({ collapsed, onClose, management }: AdminSidebarProps) {
+export function AdminSidebar({ collapsed, onClose, management, productionOnly }: AdminSidebarProps) {
   return (
     <aside
       className={`
@@ -142,7 +144,7 @@ export function AdminSidebar({ collapsed, onClose, management }: AdminSidebarPro
         aria-label="Administration navigation"
         className={management ? "flex-1 space-y-5 overflow-y-auto px-3 py-4" : "flex-1 space-y-6 overflow-y-auto px-3 py-5"}
       >
-        {adminNavigation.map((group) => (
+        {(productionOnly ? [{ label: "Workspace", items: adminNavigation[0].items.filter(item => item.to === "/admin/productions") }] : adminNavigation).map((group) => (
           <div key={group.label}>
             {!collapsed && (
               <div className="mb-2 px-3 text-[10px] font-semibold uppercase tracking-widest text-muted">

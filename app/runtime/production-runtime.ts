@@ -730,6 +730,7 @@ export class ProductionRuntime {
     this.assertAvailable();
 
     this.audioRuntime?.resetForDiscontinuity();
+    this.quality.resetWindow();
 
     this.clock.seek(seconds);
   }
@@ -738,6 +739,7 @@ export class ProductionRuntime {
     this.assertAvailable();
 
     this.audioRuntime?.resetForDiscontinuity();
+    this.quality.resetWindow();
 
     this.clock.seekFrame(frame);
   }
