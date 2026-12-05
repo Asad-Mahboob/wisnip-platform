@@ -4,8 +4,8 @@ import { requireAdmin } from "../../lib/admin.server";
 import { uuid } from "../../public/data.server";
 import type { Route } from "./+types/edition-preview";
 
-export async function loader({ request }: Route.LoaderArgs) {
-  const { supabase, headers } = await requireAdmin(request);
+export async function loader({ request, context }: Route.LoaderArgs) {
+  const { supabase, headers } = await requireAdmin(request, context);
   const id = uuid.safeParse(new URL(request.url).searchParams.get("id")).data;
   if (!id) throw new Response(null, { status: 404, headers });
   const { data: edition } = await supabase.from("catalogue_entries").select("id,draft").eq("kind", "edition").eq("id", id).maybeSingle();

@@ -3,8 +3,10 @@ import type { Route } from "./+types/studio-api";
 import { requireAdmin } from "../../lib/admin.server";
 import { validateProduction } from "../../production/validation";
 import { validateResource } from "../../resources/validation";
-export async function loader({ request }: Route.LoaderArgs) {
-  const { headers, supabase } = await requireAdmin(request);
+import { z } from "zod";
+import { listLibraryRevisions } from "../../resources/admin-library.server";
+export async function loader({ request, context }: Route.LoaderArgs) {
+  const { headers, supabase } = await requireAdmin(request, context);
   const url = new URL(request.url);
   headers.set("Cache-Control", "private, no-store");
   const resourceId = url.searchParams.get("resource");
@@ -30,29 +32,28 @@ export async function loader({ request }: Route.LoaderArgs) {
     return Response.json({ url: signed.data.signedUrl }, { headers });
   }
   if (url.searchParams.has("catalog")) {
-    const revisions = [];
-    const pageSize = 100;
-    for (let offset = 0; ; offset += pageSize) {
-      const { data: rows, error } = await supabase.from("resource_revisions")
-        .select("document, resources!inner(archived_at)")
-        .order("created_at", { ascending: false }).order("id")
-        .range(offset, offset + pageSize - 1);
-      if (error) return Response.json({ error: "Unable to load the Resource Library." }, { headers, status: 500 });
-      for (const row of rows) {
-        const parsed = validateResource(row.document);
-        if (parsed.success) {
-          const { id, revisionId, name, kind, createdAt, target, parameters, source } = parsed.resource;
-          revisions.push({ id, revisionId, name, kind, createdAt, target, parameters,
-            archived: !!(row.resources as unknown as { archived_at?: string }).archived_at,
-            sourceType: source.type, mimeType: source.type === "asset" ? source.mimeType : null });
-        }
-      }
-      if (rows.length < pageSize) break;
+    const history = url.searchParams.get("history");
+    if (history !== null && !z.uuid().safeParse(history).success)
+      return Response.json({ error: "Invalid resource." }, { headers, status: 400 });
+    try {
+      return Response.json({ revisions: await listLibraryRevisions(supabase, history, request.signal) }, { headers });
+    } catch {
+      return Response.json({ error: "Unable to load the Resource Library." }, { headers, status: 500 });
     }
-    return Response.json({ revisions }, { headers });
   }
-  const { data: archive, error } = await supabase.rpc("studio_load", {
-    p_id: url.searchParams.get("id") || null,
+  const productionId = url.searchParams.get("id");
+  const revision = url.searchParams.get("productionRevision");
+  if (revision) {
+    if (!z.uuid().safeParse(productionId).success || !z.uuid().safeParse(revision).success)
+      return Response.json({ error: "Invalid production revision." }, { headers, status: 400 });
+    const { data, error } = await supabase.from("production_revisions").select("snapshot")
+      .eq("production_id", productionId).eq("id", revision).maybeSingle();
+    const result = validateProduction(data?.snapshot);
+    return result.success ? Response.json({ production: result.production }, { headers }) :
+      Response.json({ error: "Production revision is unavailable." }, { headers, status: error ? 503 : 404 });
+  }
+  const { data: archive, error } = await supabase.rpc("studio_load_working", {
+    p_id: productionId || null,
   });
   return Response.json(error ? { error: error.message } : { archive }, {
     headers,
@@ -65,6 +66,15 @@ export async function action({ request }: Route.ActionArgs) {
     return Response.json({ error: "Invalid origin" }, { headers, status: 403 });
   try {
     const body = await request.json();
+    if (body.intent === "publish-revision") {
+      const id = z.uuid().parse(body.id);
+      const revision = z.uuid().parse(body.revision);
+      const { data, error } = await supabase.from("productions")
+        .update({ published_revision_id: revision }).eq("id", id).is("archived_at", null)
+        .select("published_revision_id").maybeSingle();
+      return data && !error ? Response.json({ publishedRevision: data.published_revision_id }, { headers }) :
+        Response.json({ error: "Choose a saved revision of an active production." }, { headers, status: 409 });
+    }
     const result = validateProduction(body.production);
     if (
       !result.success ||
@@ -101,9 +111,11 @@ export async function action({ request }: Route.ActionArgs) {
       p_expected: body.expected,
       p_label: body.label,
     });
-    return Response.json(error ? { error: error.message } : { version }, {
+    if (error) return Response.json({ error: error.message }, { headers, status: 409 });
+    const saved = body.label === null ? null : await supabase.from("production_revisions").select("id")
+      .eq("production_id", result.production.id).eq("version", version).maybeSingle();
+    return Response.json({ version, revision: saved?.data?.id ?? null }, {
       headers,
-      status: error ? 409 : 200,
     });
   } catch {
     return Response.json(

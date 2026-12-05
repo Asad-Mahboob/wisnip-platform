@@ -5,14 +5,15 @@ export type SavedVersion = {
   name: string;
   description: string;
   createdAt: string;
-  production: Production;
+  production?: Production;
 };
 export type StudioArchive = {
   production: Production;
   versions: SavedVersion[];
+  publishedRevision?: string | null;
+  version?: number;
 };
-let expected = 0;
-let identity: string | undefined;
+export type StudioOpening = { archive: (StudioArchive & { version: number }) | null; error: string | null };
 async function localArchive(): Promise<StudioArchive | undefined> {
   return new Promise((resolve, reject) => {
     const r = indexedDB.open("wisnip-studio-local", 1);
@@ -41,28 +42,26 @@ async function response(r: Response) {
   if (!r.ok || b.error) throw new Error(b.error || "Database request failed");
   return b;
 }
-export async function loadArchive(): Promise<StudioArchive | undefined> {
+export async function loadArchive(signal?: AbortSignal, opening?: Promise<StudioOpening>): Promise<StudioArchive | undefined> {
   const id = new URLSearchParams(location.search).get("id");
-  const { archive } = await response(
+  const { archive, error } = opening ? await opening : await response(
     await fetch(
       "/admin/studio-api?archive=1" +
         (id ? "&id=" + encodeURIComponent(id) : ""),
-      { cache: "no-store" },
+      { cache: "no-store", signal },
     ),
   );
+  signal?.throwIfAborted();
+  if (error) throw new Error(error);
   if (archive) {
     if (
       !validateProduction(archive.production).success ||
       !Array.isArray(archive.versions)
     )
       throw new Error("Invalid cloud archive");
-    expected = Number(archive.version);
-    identity = archive.production.id;
     return archive;
   }
   if (id) throw new Error("Production not found");
-  expected = 0;
-  identity = undefined;
   const local = await localArchive();
   if (local && !validateProduction(local.production).success)
     throw new Error("Invalid local archive");
@@ -70,12 +69,11 @@ export async function loadArchive(): Promise<StudioArchive | undefined> {
 }
 export async function saveArchive(
   archive: StudioArchive,
-  named = false,
-): Promise<void> {
-  if (identity && identity !== archive.production.id)
-    throw new Error("Production identity changed");
+  named: boolean,
+  expected: number,
+): Promise<{ version: number; revision: string | null }> {
   const last = archive.versions.at(-1);
-  const { version } = await response(
+  const { version, revision } = await response(
     await fetch("/admin/studio-api", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -86,6 +84,20 @@ export async function saveArchive(
       }),
     }),
   );
-  expected = Number(version);
-  identity = archive.production.id;
+  return { version: Number(version), revision: revision ?? null };
+}
+
+export async function loadSavedProduction(id: string, revision: string): Promise<Production> {
+  const query = new URLSearchParams({ id, productionRevision: revision });
+  const body = await response(await fetch("/admin/studio-api?" + query));
+  return body.production;
+}
+
+export async function publishSavedProduction(id: string, revision: string): Promise<string> {
+  const body = await response(await fetch("/admin/studio-api", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ intent: "publish-revision", id, revision }),
+  }));
+  return body.publishedRevision;
 }

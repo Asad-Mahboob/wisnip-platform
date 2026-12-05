@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { ProductionRuntime, RuntimeSnapshot } from "../production-runtime";
 
-import { AssetLoader } from "../../resources";
+import { AssetCache, AssetLoader } from "../../resources";
 
 import type { PreparedResources, AssetUrlResolver } from "../../resources";
 
@@ -17,12 +17,15 @@ import { buildRenderRequest } from "./frame-builder";
 import type { VisualRuntimeResponse, VisualRuntimeMessage } from "./types";
 
 import { VisualTransport } from "./transport";
+import { visualRuntimeUrl } from "./runtime-url";
 
 import type { TransportMetrics } from "./transport";
 
+const publicVisualAssets = new AssetCache(32 * 1024 * 1024);
+
 type InlineRuntime = { source: string; sha256: string };
 function createSandboxDocument(origin: string, inline?: InlineRuntime, publicInteractions = false, fitWidth = false): string {
-  const scriptUrl = new URL("/runtime/visual-runtime.js", origin).href;
+  const scriptUrl = new URL(visualRuntimeUrl, origin).href;
 
   return `
     <!DOCTYPE html>
@@ -62,6 +65,12 @@ function createSandboxDocument(origin: string, inline?: InlineRuntime, publicInt
           body {
             font-family: system-ui, sans-serif;
           }
+          body[data-wisnip-public-interactions] [data-library-id] {
+            cursor: pointer;
+            text-decoration-line: underline;
+            text-decoration-style: dotted;
+            text-underline-offset: 0.2em;
+          }
         </style>
       </head>
 
@@ -84,16 +93,19 @@ type VisualPreviewProps = {
 
   onReady?: (ready: boolean) => void;
   onFrameRendered?: (frame: number) => void;
+  canRender?: (snapshot: RuntimeSnapshot) => boolean;
   fixedQuality?: boolean;
   inlineRuntime?: InlineRuntime;
   suspendRendering?: boolean;
   onResourceMessage?: (message: unknown) => void;
   publicInteractions?: boolean;
+  cachePublicAssets?: boolean;
+  sharedAssetCache?: AssetCache;
   fitWidth?: boolean;
 };
 
 export function VisualPreview(props: VisualPreviewProps) {
-  const { runtime, resources, resolveAssetUrl, onMetrics, onReady, onFrameRendered, fixedQuality, inlineRuntime, onResourceMessage, suspendRendering, publicInteractions, fitWidth } = props;
+  const { runtime, resources, resolveAssetUrl, onMetrics, onReady, onFrameRendered, fixedQuality, inlineRuntime, onResourceMessage, suspendRendering, publicInteractions, cachePublicAssets, sharedAssetCache, fitWidth } = props;
 
   const iframeRef = useRef<HTMLIFrameElement>(null);
 
@@ -105,6 +117,8 @@ export function VisualPreview(props: VisualPreviewProps) {
 
   const readyCallback = useRef(onReady);
   const frameCallback = useRef(onFrameRendered);
+  const canRender = useRef(props.canRender);
+  canRender.current = props.canRender;
   const suspended = useRef(false);
   const resumeRendering = useRef<(() => void) | null>(null);
   useEffect(() => {
@@ -215,14 +229,34 @@ export function VisualPreview(props: VisualPreviewProps) {
     let wasPlaying = false;
 
     let timeout: number | undefined;
+    let deadline: { reason: string; remaining: number; started: number } | undefined;
 
     const controller = new AbortController();
 
-    function clearTimeoutTimer() {
+    function stopTimer() {
       if (timeout !== undefined) {
         window.clearTimeout(timeout);
 
         timeout = undefined;
+      }
+    }
+
+    function clearTimeoutTimer() {
+      stopTimer();
+      deadline = undefined;
+    }
+
+    function manageDeadline() {
+      if (!deadline) return;
+      if (document.hidden) {
+        if (timeout !== undefined) {
+          deadline.remaining -= performance.now() - deadline.started;
+          stopTimer();
+        }
+      } else if (timeout === undefined) {
+        deadline.started = performance.now();
+        const { reason, remaining } = deadline;
+        timeout = window.setTimeout(() => fail(new Error(reason)), Math.max(0, remaining));
       }
     }
 
@@ -254,7 +288,8 @@ export function VisualPreview(props: VisualPreviewProps) {
     function startTimeout(message: string, duration: number) {
       clearTimeoutTimer();
 
-      timeout = window.setTimeout(() => fail(new Error(message)), duration);
+      deadline = { reason: message, remaining: duration, started: 0 };
+      manageDeadline();
     }
 
     function send(
@@ -287,6 +322,7 @@ export function VisualPreview(props: VisualPreviewProps) {
         return;
       }
 
+      if (canRender.current && !canRender.current(snapshot)) return;
       const playing = snapshot.clock.status === "playing";
       if (
         playing &&
@@ -369,49 +405,36 @@ export function VisualPreview(props: VisualPreviewProps) {
       publishMetrics(true);
     }
 
-    async function prepareModels() {
-      if (cancelled || failed) return;
-
-      const hasModels = resources && hasVisualBinary(resources);
-
-      if (!hasModels) {
-        finishPreparation();
-
-        return;
-      }
-
-      if (!resources || !resolveAssetUrl) {
-        throw new Error("Binary visual resources require an asset URL resolver.");
-      }
+    async function downloadModels() {
+      if (!resources || !hasVisualBinary(resources)) return null;
+      if (!resolveAssetUrl) throw new Error("Binary visual resources require an asset URL resolver.");
 
       setStatus("Downloading visual assets...");
-
-      startTimeout("Visual asset download timed out.", 120000);
-
       assetLoader = new AssetLoader({
         resources,
         resolveUrl: resolveAssetUrl,
+        sharedCache: sharedAssetCache ?? (cachePublicAssets ? publicVisualAssets : undefined),
+        cacheBytes: cachePublicAssets ? 16 * 1024 * 1024 : undefined,
       });
+      return prepareVisualModels(resources, assetLoader, controller.signal);
+    }
 
-      const prepared = await prepareVisualModels(
-        resources,
-        assetLoader,
-        controller.signal,
-      );
+    const models = downloadModels();
+    void models.catch(fail);
 
+    async function prepareModels() {
+      startTimeout("Visual asset download timed out.", 120000);
+      const prepared = await models;
       if (cancelled || failed) return;
-
+      if (!prepared) {
+        finishPreparation();
+        return;
+      }
       setStatus("Preparing visual assets...");
-
       startTimeout("Model preparation timed out.", 120000);
-
       send(
-        {
-          type: "wisnip:register-models",
-          payload: prepared,
-        },
-
-        [...prepared.models, ...(prepared.assets ?? [])].map((asset) => asset.buffer),
+        { type: "wisnip:register-models", payload: prepared },
+        [...prepared.models, ...(prepared.assets ?? [])].map(asset => asset.buffer),
       );
     }
 
@@ -419,6 +442,7 @@ export function VisualPreview(props: VisualPreviewProps) {
       if (
         cancelled ||
         failed ||
+        event.origin !== "null" ||
         event.source !== iframeRef.current?.contentWindow
       ) {
         return;
@@ -529,7 +553,7 @@ export function VisualPreview(props: VisualPreviewProps) {
     const unsubscribeQuality = runtime.quality.subscribe(() =>
       render(runtime.getSnapshot()),
     );
-    const resetQuality = () => runtime.quality.resetWindow();
+    const resetQuality = () => { runtime.quality.resetWindow(); manageDeadline(); };
     document.addEventListener("visibilitychange", resetQuality);
 
     setDocument(createSandboxDocument(window.location.origin, inlineRuntime, publicInteractions, fitWidth));
@@ -572,7 +596,7 @@ export function VisualPreview(props: VisualPreviewProps) {
       readyRef.current = false;
       runtime.setVisualReady(false);
     };
-  }, [runtime, production, compilation, resources, resolveAssetUrl, fixedQuality, inlineRuntime, publicInteractions, fitWidth, height]);
+  }, [runtime, production, compilation, resources, resolveAssetUrl, fixedQuality, inlineRuntime, publicInteractions, cachePublicAssets, sharedAssetCache, fitWidth, height]);
 
   return (
     <div
@@ -580,13 +604,14 @@ export function VisualPreview(props: VisualPreviewProps) {
       className={fitWidth
         ? "relative flex w-full overflow-hidden bg-black"
         : "relative flex h-full w-full items-center justify-center overflow-hidden bg-black"}
+      style={fitWidth ? { aspectRatio: width + " / " + (expandedHeight ?? height) } : undefined}
     >
       {sandboxDocument && (
         <div
           style={{
             width: width * scale,
             height: (fitWidth ? expandedHeight ?? height : height) * scale,
-            position: "relative",
+            position: fitWidth ? "absolute" : "relative",
             flexShrink: 0,
           }}
         >

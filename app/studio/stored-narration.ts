@@ -4,7 +4,6 @@ import type { Resource } from "../resources";
 import { resolveLibraryAsset } from "./resource-library";
 import { encodeWav } from "../runtime/audio/narration/wav";
 import { narrationKey, narrationSettings } from "../runtime/audio/narration/prepared";
-import { sharedNarration } from "./shared-narration";
 import type { NarrationBackend } from "../runtime/audio/narration/types";
 import type { NarrationSnapshot } from "../runtime/audio/narration/generator";
 
@@ -55,6 +54,7 @@ export async function prepareStoredNarration({
   progress("Generating narration…");
   const speech = element.source.type === "narration"
     ? { ...element, source: { ...element.source, text: settings.text } } : element;
+  const { sharedNarration } = await import("./shared-narration");
   const buffer = await sharedNarration({ element: speech, fps, context }, { backend, regenerate, onSnapshot, signal });
   signal.throwIfAborted();
   checkNarrationDuration(element, fps, buffer.duration);

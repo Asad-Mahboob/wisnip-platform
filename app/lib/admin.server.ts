@@ -1,7 +1,18 @@
 import { redirect } from "react-router";
 import { serverSupabase } from "./supabase.server";
 
-export async function requireAdmin(request: Request) {
+const adminRequests = new WeakMap<object, ReturnType<typeof authorizeAdmin>>();
+
+export function requireAdmin(request: Request, context?: object) {
+  const key = context ?? request;
+  const existing = adminRequests.get(key);
+  if (existing) return existing;
+  const session = authorizeAdmin(request);
+  adminRequests.set(key, session);
+  return session;
+}
+
+async function authorizeAdmin(request: Request) {
   const { supabase, headers } = serverSupabase(request);
 
   // Verify the authenticated user.

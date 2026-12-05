@@ -1,28 +1,45 @@
 import { ManagementDialog, SearchCombobox } from "../../components/admin/management-interactions";
 import { Clapperboard, MoreHorizontal } from "lucide-react";
 import { adminButton, adminInput, adminPage, adminPrimary, adminSurface, EmptyState, Notice, PageHeading, Status } from "../../components/admin/management-ui";
-import { Form, Link, redirect, data, useBlocker, useNavigation } from "react-router";
+import { Form, Link, redirect, data, useBlocker, useNavigation, useSearchParams } from "react-router";
 import { useEffect, useState } from "react";
 import type { Route } from "./+types/productions";
 import { requireAdmin } from "../../lib/admin.server";
 import { createProduction } from "../../production/create";
 import { validateProduction } from "../../production/validation";
-export async function loader({ request }: Route.LoaderArgs) {
-  const { supabase, headers } = await requireAdmin(request);
-  const [items, scenes] = await Promise.all([
-    supabase.from("productions").select("id,title,description,version,updated_at,archived_at,settings:document->settings")
-      .order("updated_at", { ascending: false }),
-    supabase.from("production_scenes").select("production_id,frames:document->durationInFrames"),
-  ]);
-  if (items.error || scenes.error) throw new Response("Unable to load production information.", { status: 500, headers });
-  const stats = new Map<string, { count: number; frames: number }>();
-  for (const scene of scenes.data ?? []) {
-    const current = stats.get(scene.production_id) ?? { count: 0, frames: 0 };
-    current.count++;
-    if (typeof scene.frames === "number") current.frames += scene.frames;
-    stats.set(scene.production_id, current);
-  }
-  return data({ items: (items.data ?? []).map((item) => ({ ...item, stats: stats.get(item.id) })) }, { headers });
+
+type ProductionListRow = {
+  id: string;
+  title: string;
+  description: string;
+  version: number;
+  updated_at: string;
+  archived_at: string | null;
+  published_revision_id: string | null;
+  settings: unknown;
+  scene_count: number;
+  frames: number;
+  total: number;
+};
+
+export async function loader({ request, context }: Route.LoaderArgs) {
+  const { supabase, headers } = await requireAdmin(request, context);
+  const params = new URL(request.url).searchParams;
+  const page = Math.max(1, Math.min(10000, Number.parseInt(params.get("page") ?? "", 10) || 1));
+  const pageSize = 24;
+  const mode = params.get("mode");
+  const search = (params.get("q") ?? "").trim().slice(0, 160);
+  const { data: rows, error } = await supabase.rpc("admin_production_list", {
+    p_archived: params.has("archived"), p_mode: mode && ["timeline", "interactive", "hybrid"].includes(mode) ? mode : "",
+    p_query: search, p_offset: (page - 1) * pageSize,
+  }).abortSignal(request.signal);
+  if (error) throw new Response("Unable to load production information.", { status: 500, headers });
+  const pageRows = rows as ProductionListRow[];
+  const count = Number(pageRows[0]?.total ?? 0);
+  return data({ items: pageRows.map(({ scene_count, frames, total, ...item }) => ({
+    ...item, stats: { count: Number(scene_count), frames: Number(frames) },
+  })),
+  page, more: page * pageSize < count, count }, { headers });
 }
 export async function action({ request }: Route.ActionArgs) {
   const { supabase, headers } = await requireAdmin(request);
@@ -33,20 +50,20 @@ export async function action({ request }: Route.ActionArgs) {
     id = String(f.get("id") ?? "");
   try {
     if (intent === "archive" || intent === "restore") {
-      const { error } = await supabase
+      const { data: saved, error } = await supabase
         .from("productions")
         .update({
           archived_at: intent === "archive" ? new Date().toISOString() : null,
         })
-        .eq("id", id);
-      if (error) throw new Error(error.message);
-      return redirect("/admin/productions", { headers });
+        .eq("id", id).select("id").maybeSingle();
+      if (error || !saved) throw new Error(error?.message ?? "The production is unavailable.");
+      return redirect("/admin/productions" + new URL(request.url).search, { headers });
     }
     let p = createProduction(
       String(f.get("title") ?? "").trim() || "Untitled production",
     );
     if (intent === "duplicate") {
-      const { data: archive, error } = await supabase.rpc("studio_load", {
+      const { data: archive, error } = await supabase.rpc("studio_load_working", {
         p_id: id,
       });
       if (error || !archive)
@@ -91,15 +108,32 @@ function formatMetadata(settings: unknown, stats: { count: number; frames: numbe
   if (Number.isSafeInteger(width) && Number.isSafeInteger(height) && width > 0 && height > 0) {
     let a = width, b = height;
     while (b) [a, b] = [b, a % b];
-    parts.push(`${width} � ${height}`, `${width / a}:${height / a}`);
+    parts.push(`${width} × ${height}`, `${width / a}:${height / a}`);
   }
-  return parts.join(" � ");
+  return parts.join(" · ");
 }
 
 export default function Productions({ loaderData, actionData }: Route.ComponentProps) {
-  const [search, setSearch] = useState("");
-  const [archived, setArchived] = useState(false);
-  const [mode, setMode] = useState("");
+  const [params, setParams] = useSearchParams();
+  const [search, setSearch] = useState(params.get("q") ?? "");
+  const archived = params.has("archived");
+  const mode = params.get("mode") ?? "";
+  function filter(key: string, value: string) {
+    const next = new URLSearchParams(params);
+    next.delete("page");
+    if (value) next.set(key, value); else next.delete(key);
+    setParams(next, { replace: true, preventScrollReset: true });
+  }
+  useEffect(() => {
+    if (search === (params.get("q") ?? "")) return;
+    const timer = setTimeout(() => filter("q", search), 250);
+    return () => clearTimeout(timer);
+  }, [search, params]);
+  function pageLink(page: number) {
+    const next = new URLSearchParams(params);
+    next.set("page", String(page));
+    return "?" + next;
+  }
   const [create, setCreate] = useState(false);
   const busy = useNavigation().state !== "idle";
   const [draftTitle, setDraftTitle] = useState("");
@@ -121,9 +155,7 @@ export default function Productions({ loaderData, actionData }: Route.ComponentP
     setCreate(false);
     setDraftTitle("");
   }
-  const items = loaderData.items.filter((item) => Boolean(item.archived_at) === archived &&
-    (!mode || (item.settings as { mode?: string } | null)?.mode === mode) &&
-    `${item.title} ${item.description ?? ""}`.toLowerCase().includes(search.trim().toLowerCase()));
+  const items = loaderData.items;
   return <main className={adminPage}>
     <PageHeading title="Productions" description="Manage the productions available in Unified Studio."
       actions={<button className={adminPrimary} type="button" aria-expanded={create} onClick={() => setCreate(true)}>New production</button>} />
@@ -142,13 +174,13 @@ export default function Productions({ loaderData, actionData }: Route.ComponentP
     <div className="mb-4 flex flex-wrap items-end gap-3 rounded-xl border border-border bg-surface p-3">
       <input value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search productions"
         placeholder="Search productions" type="search" className={adminInput + " max-w-xs"} />
-      <SearchCombobox label="Production mode" value={mode} empty="All modes" onSelect={setMode}
+      <SearchCombobox label="Production mode" value={mode} empty="All modes" onSelect={value => filter("mode", value)}
         options={[["timeline", "Timeline"], ["interactive", "Interactive"], ["hybrid", "Hybrid"]]} />
       <div className="flex gap-1" aria-label="Archive filter">
         {[false, true].map((value) => <button key={String(value)} className={adminButton + (archived === value ? " bg-soft" : "")}
-          aria-pressed={archived === value} onClick={() => setArchived(value)}>{value ? "Archived" : "Active"}</button>)}
+          aria-pressed={archived === value} onClick={() => filter("archived", value ? "1" : "")}>{value ? "Archived" : "Active"}</button>)}
       </div>
-      <p className="ml-auto text-sm text-muted" aria-live="polite">{items.length} found</p>
+      <p className="ml-auto text-sm text-muted" aria-live="polite">{loaderData.count} found</p>
     </div>
     {!items.length ? <EmptyState title={archived ? "No archived productions" : "No matching productions"}>
       {search || mode ? "Change the search or mode filter." : archived ? "Archived productions appear here." : "Create a production to get started."}
@@ -159,6 +191,7 @@ export default function Productions({ loaderData, actionData }: Route.ComponentP
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="break-words font-semibold">{item.title}</h2>
             <Status>{archived ? "Archived" : `Revision ${item.version}`}</Status>
+            {!archived && item.published_revision_id && <Status tone="positive">Published version</Status>}
           </div>
           {item.description && <p className="mt-1 line-clamp-2 text-sm text-muted">{item.description}</p>}
           <p className="mt-1 text-xs text-muted">{formatMetadata(item.settings, item.stats)}</p>
@@ -169,16 +202,21 @@ export default function Productions({ loaderData, actionData }: Route.ComponentP
           <summary className="list-none cursor-pointer rounded-md p-2 text-muted hover:bg-soft" aria-label={"Actions for " + item.title}><MoreHorizontal size={18} /></summary>
           <Form method="post" className="absolute right-0 z-10 mt-1 grid min-w-36 gap-1 rounded-lg border border-border bg-surface p-1 shadow-lg" onSubmit={(event) => {
             if (((event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement)?.value === "archive" &&
-              !window.confirm("Archive this production?")) event.preventDefault();
+              !window.confirm("Delete this production from active use? Referenced productions are protected. Saved revisions are kept for restoration.")) event.preventDefault();
           }}>
             <input type="hidden" name="id" value={item.id} />
             {!archived && <button className={adminButton} disabled={busy} name="intent" value="duplicate">Duplicate</button>}
             <button className={adminButton} disabled={busy} name="intent" value={archived ? "restore" : "archive"}>
-              {archived ? "Restore" : "Archive"}
+              {archived ? "Restore" : "Delete…"}
             </button>
           </Form>
         </details>
       </article>)}
     </div>}
+    {(loaderData.page > 1 || loaderData.more) && <nav aria-label="Production pages" className="mt-4 flex items-center gap-3">
+      {loaderData.page > 1 && <Link className={adminButton} to={pageLink(loaderData.page - 1)}>Previous</Link>}
+      <span className="text-sm text-muted">Page {loaderData.page}</span>
+      {loaderData.more && <Link className={adminButton} to={pageLink(loaderData.page + 1)}>Next</Link>}
+    </nav>}
   </main>;
 }

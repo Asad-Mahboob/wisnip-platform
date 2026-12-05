@@ -10,6 +10,7 @@ export type AssetLoaderOptions = {
   resources: PreparedResources;
   resolveUrl: AssetUrlResolver;
   cacheBytes?: number;
+  sharedCache?: AssetCache;
   maxAssetBytes?: number;
   fetcher?: typeof fetch;
 };
@@ -164,6 +165,8 @@ export class AssetLoader {
       key,
 
       async () => {
+        const shared = this.options.sharedCache?.get(key);
+        if (shared) return shared;
         const url = await this.options.resolveUrl(source, resource);
 
         this.assertAvailable();
@@ -197,6 +200,7 @@ export class AssetLoader {
 
         this.assertAvailable();
 
+        this.options.sharedCache?.set(key, data);
         return data;
       },
     );

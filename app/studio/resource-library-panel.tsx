@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { JsonObject, ResourceReference } from "../production";
 import { RESOURCE_KINDS } from "../resources";
 import { loadLibrary, type LibraryRevision } from "./resource-library";
+import { AdminPlaceholder } from "../components/admin/admin-loading";
 
 const control = "rounded border border-border bg-page px-2 py-1";
 
@@ -18,6 +19,7 @@ export function ResourceLibrary({
   const [search, setSearch] = useState("");
   const [kind, setKind] = useState("");
   const [selected, setSelected] = useState("");
+  const [selectedRevision, setSelectedRevision] = useState("");
   const [referenceId, setReferenceId] = useState("");
   useEffect(() => {
     const controller = new AbortController();
@@ -30,14 +32,18 @@ export function ResourceLibrary({
     !revision.archived && (!kind || revision.kind === kind) &&
     revision.name.toLowerCase().includes(search.trim().toLowerCase()),
   );
-  const revision = filtered?.find((entry) => entry.revisionId === selected);
+  const latest = filtered?.find((entry) => entry.id === selected);
   const reference = references.find((entry) => entry.id === referenceId);
-  const revisions = catalog?.filter((entry) => entry.id === reference?.resourceId) ?? [];
+  const [selectedHistory, selectedHistoryError] = useRevisionHistory(latest?.id);
+  const sameResource = !!reference && reference.resourceId === latest?.id;
+  const [referenceHistory, referenceHistoryError] = useRevisionHistory(sameResource ? undefined : reference?.resourceId);
+  const revision = selectedHistory?.find(entry => entry.revisionId === selectedRevision) ?? latest;
+  const revisions = (sameResource ? selectedHistory : referenceHistory) ?? [];
   const current = revisions.find((entry) => entry.revisionId === reference?.revisionId);
   return (
     <div className="space-y-3 border-b border-border p-3 text-xs">
-      {error && <p role="alert" className="text-red-500">{error}</p>}
-      {!catalog && !error && <p>Loading saved resources…</p>}
+      {(error || selectedHistoryError || referenceHistoryError) && <p role="alert" className="text-red-500">{error || selectedHistoryError || referenceHistoryError}</p>}
+      {!catalog && !error && <AdminPlaceholder variant="list" label="Loading saved resources" />}
       {catalog && <>
         <div className="flex flex-wrap gap-2">
           <input className={control} placeholder="Search resources" aria-label="Search resources"
@@ -47,15 +53,19 @@ export function ResourceLibrary({
             <option value="">All categories</option>
             {RESOURCE_KINDS.map((value) => <option key={value}>{value}</option>)}
           </select>
-          <select className={control} aria-label="Saved resource revision" value={revision?.revisionId ?? ""}
-            onChange={(e) => setSelected(e.target.value)}>
-            <option value="">Choose a saved revision</option>
+          <select className={control} aria-label="Saved resource" value={latest?.id ?? ""}
+            onChange={(e) => { setSelected(e.target.value); setSelectedRevision(""); }}>
+            <option value="">Choose a saved resource</option>
             {filtered?.map((entry) => (
-              <option key={entry.revisionId} value={entry.revisionId}>
-                {entry.name} · {entry.createdAt.slice(0, 10)} · {entry.revisionId.slice(0, 8)}
-              </option>
+              <option key={entry.id} value={entry.id}>{entry.name}</option>
             ))}
           </select>
+          {latest && selectedHistory && <select className={control} aria-label="Saved resource revision"
+            value={revision?.revisionId} onChange={event => setSelectedRevision(event.target.value)}>
+            {selectedHistory.map(entry => <option key={entry.revisionId} value={entry.revisionId}>
+              {entry.createdAt.slice(0, 10)} · {entry.revisionId.slice(0, 8)}
+            </option>)}
+          </select>}
           {revision && <>
             <button className={control} onClick={() => onInsert(revision, "reference")}>Add reference</button>
             {revision.sourceType === "code" && revision.target !== "audio" &&
@@ -70,14 +80,14 @@ export function ResourceLibrary({
             <option value="">Inspect a production reference</option>
             {references.map((entry) => (
               <option key={entry.id} value={entry.id}>
-                {catalog.find((item) => item.id === entry.resourceId)?.name ?? "Missing resource"} · {entry.id}
+                {catalog.find((item) => item.id === entry.resourceId)?.name ?? "Production resource"} · {entry.id}
               </option>
             ))}
           </select>
         )}
         {reference && <div className="space-y-2">
           <p className="break-all font-mono">@wisnip/resource/{reference.id}</p>
-          {!current && <p role="alert">The pinned revision is unavailable.</p>}
+          {!current && (sameResource ? selectedHistory : referenceHistory) && <p role="alert">The pinned revision is unavailable.</p>}
           <ReferenceEditor key={JSON.stringify(reference)} reference={reference} revisions={revisions}
             save={(revision, parameters) => onUpdate(reference.id, revision, parameters)} />
           <button className={control} onClick={() => onRemove(reference.id)}>Remove reference</button>
@@ -85,6 +95,21 @@ export function ResourceLibrary({
       </>}
     </div>
   );
+}
+
+function useRevisionHistory(id?: string) {
+  const [loaded, setLoaded] = useState<{ id: string; revisions?: LibraryRevision[]; error?: string }>();
+  useEffect(() => {
+    if (!id) return;
+    const controller = new AbortController();
+    loadLibrary(controller.signal, id).then(revisions => {
+      if (!controller.signal.aborted) setLoaded({ id, revisions });
+    }).catch(error => {
+      if (!controller.signal.aborted) setLoaded({ id, error: String(error) });
+    });
+    return () => controller.abort();
+  }, [id]);
+  return loaded?.id === id ? [loaded?.revisions, loaded?.error] as const : [undefined, undefined] as const;
 }
 
 function ReferenceEditor({ reference, revisions, save }: {

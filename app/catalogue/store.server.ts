@@ -8,15 +8,25 @@ import { z } from "zod";
 import type { requireAdmin } from "../lib/admin.server";
 import { validateProduction } from "../production";
 import { prepareResources, ResourceRegistry, type ResolvedResource } from "../resources";
-import { drafts, productionLinks, type Draft, type Entry, type Kind } from "./model";
+import { drafts, productionLinks, type Draft, type Entry, type Kind, type Section } from "./model";
+import { productionField, productionFields, supportsProductionField, type ProductionOption } from "./production-options";
 
 type Database = Awaited<ReturnType<typeof requireAdmin>>["supabase"];
 const entryColumns = "id,kind,slug,parent_id,draft,position,version,published_id,archived_at,updated_at";
-export async function readCatalogue(db: Database): Promise<Entry[]> {
+export async function readCatalogue(db: Database, section?: Section): Promise<Entry[]> {
+  const types: Partial<Record<Section, Kind[]>> = {
+    flow: ["flow", "subject", "topic"],
+    journeys: ["journey", "journey-item", "subject", "topic"],
+    library: ["library", "subject", "topic"],
+    editions: ["edition", "journey"],
+    settings: ["settings"],
+  };
   const result: Entry[] = [];
   for (;;) {
-    const { data, error } = await db.from("catalogue_entries").select(entryColumns)
-      .order("position").order("id").range(result.length, result.length + 499);
+    const query = db.from("catalogue_entries").select(entryColumns);
+    const kinds = section && types[section];
+    if (kinds) query.in("kind", kinds);
+    const { data, error } = await query.order("position").order("id").range(result.length, result.length + 499);
     if (error) throw new Error(error.code === "42P01" || error.code === "PGRST205"
       ? "Apply the Stage 9 catalogue migration to enable this workspace." : error.message);
     result.push(...data as Entry[]);
@@ -30,6 +40,42 @@ export async function productionChoices(db: Database) {
   ]);
   for (const result of results) if (result.error) throw new Error(result.error.message);
   return { productions: results[0].data ?? [], revisions: results[1].data ?? [] };
+}
+
+export async function publishedProductionChoices(db: Database): Promise<ProductionOption[]> {
+  const result: ProductionOption[] = [];
+  const size = 200;
+  for (let offset = 0; ; offset += size) {
+    const { data, error } = await db.rpc("admin_published_productions").range(offset, offset + size - 1);
+    if (error) throw new Error(error.message);
+    const rows = data as ProductionOption[];
+    result.push(...rows);
+    if (rows.length < size) return result;
+  }
+}
+
+export async function validateProductionChoices(db: Database, draft: Draft, previous?: Draft) {
+  await Promise.all(productionFields.filter(field => field !== "environment").map(async field => {
+    const link = productionField(draft, field);
+    if (!link) return;
+    const old = productionField(previous, field);
+    const unchanged = old?.productionId === link.productionId && old?.revisionId === link.revisionId;
+    if (!link.revisionId) {
+      if (unchanged) return;
+      throw new Error("Choose a published production revision for " + field + ".");
+    }
+    const [{ data: production, error }, { data: revision, error: revisionError }] = await Promise.all([
+      db.from("productions").select("published_revision_id,archived_at").eq("id", link.productionId).maybeSingle(),
+      db.from("production_revisions").select("mode:snapshot->settings->>mode")
+        .eq("production_id", link.productionId).eq("id", link.revisionId).maybeSingle(),
+    ]);
+    if (error || revisionError) throw new Error(error?.message ?? revisionError?.message);
+    if (!production || production.archived_at || !revision ||
+      (!unchanged && production.published_revision_id !== link.revisionId) ||
+      !supportsProductionField(field, revision.mode ?? "")) {
+      throw new Error("Choose a compatible published production for " + field + ".");
+    }
+  }));
 }
 
 const slugSchema = z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "Use lowercase words separated by hyphens.").max(100);
@@ -111,12 +157,12 @@ export function validateRelationships(current: Pick<Entry, "kind" | "draft" | "p
 }
 
 export async function validateArtwork(db: Database, draft: Draft) {
-  for (const field of artworkFields) {
+  await Promise.all(artworkFields.map(async field => {
     const value = field in draft ? (draft as Partial<Record<typeof field, string>>)[field] : undefined;
-    if (!value?.startsWith("storage:")) continue;
+    if (!value?.startsWith("storage:")) return;
     const { data, error } = await db.storage.from(MEDIA_BUCKET).exists(value.slice(8));
     if (error || !data) throw new Error("Uploaded artwork is unavailable. Upload it again before saving.");
-  }
+  }));
 }
 
 export async function publicationManifest(db: Database, entry: Entry, entries: Entry[]) {
@@ -174,6 +220,9 @@ export async function publicationManifest(db: Database, entry: Entry, entries: E
       if (libraryIds !== undefined) {
         for (const id of z.array(z.uuid()).max(40).parse(libraryIds)) pinCatalogue(id, "library");
       }
+      const subtitleIds = new Set(parsed.production.scenes.flatMap(scene => scene.subtitles.flatMap(track =>
+        track.cues.flatMap(cue => cue.libraryReferences?.map(reference => reference.entryId) ?? []))));
+      for (const id of subtitleIds) pinCatalogue(id, "library");
       for (const prepared of (await prepareResources(parsed.production, registry)).getAll()) await visit(prepared.resolved);
       for (const scene of parsed.production.scenes) {
         for (const clip of scene.audio) {

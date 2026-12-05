@@ -1,21 +1,19 @@
 import { attachPreparedNarration, narrationFromSubtitles } from "./narration-commands";
-import { prepareStoredNarration } from "./stored-narration";
 import { narrationKey, narrationSettings } from "../runtime/audio/narration/prepared";
 import { sceneFingerprint } from "../production/prerender";
-import { VideoExport } from "./video-export-panel";
-import { SubtitleExport } from "./subtitle-export-panel";
-import { ResourceLibrary } from "./resource-library-panel";
 import { insertLibraryResource, updateLibraryReference, removeLibraryReference } from "./resource-commands";
 import { MasterTimeline } from "./master-timeline";
-import { SubtitleDesigner } from "./subtitle-designer";
+import { SubtitleDesigner, SubtitleLibraryHelp } from "./subtitle-designer";
 import { ChevronRight, ChevronDown } from "lucide-react";
 import { StudioMixer, readMix, type Mix } from "./studio-mixer";
 import type { ProductionRuntime } from "../runtime/production-runtime";
-import { AudioTools } from "./audio-tools";
 import { updateAudio, removeAudio } from "./commands";
 import type { AudioElement } from "../production/types";
-import { loadArchive, saveArchive, type SavedVersion } from "./persistence";
+import { loadArchive, loadSavedProduction, publishSavedProduction, saveArchive, type SavedVersion, type StudioOpening } from "./persistence";
 import {
+  lazy,
+  Suspense,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -23,7 +21,6 @@ import {
   type ReactNode,
   type PointerEvent,
 } from "react";
-import { LivePreview } from "./live-preview";
 import { StudioDocument } from "./document";
 import {
   addScene,
@@ -46,6 +43,15 @@ import { scopedText, applyScope, type Scope } from "./scoped-editor";
 import type { VisualElement } from "../production/types";
 import { createProduction } from "../production/create";
 import type { Production } from "../production/types";
+import { AdminPlaceholder } from "../components/admin/admin-loading";
+import { useBlocker } from "react-router";
+
+const VideoExport = lazy(() => import("./video-export-panel").then(module => ({ default: module.VideoExport })));
+const SubtitleExport = lazy(() => import("./subtitle-export-panel").then(module => ({ default: module.SubtitleExport })));
+const ResourceLibrary = lazy(() => import("./resource-library-panel").then(module => ({ default: module.ResourceLibrary })));
+const AudioTools = lazy(() => import("./audio-tools").then(module => ({ default: module.AudioTools })));
+const loadLivePreview = () => import("./live-preview").then(module => ({ default: module.LivePreview }));
+const LivePreview = lazy(loadLivePreview);
 
 type Panel = "code" | "preview" | "visual" | "audio" | "timeline";
 type Layout = {
@@ -190,17 +196,24 @@ function identitySignature(p: Production): string {
   ]);
 }
 
-export function StudioWorkspace() {
+export function StudioWorkspace({ opening }: { opening?: Promise<StudioOpening> } = {}) {
   // Initialize after hydration: factory IDs are random and must not differ between SSR and client.
   const [doc, setDoc] = useState<StudioDocument | null>(null);
   const [versions, setVersions] = useState<SavedVersion[]>([]);
+  const [publishedRevision, setPublishedRevision] = useState<string | null>(null);
+  const [loadedVersion, setLoadedVersion] = useState(0);
   const [loadError, setLoadError] = useState("");
+  const initialOpening = useRef(opening);
   useEffect(() => {
     let active = true;
-    loadArchive()
+    const controller = new AbortController();
+    void loadLivePreview().catch(() => {});
+    loadArchive(controller.signal, initialOpening.current)
       .then((a) => {
         if (active) {
           setVersions(a?.versions ?? []);
+          setPublishedRevision(a?.publishedRevision ?? null);
+          setLoadedVersion(Number(a?.version ?? 0));
           setDoc(new StudioDocument(a?.production ?? createProduction()));
         }
       })
@@ -209,23 +222,33 @@ export function StudioWorkspace() {
       });
     return () => {
       active = false;
+      controller.abort();
     };
   }, []);
   return doc ? (
-    <Workspace doc={doc} versions={versions} setVersions={setVersions} />
+    <Workspace doc={doc} versions={versions} setVersions={setVersions}
+      publishedRevision={publishedRevision} setPublishedRevision={setPublishedRevision} loadedVersion={loadedVersion} />
   ) : (
-    <div className="p-6 text-muted">{loadError || "Opening Studioâ€¦"}</div>
+    loadError ? <div role="alert" className="p-6 text-muted">{loadError}</div> :
+      <AdminPlaceholder variant="studio" label="Opening Unified Studio" />
   );
 }
 function Workspace({
   doc,
   versions,
   setVersions,
+  publishedRevision,
+  setPublishedRevision,
+  loadedVersion,
 }: {
   doc: StudioDocument;
   versions: SavedVersion[];
   setVersions: (v: SavedVersion[]) => void;
+  publishedRevision: string | null;
+  setPublishedRevision: (id: string) => void;
+  loadedVersion: number;
 }) {
+  const expectedVersion = useRef(loadedVersion);
   const [snapshot, setSnapshot] = useState(() => doc.getSnapshot());
   const [layout, setLayout] = useState<Layout>(defaults);
   const [restored, setRestored] = useState(false);
@@ -272,9 +295,15 @@ function Workspace({
   const [saveStatus, setSaveStatus] = useState("");
   const p: Production = timelineDraft ?? tool ?? snapshot.production;
   // Applied revisions only; draft typing must not recreate the runtime.
+  const [settledTimelineDraft, setSettledTimelineDraft] = useState<Production | null>(null);
+  useEffect(() => {
+    if (!timelineDraft) { setSettledTimelineDraft(null); return; }
+    const timer = setTimeout(() => setSettledTimelineDraft(timelineDraft), 180);
+    return () => clearTimeout(timer);
+  }, [timelineDraft]);
   const applied = useMemo(
-    () => timelineDraft ?? tool ?? doc.getSnapshot().production,
-    [doc, snapshot.revision, tool, timelineDraft],
+    () => (timelineDraft && settledTimelineDraft) || tool || doc.getSnapshot().production,
+    [doc, snapshot.revision, tool, settledTimelineDraft, !!timelineDraft],
   );
   const scene = p.scenes.find((s) => s.id === selected) ?? p.scenes[0];
   const [scope, setScope] = useState<Scope>({ kind: "production" });
@@ -292,6 +321,7 @@ function Workspace({
   const [menu, setMenu] = useState(false);
   const [library, setLibrary] = useState(false);
   const [videoExport, setVideoExport] = useState(false);
+  const [openedVideoExport, setOpenedVideoExport] = useState(false);
   const [subtitlesExport, setSubtitlesExport] = useState(false);
   useEffect(() => {
     const close = (e: KeyboardEvent) => {
@@ -304,21 +334,6 @@ function Workspace({
     return () => window.removeEventListener("keydown", close);
   }, []);
   const [dragged, setDragged] = useState<string | null>(null);
-  let canonical = "";
-  try {
-    canonical =
-      scope.kind === "production"
-        ? JSON.stringify(p, null, 2)
-        : scope.kind === "scene"
-          ? JSON.stringify(
-              p.scenes.find((s) => s.id === scope.id),
-              null,
-              2,
-            )
-          : scopedText(p, scope);
-  } catch {
-    canonical = scopedText(p, { kind: "production" });
-  }
   const hit =
     scope.kind === "visual" ? locateVisual(scene.visuals, scope.id) : undefined;
   const visual = hit?.value;
@@ -326,8 +341,18 @@ function Workspace({
     scope.kind === "subtitle"
       ? scene.subtitles.find((t) => t.id === scope.id)
       : undefined;
-  if (mode === "source") canonical = visual?.code?.source ?? "";
-  if (mode === "import") canonical = "";
+  const canonical = useMemo(() => {
+    if (mode === "source") return visual?.code?.source ?? "";
+    if (mode === "import") return "";
+    try {
+      if (scope.kind === "production") return JSON.stringify(p, null, 2);
+      if (scope.kind === "scene") return JSON.stringify(p.scenes.find(item => item.id === scope.id), null, 2);
+      return scopedText(p, scope);
+    } catch {
+      return scopedText(p, { kind: "production" });
+    }
+  }, [p, scope, mode, visual?.code?.source]);
+  const previewMix = useMemo(() => mixDraft ?? readMix(p.properties.audioMixer), [mixDraft, p.properties.audioMixer]);
   const pending = draft !== null && draft !== canonical;
   useEffect(() => {
     if (draft !== null || tool || timelineDraft) {
@@ -449,6 +474,22 @@ function Workspace({
     if (r.success) setTool(null);
     else setIssue(r.issues.map((i) => i.message).join("\n"));
   }
+  async function manageVersion(version: SavedVersion, publish: boolean) {
+    if (busy || !window.confirm(publish
+      ? "Publish this saved version for new Flow and Journey associations?"
+      : "Replace the working production with this saved version?")) return;
+    setBusy(true);
+    try {
+      if (publish) {
+        setPublishedRevision(await publishSavedProduction(snapshot.production.id, version.id));
+        setSaveStatus("Saved revision published");
+      } else restoreProduction(version.production ?? await loadSavedProduction(snapshot.production.id, version.id), true);
+    } catch (error) {
+      setSaveStatus(String(error));
+    } finally {
+      setBusy(false);
+    }
+  }
   async function persist(named = false) {
     if (busy || pending || tool || mixDraft || timelineDraft) return;
     const name = named ? window.prompt("Version name") : null;
@@ -471,12 +512,15 @@ function Workspace({
       : versions;
     setBusy(true);
     try {
-      await saveArchive(
+      const { version, revision } = await saveArchive(
         { production: current.production, versions: next },
         named,
+        expectedVersion.current,
       );
+      expectedVersion.current = version;
       setSaved(current.production);
-      setVersions(next);
+      if (named && revision) setVersions([...versions, { ...next.at(-1)!, id: revision, production: undefined }]);
+      else if (named) setVersions(next);
       doc.markSaved(current.revision);
       setSaveStatus("Saved to Supabase");
     } catch (e) {
@@ -485,8 +529,8 @@ function Workspace({
       setBusy(false);
     }
   }
-  function restoreProduction(value: Production) {
-    if (busy || !window.confirm("Replace working production?")) return;
+  function restoreProduction(value: Production, confirmed = false) {
+    if (!confirmed && (busy || !window.confirm("Replace working production?"))) return;
     setMixDraft(null);
     setTool(null);
     setTimelineDraft(null);
@@ -553,10 +597,20 @@ function Workspace({
     ));
   }
   const pendingEdits = pending || !!tool || busy || !!mixDraft || !!timelineDraft;
+  const unsaved = snapshot.dirty || pendingEdits;
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => unsaved &&
+    (currentLocation.pathname !== nextLocation.pathname || currentLocation.search !== nextLocation.search));
+  useEffect(() => {
+    if (blocker.state !== "blocked") return;
+    if (window.confirm("Leave Studio and discard unsaved changes?")) blocker.proceed();
+    else blocker.reset();
+  }, [blocker]);
   const pendingEditsRef = useRef(pendingEdits);
   pendingEditsRef.current = pendingEdits;
-  async function prepareNarration(signal: AbortSignal, progress: (message: string) => void) {
+  const prepareNarration = useCallback(async (signal: AbortSignal, progress: (message: string) => void) => {
     if (pendingEditsRef.current) throw new Error("Finish pending Studio edits before preparing narration.");
+    const { prepareStoredNarration } = await import("./stored-narration");
+    signal.throwIfAborted();
     const current = doc.getSnapshot();
     const updates: [sceneId: string, clipId: string, resource: Parameters<typeof attachPreparedNarration>[3], key: string][] = [];
     const context = new AudioContext();
@@ -568,7 +622,7 @@ function Workspace({
           try {
             const key = await narrationKey(narrationSettings(element));
             if (source.preparedResourceRefId && (!source.preparedKey || source.preparedKey === key)) continue;
-            const report = (message: string) => progress(`${scene.name} · ${element.name} · ${message}`);
+            const report = (message: string) => progress(`${scene.name} Â· ${element.name} Â· ${message}`);
             const prepared = await prepareStoredNarration({
               element, fps: current.production.settings.fps, context, signal,
               backend: "auto", regenerate: false, progress: report,
@@ -576,13 +630,13 @@ function Workspace({
                 if (state.status === "loading" || state.status === "generating")
                   report([state.status === "loading" ? `Loading ${Math.round(state.progress)}%` : "Generating speech",
                     state.device === "webgpu" ? "WebGPU" : state.device === "wasm" ? "WASM" : null, state.fallback]
-                    .filter(Boolean).join(" · "));
+                    .filter(Boolean).join(" Â· "));
               },
             });
             updates.push([scene.id, element.id, prepared.resource, prepared.key]);
           } catch (error) {
             signal.throwIfAborted();
-            throw new Error(`${scene.name} · ${element.name}: ${error instanceof Error ? error.message : String(error)}`);
+            throw new Error(`${scene.name} Â· ${element.name}: ${error instanceof Error ? error.message : String(error)}`);
           }
         }
       }
@@ -598,7 +652,7 @@ function Workspace({
     } finally {
       await context.close();
     }
-  }
+  }, [doc]);
   function structural(command: Parameters<StudioDocument["edit"]>[0]) {
     if (pending || tool || busy || mixDraft || timelineDraft) {
       setIssue("Finish pending edits first.");
@@ -652,7 +706,8 @@ function Workspace({
             </button>
           </div>
         </header>
-        <div className="min-h-0 flex-1 overflow-auto">{children}</div>
+        <div className="min-h-0 flex-1 overflow-auto"><Suspense
+          fallback={<AdminPlaceholder variant="editor" label={"Loading " + names[id]} />}>{children}</Suspense></div>
       </section>
     );
   }
@@ -1043,7 +1098,7 @@ function Workspace({
             selected={scene.id}
             visible={shown("preview")}
             onRuntime={setRuntime}
-            mix={mixDraft ?? readMix(p.properties.audioMixer)}
+            mix={previewMix}
             onPrepareNarration={prepareNarration}
             narrationLocked={pendingEdits}
             onAddNarration={
@@ -1061,7 +1116,7 @@ function Workspace({
       </div>
     ),
     visual: track ? (
-      <SubtitleDesigner
+      <><SubtitleLibraryHelp/><SubtitleDesigner
         track={track}
         locked={pending || busy || !!mixDraft || !!timelineDraft}
         dirty={!!tool}
@@ -1082,7 +1137,7 @@ function Workspace({
             setIssue("");
           } else setIssue(r.issues.map((i) => i.message).join("\n"));
         }}
-      />
+      /></>
     ) : scope.kind === "audio" ? (
       <AudioTools
         scene={scene}
@@ -1441,7 +1496,8 @@ function Workspace({
         <button className={button} aria-expanded={library} onClick={() => setLibrary(!library)}>
           Resource Library
         </button>
-        <button className={button} aria-expanded={videoExport} onClick={() => setVideoExport(!videoExport)}>Export MP4</button>
+        <button className={button} aria-expanded={videoExport}
+          onClick={() => { setOpenedVideoExport(true); setVideoExport(!videoExport); }}>Export MP4</button>
         <button className={button} aria-expanded={subtitlesExport} onClick={() => setSubtitlesExport(!subtitlesExport)}>
           Export subtitles
         </button>
@@ -1542,7 +1598,7 @@ function Workspace({
           </button>
         </div>
       </div>
-      <div hidden={!videoExport}>
+      {openedVideoExport && <div hidden={!videoExport}><Suspense fallback={<AdminPlaceholder variant="editor" label="Loading MP4 export" />}>
         <VideoExport production={snapshot.production} sceneId={scene.id}
           locked={!videoExport || pending || !!tool || !!timelineDraft || !!mixDraft}
           onAssociate={async (sceneId, prerender) => {
@@ -1553,11 +1609,13 @@ function Workspace({
               throw new Error("The scene changed since export. Export it again before attaching a prerender.");
             if (!structural(updateScene(sceneId, { prerender }))) throw new Error("Finish pending Studio edits.");
           }} />
-      </div>
-      {subtitlesExport && <SubtitleExport production={snapshot.production} sceneId={scene.id} />}
+      </Suspense></div>}
+      {subtitlesExport && <Suspense fallback={<AdminPlaceholder variant="editor" label="Loading subtitle export" />}>
+        <SubtitleExport production={snapshot.production} sceneId={scene.id} />
+      </Suspense>}
       {library && (
         <div className="max-h-56 shrink-0 overflow-auto bg-surface">
-          <ResourceLibrary
+          <Suspense fallback={<AdminPlaceholder variant="list" label="Loading Resource Library" />}><ResourceLibrary
             references={p.resources}
             onInsert={(revision, placement) => {
               const result = insertLibraryResource(scene, revision, placement);
@@ -1567,7 +1625,7 @@ function Workspace({
             }}
             onUpdate={(id, revision, parameters) => structural(updateLibraryReference(id, revision, parameters))}
             onRemove={(id) => structural(removeLibraryReference(id))}
-          />
+          /></Suspense>
           {issue && <p role="alert" className="px-3 pb-2 text-xs text-red-500">{issue}</p>}
         </div>
       )}
@@ -1586,10 +1644,13 @@ function Workspace({
                   <button
                     className={button}
                     disabled={busy}
-                    onClick={() => restoreProduction(v.production)}
+                    onClick={() => { void manageVersion(v, false); }}
                   >
                     Restore
                   </button>
+                  {publishedRevision === v.id ? <span className="text-accent">Published</span> :
+                    !v.production && <button className={button} disabled={busy}
+                      onClick={() => { void manageVersion(v, true); }}>Publish version</button>}
                 </div>
               ))}
         </div>

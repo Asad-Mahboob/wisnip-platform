@@ -4,8 +4,7 @@ import type { AudioElement, ResourceReference } from "../../production/types";
 
 import { AudioBufferCache } from "./buffer-cache";
 
-export type ResolvedAudioResource = {
-  url: string;
+export type ResolvedAudioResource = ({ url: string } | { resolveUrl: (refresh?: boolean) => Promise<string> }) & {
   cacheKey: string;
   byteSize?: number;
   checksum?: string | null;
@@ -42,6 +41,8 @@ export type AudioSourceOptions = {
   renderProcedural?: ProceduralAudioRenderer;
   renderNarration?: NarrationAudioRenderer;
   cacheBytes?: number;
+  sharedAssetCache?: AudioBufferCache;
+  onState?: (state: string, detail?: string) => void;
 };
 
 export class AudioSourceManager {
@@ -60,6 +61,8 @@ export class AudioSourceManager {
   private readonly abortController = new AbortController();
 
   private disposed = false;
+  private readonly sharedAssetCache?: AudioBufferCache;
+  private readonly onState?: AudioSourceOptions["onState"];
 
   constructor(options: AudioSourceOptions) {
     this.context = options.context;
@@ -71,6 +74,8 @@ export class AudioSourceManager {
     this.renderNarration = options.renderNarration;
 
     this.cache = new AudioBufferCache(options.cacheBytes);
+    this.sharedAssetCache = options.sharedAssetCache;
+    this.onState = options.onState;
 
     for (const resource of options.resources) {
       this.resources.set(resource.id, resource);
@@ -104,27 +109,93 @@ export class AudioSourceManager {
       this.context.sampleRate,
     ]);
 
-    return this.cache.getOrLoad(key, async () => {
-      const response = await fetch(resource.url, {
-        signal: this.abortController.signal,
-      });
-
-      if (!response.ok) {
-        throw new Error(`Audio loading failed: ${response.status}`);
+    const load = async () => {
+      const transfer = new AbortController();
+      const cancel = () => transfer.abort(this.abortController.signal.reason);
+      this.assertAvailable();
+      this.abortController.signal.addEventListener("abort", cancel, { once: true });
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const checkTransfer = () => {
+        this.assertAvailable();
+        clearTimeout(timer);
+        timer = setTimeout(() => transfer.abort(new Error("Audio asset transfer stalled.")), 15_000);
+      };
+      let started: number;
+      let bytes: ArrayBuffer;
+      try {
+        const url = "url" in resource ? resource.url : await resource.resolveUrl();
+        this.assertAvailable();
+        started = performance.now();
+        checkTransfer();
+        const download = (url: string) => fetch(url, {
+          signal: transfer.signal, credentials: "omit", priority: this.onState ? "high" : "auto",
+        });
+        let response = await download(url);
+        if (this.onState && "resolveUrl" in resource && [401, 403].includes(response.status)) {
+          clearTimeout(timer);
+          await response.body?.cancel();
+          this.onState("url-refresh");
+          const renewed = await resource.resolveUrl(true);
+          started = performance.now();
+          checkTransfer();
+          response = await download(renewed);
+        }
+        if (!response.ok) throw new Error("Audio download failed (HTTP " + response.status + ").");
+        const headersAt = performance.now();
+        bytes = resource.byteSize === undefined ? await response.arrayBuffer()
+          : await readAssetResponse(response, resource.byteSize, 64 * 1024 * 1024, checkTransfer);
+        this.onState?.("transfer-timing", Math.round(headersAt - started) + " ms to headers, " +
+          Math.round(performance.now() - headersAt) + " ms reading body");
+      } finally {
+        clearTimeout(timer);
+        this.abortController.signal.removeEventListener("abort", cancel);
       }
+      this.onState?.("download", bytes.byteLength + " bytes in " + Math.round(performance.now() - started) + " ms");
 
-      const bytes = resource.byteSize === undefined ? await response.arrayBuffer()
-        : await readAssetResponse(response, resource.byteSize, 64 * 1024 * 1024, () => this.assertAvailable());
       if (resource.checksum && await calculateChecksum(bytes) !== resource.checksum.toLowerCase())
         throw new Error("The saved audio asset failed checksum verification.");
 
       this.assertAvailable();
 
-      const buffer = await this.context.decodeAudioData(bytes);
+      const decodeStart = performance.now();
+      let decodeTimer: ReturnType<typeof setTimeout> | undefined;
+      let buffer: AudioBuffer;
+      try {
+        const decoding = this.context.decodeAudioData(bytes);
+        buffer = this.onState ? await Promise.race([
+          decoding,
+          new Promise<never>((_, reject) => {
+            decodeTimer = setTimeout(() => reject(new Error("Audio decoding timed out.")), 10_000);
+          }),
+        ]) : await decoding;
+      } catch (error) {
+        throw new Error("Audio decoding failed.", { cause: error });
+      } finally {
+        clearTimeout(decodeTimer);
+      }
+      this.onState?.("decoded", Math.round(performance.now() - decodeStart) + " ms");
 
       this.assertAvailable();
 
       return buffer;
+    };
+    return this.cache.getOrLoad(key, async () => {
+      const shared = this.sharedAssetCache;
+      if (!shared) return load();
+      const cached = shared.get(key);
+      if (cached) { this.onState?.("cache-hit"); return cached; }
+      const loadForPlayback = () => load().catch(error => {
+        if (this.disposed) throw new DOMException("Audio preparation was cancelled.", "AbortError");
+        throw error;
+      });
+      try {
+        return await shared.getOrLoad(key, loadForPlayback);
+      } catch (error) {
+        // A nearby player can unmount while we are waiting for its transfer.
+        this.assertAvailable();
+        if (!(error instanceof DOMException) || error.name !== "AbortError") throw error;
+        return shared.getOrLoad(key, loadForPlayback);
+      }
     });
   }
 

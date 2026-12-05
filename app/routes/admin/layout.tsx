@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { data, Outlet, useLocation } from "react-router";
+import { data, Outlet, useLocation, useNavigation } from "react-router";
+import { AdminPlaceholder } from "../../components/admin/admin-loading";
 
 import type { Route } from "./+types/layout";
 
@@ -12,8 +13,8 @@ import {
 
 import { AdminHeader } from "../../components/admin/admin-header";
 
-export async function loader({ request }: Route.LoaderArgs) {
-  const { user, role, headers } = await requireAdmin(request);
+export async function loader({ request, context }: Route.LoaderArgs) {
+  const { user, role, headers } = await requireAdmin(request, context);
 
   return data(
     {
@@ -26,6 +27,16 @@ export async function loader({ request }: Route.LoaderArgs) {
 
 export default function AdminLayout({ loaderData }: Route.ComponentProps) {
   const location = useLocation();
+  const navigation = useNavigation();
+  const destination = navigation.state === "loading" && !navigation.formMethod ? navigation.location : undefined;
+  const changingPage = !!destination && destination.pathname !== location.pathname;
+  const [showPending, setShowPending] = useState(false);
+  useEffect(() => {
+    setShowPending(false);
+    if (!changingPage) return;
+    const timer = setTimeout(() => setShowPending(true), 150);
+    return () => clearTimeout(timer);
+  }, [changingPage, destination?.pathname]);
 
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -91,6 +102,11 @@ export default function AdminLayout({ loaderData }: Route.ComponentProps) {
 
   const management = currentPage !== undefined;
   const title = currentPage?.label || "Administration";
+  const pendingPath = destination?.pathname;
+  const pendingTitle = adminNavigation.flatMap(group => group.items).find(item => item.to === pendingPath)?.label;
+  const variant = pendingPath === "/admin" ? "dashboard" : pendingPath === "/admin/studio" ? "studio" :
+    pendingPath === "/admin/resources" ? "resources" : ["/admin/flow", "/admin/journeys", "/admin/editions", "/admin/subjects"].includes(pendingPath ?? "")
+      ? "cards" : "list";
 
   return (
     <div
@@ -127,7 +143,7 @@ export default function AdminLayout({ loaderData }: Route.ComponentProps) {
       {/* Main workspace */}
       <div className="flex min-w-0 flex-1 flex-col">
         <AdminHeader
-          title={title}
+          title={changingPage ? pendingTitle ?? title : title}
           management={management}
           email={loaderData.email}
           role={loaderData.role}
@@ -137,9 +153,13 @@ export default function AdminLayout({ loaderData }: Route.ComponentProps) {
 
         <main
           id="admin-workspace"
-          className="min-h-0 min-w-0 flex-1 overflow-auto"
+          className="relative min-h-0 min-w-0 flex-1 overflow-auto"
+          aria-busy={changingPage}
         >
-          <Outlet />
+          <div className={showPending && changingPage ? "invisible absolute inset-0" : "h-full"} inert={showPending && changingPage}>
+            <Outlet />
+          </div>
+          {showPending && changingPage && <AdminPlaceholder variant={variant} label={"Loading " + (pendingTitle ?? "administration")} />}
         </main>
       </div>
     </div>

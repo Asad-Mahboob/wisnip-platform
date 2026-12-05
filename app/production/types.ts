@@ -104,6 +104,7 @@ export type AudioElement = {
 export type SubtitleCue = {
   id: string;
   text: string;
+  libraryReferences?: { entryId: string; start: number; end: number }[];
 
   startFrame: number;
   durationInFrames: number;

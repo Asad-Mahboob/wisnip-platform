@@ -16,8 +16,8 @@ import type { RuntimeSnapshot } from "../../runtime";
 
 import { VisualPreview } from "../../runtime/visual/visual-preview";
 
-export async function loader({ request }: Route.LoaderArgs) {
-  const { headers } = await requireAdmin(request);
+export async function loader({ request, context }: Route.LoaderArgs) {
+  const { headers } = await requireAdmin(request, context);
 
   return data(null, { headers });
 }

@@ -189,11 +189,11 @@ export function AdminSidebar({ collapsed, onClose, management }: AdminSidebarPro
                     end={item.to === "/admin"}
                     onClick={onClose}
                     title={item.label}
-                    className={({ isActive }) =>
+                    className={({ isActive, isPending }) =>
                       `${baseClass} ${
-                        isActive
+                        isActive || isPending
                           ? "bg-accent/10 text-accent"
-                          : "text-muted hover:bg-soft hover:text-text"
+                          : "text-muted hover:bg-soft hover:text-text active:bg-accent/15 active:text-accent"
                       }`
                     }
                   >

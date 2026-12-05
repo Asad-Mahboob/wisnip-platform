@@ -1,6 +1,7 @@
 import { pageSize } from "./pagination";
 import { data, redirect } from "react-router";
 import { z } from "zod";
+import type { User } from "@supabase/supabase-js";
 import { parsePublication, type Publication } from "../catalogue/published.server";
 import { publicConfig, serverSupabase } from "../lib/supabase.server";
 
@@ -28,11 +29,27 @@ export function filters(url: URL) {
     subject: filterId("subject"), topic: filterId("topic") };
 }
 
-export async function publicSession(request: Request) {
+type PublicRequest = ReturnType<typeof serverSupabase> & { viewer: Promise<User | null> };
+const requests = new WeakMap<object, PublicRequest>();
+
+export function publicRequest(request: Request, context?: object) {
+  // React Router clones Request for each loader and shares its per-request context.
+  const key = context ?? request;
+  const existing = requests.get(key);
+  if (existing) return existing;
   if (!publicConfig().configured) return null;
   const session = serverSupabase(request);
-  const { data: { user } } = await session.supabase.auth.getUser();
-  return { ...session, user: user?.is_anonymous ? null : user };
+  const viewer = session.hasSessionCookie
+    ? session.supabase.auth.getUser().then(({ data: { user } }) => user?.is_anonymous ? null : user)
+    : Promise.resolve(null);
+  const result = { ...session, viewer };
+  requests.set(key, result);
+  return result;
+}
+
+export async function publicSession(request: Request, context?: object) {
+  const session = publicRequest(request, context);
+  return session && { ...session, user: await session.viewer };
 }
 
 export async function requireVisitor(request: Request) {

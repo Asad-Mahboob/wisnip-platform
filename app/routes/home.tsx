@@ -1,21 +1,25 @@
 import { editionPreview } from "../public/preview.server";
 import { lazy, Suspense } from "react";
-import { data, Link } from "react-router";
+import { Await, data, Link } from "react-router";
 import { catalogue, publicSession } from "../public/data.server";
 import { artwork } from "../public/links";
 import { Cards, Empty } from "../public/ui";
 import { usePlatform } from "./public/layout";
+import { CardsSkeleton } from "../public/skeleton";
+import type { Publication } from "../catalogue/published.server";
 import type { Route } from "./+types/home";
 
 const Player = lazy(() => import("../public/player"));
-export async function loader({ request }: Route.LoaderArgs) {
-  const session = await publicSession(request);
+export async function loader({ request, context }: Route.LoaderArgs) {
+  const session = await publicSession(request, context);
   if (!session) return { journeys: [], flows: [], library: [], watching: [], featured: null };
   const { supabase, user, headers } = session;
-  const [journeys, flows, library, history, editions] = await Promise.all([
+  const flows = catalogue(supabase, ["flow"], { limit: 4 });
+  const library = catalogue(supabase, ["library"], { limit: 4, latest: true });
+  void flows.catch(() => {});
+  void library.catch(() => {});
+  const [journeys, history, editions] = await Promise.all([
     catalogue(supabase, ["journey"], { limit: 5 }),
-    catalogue(supabase, ["flow"], { limit: 4 }),
-    catalogue(supabase, ["library"], { limit: 4, latest: true }),
     user ? supabase.from("wisnip_history").select("entry_id").eq("completed", false).order("updated_at", { ascending: false }).limit(8) : null,
     catalogue(supabase, ["edition"], { limit: 1 }),
   ]);
@@ -50,9 +54,13 @@ export default function Home({ loaderData }: Route.ComponentProps) {
         </div>
       </section>
       {watching.length > 0 && <section className="wp-shelf"><h2>Continue watching</h2><Cards entries={watching}/></section>}
-      {[[flows, "Featured Flows", "/flow"], [journeys, "Journeys", "/journeys"], [library, "From the Library", "/library"]].map(([entries, label, path]) =>
-        <section className="wp-shelf" key={String(path)}><header><h2>{String(label)}</h2><Link to={String(path)}>Browse</Link></header>
-          {Array.isArray(entries) && entries.length ? <Cards entries={entries}/> : <Empty>No published entries yet.</Empty>}
+      {([[flows, "Featured Flows", "/flow"], [journeys, "Journeys", "/journeys"], [library, "From the Library", "/library"]] as const).map(([entries, label, path]) =>
+        <section className="wp-shelf" key={path}><header><h2>{label}</h2><Link to={path}>Browse</Link></header>
+          <Suspense fallback={<CardsSkeleton label={"Loading " + label}/>}>
+            <Await resolve={entries} errorElement={<p role="alert">This shelf is unavailable.</p>}>
+              {(items: Publication[]) => items.length ? <Cards entries={items}/> : <Empty>No published entries yet.</Empty>}
+            </Await>
+          </Suspense>
         </section>)}
     </div>
   </div>;

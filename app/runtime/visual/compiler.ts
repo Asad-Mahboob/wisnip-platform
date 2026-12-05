@@ -15,6 +15,9 @@ export type CompilationResult =
 const compilationCache = new Map<string, CompilationResult>();
 
 const MAX_CACHE_ENTRIES = 128;
+const MAX_CACHE_CHARACTERS = 4 * 1024 * 1024;
+const weights = new Map<string, number>();
+let cachedCharacters = 0;
 
 export function compileVisual(module: CodeModule): CompilationResult {
   const key = `${module.language}:${module.source}`;
@@ -22,6 +25,8 @@ export function compileVisual(module: CodeModule): CompilationResult {
   const cached = compilationCache.get(key);
 
   if (cached) {
+    compilationCache.delete(key);
+    compilationCache.set(key, cached);
     return cached;
   }
 
@@ -71,19 +76,25 @@ export function compileVisual(module: CodeModule): CompilationResult {
           code: result.outputText,
         };
 
-  if (compilationCache.size >= MAX_CACHE_ENTRIES) {
-    const oldest = compilationCache.keys().next().value;
-
-    if (oldest !== undefined) {
+  const weight = key.length + (compiled.success ? compiled.code.length :
+    compiled.errors.reduce((sum, message) => sum + message.length, 0));
+  if (weight <= MAX_CACHE_CHARACTERS) {
+    while (compilationCache.size >= MAX_CACHE_ENTRIES || cachedCharacters + weight > MAX_CACHE_CHARACTERS) {
+      const oldest = compilationCache.keys().next().value!;
+      cachedCharacters -= weights.get(oldest)!;
+      weights.delete(oldest);
       compilationCache.delete(oldest);
     }
+    compilationCache.set(key, compiled);
+    weights.set(key, weight);
+    cachedCharacters += weight;
   }
-
-  compilationCache.set(key, compiled);
 
   return compiled;
 }
 
 export function clearCompilationCache(): void {
   compilationCache.clear();
+  weights.clear();
+  cachedCharacters = 0;
 }

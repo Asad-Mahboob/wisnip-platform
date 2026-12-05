@@ -3,8 +3,8 @@ import { catalogue, privatePage, publicSession } from "../../public/data.server"
 import { Cards, Empty, Heading } from "../../public/ui";
 import type { Route } from "./+types/profile";
 
-export async function loader({ request }: Route.LoaderArgs) {
-  const session = await publicSession(request);
+export async function loader({ request, context }: Route.LoaderArgs) {
+  const session = await publicSession(request, context);
   if (!session?.user) return privatePage(request);
   const { user, supabase, headers } = session;
   const [profile, saves, history, activity] = await Promise.all([

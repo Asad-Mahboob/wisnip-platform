@@ -1,11 +1,12 @@
 import { data, Form, Link, useFetcher } from "react-router";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { privatePage, publicSession } from "../../public/data.server";
 import { Heading } from "../../public/ui";
 import type { Route } from "./+types/settings";
+import { usePlatform } from "./layout";
 
-export async function loader({ request }: Route.LoaderArgs) {
-  const session = await publicSession(request);
+export async function loader({ request, context }: Route.LoaderArgs) {
+  const session = await publicSession(request, context);
   if (!session?.user) return privatePage(request);
   const { supabase, user, headers } = session;
   const { data: profile, error } = await supabase.from("wisnip_profiles").select("settings").eq("user_id", user.id).maybeSingle();
@@ -16,6 +17,14 @@ const languages = [["", "Production default"], ["en", "English"], ["hi", "Hindi"
 export default function Settings({ loaderData }: Route.ComponentProps) {
   const { settings, email } = loaderData;
   const save = useFetcher<{ error?: string; ok?: boolean }>();
+  const { muted, setMuted } = usePlatform();
+  const pendingAudio = useRef<boolean | undefined>(undefined);
+  useEffect(() => {
+    if (save.state === "idle" && save.data && pendingAudio.current !== undefined) {
+      if (save.data.ok) setMuted(!pendingAudio.current);
+      pendingAudio.current = undefined;
+    }
+  }, [save.state, save.data, setMuted]);
   const appearance = settings.appearance ?? "system";
   useEffect(() => {
     const query = matchMedia("(prefers-color-scheme: dark)");
@@ -29,14 +38,16 @@ export default function Settings({ loaderData }: Route.ComponentProps) {
     <Heading title="Settings"><Link to="/profile">Profile</Link></Heading>
     <h2>Account and security</h2><p>{email}</p><p>Manage Google sign-in and account security in your Google account.</p>
     <a href="https://myaccount.google.com/security" target="_blank" rel="noreferrer">Google Account security</a>
-    <save.Form method="post" action="/public-action" className="wp-form">
+    <save.Form method="post" action="/public-action" className="wp-form" onSubmit={event => {
+      pendingAudio.current = new FormData(event.currentTarget).has("audio");
+    }}>
       <input type="hidden" name="intent" value="settings"/>
       <h2>Appearance</h2>
       <label>Theme<select name="appearance" defaultValue={appearance}>
         <option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option>
       </select></label>
       <h2>Playback</h2>
-      <label className="wp-check"><input name="audio" type="checkbox" defaultChecked={settings.audio === true}/> Enable audio by default</label>
+      <label className="wp-check"><input name="audio" type="checkbox" defaultChecked={!muted}/> Enable audio by default</label>
       <label>Narration language<select name="narration" defaultValue={settings.narration ?? ""}>{languages.map(([code, label]) =>
         <option key={code} value={code}>{label}</option>)}</select></label>
       <label>Subtitle language<select name="subtitles" defaultValue={settings.subtitles ?? "off"}><option value="off">Off</option>

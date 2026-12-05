@@ -13,6 +13,8 @@ export class StudioDocument {
   private production: Production;
   private draft: string;
   private saved: string;
+  private canonical: string;
+  private readonly sceneText = new WeakMap<Production["scenes"][number], string>();
   private past: Production[] = [];
   private future: Production[] = [];
   private issues: ValidationIssue[] = [];
@@ -23,10 +25,10 @@ export class StudioDocument {
     const result = validateProduction(input);
     if (!result.success) throw new Error(result.issues.map(i=>`${i.path}: ${i.message}`).join('\n'));
     this.production = structuredClone(result.production);
-    this.draft = this.saved = serialize(this.production);
+    this.canonical = this.draft = this.saved = serialize(this.production);
   }
   getSnapshot(): StudioSnapshot {
-    const canonical = serialize(this.production);
+    const canonical = this.canonical;
     return {production:structuredClone(this.production), draft:this.draft, pending:this.draft!==canonical,
       dirty:canonical!==this.saved || this.draft!==canonical, canUndo:this.past.length>0,
       canRedo:this.future.length>0, revision:this.revision, issues:structuredClone(this.issues)};
@@ -39,7 +41,7 @@ export class StudioDocument {
     this.issues=structuredClone(result.issues); this.notify(); return result;
   }
   setDraft(source: string) { this.draft=source; this.issues=[]; this.notify(); }
-  discardDraft() { this.draft=serialize(this.production); this.issues=[]; this.notify(); }
+  discardDraft() { this.draft=this.canonical; this.issues=[]; this.notify(); }
   validateDraft(): EditResult {
     const result=parseProduction(this.draft);
     if (!result.success) return this.reject(result);
@@ -51,7 +53,7 @@ export class StudioDocument {
     return this.commit(result.production);
   }
   edit(command: (draft: Production) => void): EditResult {
-    if (this.draft!==serialize(this.production)) return this.reject({success:false,issues:[{path:'',message:'Apply or discard pending JSON edits first.'}]});
+    if (this.draft!==this.canonical) return this.reject({success:false,issues:[{path:'',message:'Apply or discard pending JSON edits first.'}]});
     const candidate=structuredClone(this.production);
     try { command(candidate); } catch(error) { const result=failure(error instanceof Error?error.message:String(error)); if(!result.success) return this.reject(result); return result; }
     const result=validateProduction(candidate);
@@ -60,23 +62,36 @@ export class StudioDocument {
   }
   private commit(next: Production): EditResult {
     if(next.id!==this.production.id) return this.reject({success:false,issues:[{path:'id',message:'Production identity cannot change within an editing session.'}]});
-    if(serialize(next)!==serialize(this.production)) {
+    const text = serialize(next);
+    if(text!==this.canonical) {
+      const previous = new Map(this.production.scenes.map(scene => [scene.id, scene]));
+      const copy = structuredClone(next);
+      copy.scenes = copy.scenes.map(scene => {
+        const prior = previous.get(scene.id);
+        if (!prior) return scene;
+        const source = JSON.stringify(scene);
+        const oldSource = this.sceneText.get(prior) ?? JSON.stringify(prior);
+        this.sceneText.set(prior, oldSource);
+        if (source === oldSource) return prior;
+        this.sceneText.set(scene, source);
+        return scene;
+      });
       this.past.push(this.production); if(this.past.length>this.capacity) this.past.shift();
-      this.future=[]; this.production=structuredClone(next); this.revision++;
+      this.future=[]; this.production=copy; this.canonical=text; this.revision++;
     }
-    this.draft=serialize(this.production); this.issues=[]; this.notify(); return {success:true};
+    this.draft=this.canonical; this.issues=[]; this.notify(); return {success:true};
   }
   undo(): boolean {
-    if(this.draft!==serialize(this.production)||!this.past.length) return false;
+    if(this.draft!==this.canonical||!this.past.length) return false;
     this.future.push(this.production); this.production=this.past.pop()!; this.changed(); return true;
   }
   redo(): boolean {
-    if(this.draft!==serialize(this.production)||!this.future.length) return false;
+    if(this.draft!==this.canonical||!this.future.length) return false;
     this.past.push(this.production); this.production=this.future.pop()!; this.changed(); return true;
   }
-  private changed() { this.revision++; this.draft=serialize(this.production); this.issues=[]; this.notify(); }
+  private changed() { this.revision++; this.canonical=this.draft=serialize(this.production); this.issues=[]; this.notify(); }
   markSaved(revision: number): boolean {
-    if(revision!==this.revision || this.draft!==serialize(this.production)) return false;
-    this.saved=serialize(this.production); this.notify(); return true;
+    if(revision!==this.revision || this.draft!==this.canonical) return false;
+    this.saved=this.canonical; this.notify(); return true;
   }
 }

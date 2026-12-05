@@ -2,21 +2,38 @@ import { adminPage, adminSurface, PageHeading, Status } from "../../components/a
 import { data, Link } from "react-router";
 import type { Route } from "./+types/index";
 import { requireAdmin } from "../../lib/admin.server";
-import { readCatalogue, draftError } from "../../catalogue/store.server";
+import { draftError } from "../../catalogue/store.server";
 import { managementDate } from "../../components/admin/catalogue-listing";
-import { sectionFor, type Entry } from "../../catalogue/model";
+import { sectionFor, type Kind } from "../../catalogue/model";
 
-export async function loader({ request }: Route.LoaderArgs) {
-  const { supabase, headers } = await requireAdmin(request);
+type DashboardEntry = {
+  id: string; kind: Kind; parent_id: string | null; published_id: string | null; updated_at: string;
+  title: string; release_at: string | null; starts_at: string | null; active: string | null;
+};
+
+async function dashboardEntries(db: Awaited<ReturnType<typeof requireAdmin>>["supabase"]) {
+  const entries: DashboardEntry[] = [];
+  for (let offset = 0; ; offset += 500) {
+    const { data, error } = await db.from("catalogue_entries")
+      .select("id,kind,parent_id,published_id,updated_at,title:draft->>title,release_at:draft->>releaseAt,starts_at:draft->>startsAt,active:draft->>active")
+      .is("archived_at", null).order("id").range(offset, offset + 499);
+    if (error) throw error;
+    entries.push(...data as DashboardEntry[]);
+    if (data.length < 500) return entries;
+  }
+}
+
+export async function loader({ request, context }: Route.LoaderArgs) {
+  const { supabase, headers } = await requireAdmin(request, context);
   const [catalogue, productions, resources, activity, recentProductions, recentResources] = await Promise.allSettled([
-    readCatalogue(supabase),
+    dashboardEntries(supabase),
     supabase.from("productions").select("id", { count: "exact", head: true }).is("archived_at", null),
     supabase.from("resources").select("id", { count: "exact", head: true }).is("archived_at", null),
     supabase.from("catalogue_publications").select("entry_id,created_at").order("created_at", { ascending: false }).limit(8),
     supabase.from("productions").select("id,title,updated_at").is("archived_at", null).order("updated_at", { ascending: false }).limit(5),
     supabase.from("resource_revisions").select("resource_id,created_at,name:document->>name").order("created_at", { ascending: false }).limit(15),
   ]);
-  const entries = catalogue.status === "fulfilled" ? catalogue.value.filter((entry) => !entry.archived_at) : [];
+  const entries = catalogue.status === "fulfilled" ? catalogue.value : [];
   const catalogueError = catalogue.status === "rejected" ? draftError(catalogue.reason) : null;
   const count = (result: typeof productions) =>
     result.status === "fulfilled" && !result.value.error ? result.value.count ?? 0 : null;
@@ -28,7 +45,7 @@ export async function loader({ request }: Route.LoaderArgs) {
 
 export default function AdminDashboard({ loaderData }: Route.ComponentProps) {
   const { entries, catalogueError, productions, resources } = loaderData;
-  const count = (kind: Entry["kind"]) => catalogueError ? null : entries.filter((row) => row.kind === kind).length;
+  const count = (kind: Kind) => catalogueError ? null : entries.filter((row) => row.kind === kind).length;
   const cards = [
     ["Subjects", "/admin/subjects", count("subject")],
     ["Topics", "/admin/topics", count("topic")],
@@ -40,17 +57,15 @@ export default function AdminDashboard({ loaderData }: Route.ComponentProps) {
   const content = entries.filter((row) => ["flow", "journey", "journey-item", "library"].includes(row.kind));
   const latest = [...entries].sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, 8);
   const upcoming = entries.flatMap((entry) => {
-    const draft = entry.draft;
-    const start = entry.kind === "journey" && "releaseAt" in draft ? draft.releaseAt
-      : "startsAt" in draft && draft.active ? draft.startsAt : null;
+    const start = entry.kind === "journey" ? entry.release_at : entry.active === "true" ? entry.starts_at : null;
     return start && Date.parse(start) > Date.now() ? [{ entry, start }] : [];
   }).sort((a, b) => a.start.localeCompare(b.start)).slice(0, 6);
-  const entryLink = (entry: Entry) => "/admin/" + sectionFor(entry.kind) +
+  const entryLink = (entry: DashboardEntry) => "/admin/" + sectionFor(entry.kind) +
     (entry.kind === "journey-item" ? "?id=" + entry.parent_id + "&item=" + entry.id : "?id=" + entry.id);
   const byId = new Map(entries.map((entry) => [entry.id, entry]));
   const publications = loaderData.publishing?.flatMap((event) => {
     const entry = byId.get(event.entry_id);
-    return entry ? [{ key: event.entry_id + event.created_at, name: entry.draft.title, date: event.created_at, to: entryLink(entry) }] : [];
+    return entry ? [{ key: event.entry_id + event.created_at, name: entry.title, date: event.created_at, to: entryLink(entry) }] : [];
   });
   const resourceRows = loaderData.recentResources && [...new Map([...loaderData.recentResources].reverse()
     .map((row) => [row.resource_id, row])).values()].sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 5);
@@ -70,7 +85,7 @@ export default function AdminDashboard({ loaderData }: Route.ComponentProps) {
     </div>
     <div className="grid gap-4 lg:grid-cols-2">
       <Activity title="Upcoming releases and editions" rows={catalogueError ? null : upcoming.map(({ entry, start }) =>
-        ({ key: entry.id, name: entry.draft.title, date: start, to: entryLink(entry) }))} empty="No upcoming releases or editions." />
+        ({ key: entry.id, name: entry.title, date: start, to: entryLink(entry) }))} empty="No upcoming releases or editions." />
       <Activity title="Recent publishing" rows={publications ?? null} empty="Published snapshots appear here." />
       <Activity title="Recent productions" rows={loaderData.recentProductions?.map((row) =>
         ({ key: row.id, name: row.title, date: row.updated_at, to: "/admin/studio?id=" + row.id })) ?? null} empty="No productions yet." />
@@ -83,7 +98,7 @@ export default function AdminDashboard({ loaderData }: Route.ComponentProps) {
         {latest.map((entry) => {
           const query = entry.kind === "journey-item" ? `id=${entry.parent_id}&item=${entry.id}` : `id=${entry.id}`;
           return <li key={entry.id} className="flex flex-wrap justify-between gap-2 border-t border-border pt-2 text-sm">
-            <Link className="text-accent" to={`/admin/${sectionFor(entry.kind)}?${query}`}>{entry.draft.title}</Link>
+            <Link className="text-accent" to={`/admin/${sectionFor(entry.kind)}?${query}`}>{entry.title}</Link>
             <time dateTime={entry.updated_at} className="text-muted">{new Date(entry.updated_at).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" })}</time>
           </li>;
         })}

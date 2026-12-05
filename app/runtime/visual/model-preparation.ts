@@ -48,7 +48,8 @@ export async function prepareVisualModels(
   const visited = new Set<string>();
   let bytes = 0;
 
-  async function visit(entry: ResolvedResource): Promise<void> {
+  const binaries: Resource[] = [];
+  function visit(entry: ResolvedResource): void {
     signal?.throwIfAborted();
     const { resource } = entry;
     const id = visualAssetIdentity(resource);
@@ -57,25 +58,36 @@ export async function prepareVisualModels(
     if (isVisualBinary(resource) && resource.source.type === "asset") {
       bytes += resource.source.byteSize;
       if (bytes > 192 * 1024 * 1024) throw new Error("The production exceeds the visual asset memory limit.");
-      const loaded = await loader.loadResource(resource);
-      signal?.throwIfAborted();
-      aliases[id] = id;
-      if (resource.source.mimeType === "model/gltf-binary") {
-        models.set(id, { id, buffer: loaded.buffer });
-        if (resource.modelOverrides) overrides[id] = resource.modelOverrides;
-      } else {
-        assets.set(id, { id, buffer: loaded.buffer, mimeType: loaded.mimeType });
-      }
+      binaries.push(resource);
     }
-    for (const dependency of Object.values(entry.dependencies)) await visit(dependency);
+    for (const dependency of Object.values(entry.dependencies)) visit(dependency);
   }
   for (const entry of resources.getAll()) {
-    await visit(entry.resolved);
+    visit(entry.resolved);
     const resource = entry.resolved.resource;
     if (!isVisualBinary(resource)) continue;
     aliases[entry.reference.id] = visualAssetIdentity(resource);
     if (resource.modelOverrides) overrides[entry.reference.id] = resource.modelOverrides;
   }
+  const batchSize = 3;
+  for (let offset = 0; offset < binaries.length; offset += batchSize) {
+    signal?.throwIfAborted();
+    const batch = binaries.slice(offset, offset + batchSize);
+    const downloads = await Promise.all(batch.map(resource => loader.loadResource(resource)));
+    signal?.throwIfAborted();
+    batch.forEach((resource, index) => {
+      const id = visualAssetIdentity(resource);
+      const loaded = downloads[index];
+      aliases[id] = id;
+      if (loaded.mimeType === "model/gltf-binary") {
+        models.set(id, { id, buffer: loaded.buffer });
+        if (resource.modelOverrides) overrides[id] = resource.modelOverrides;
+      } else {
+        assets.set(id, { id, buffer: loaded.buffer, mimeType: loaded.mimeType });
+      }
+    });
+  }
+
   return {
     models: [...models.values()], aliases,
     ...(assets.size ? { assets: [...assets.values()] } : {}),

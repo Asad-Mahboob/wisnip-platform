@@ -111,37 +111,24 @@ export async function prepareResources(
 
   report(0, null);
 
-  for (const reference of references) {
+  const batchSize = 4;
+  for (let index = 0; index < total; index += batchSize) {
     assertAvailable();
-
-    report(prepared.length, reference.id);
-
-    const resolved = await registry.resolve({
-      resourceId: reference.resourceId,
-
-      revisionId: reference.revisionId,
-    });
-
-    assertAvailable();
-
-    const parameters = resolveResourceParameters(
-      resolved.resource,
-      reference.parameters,
-    );
-
-    prepared.push({
-      reference: structuredClone(reference),
-
-      resolved,
-
-      parameters,
-    });
-
-    report(prepared.length, reference.id);
+    let completed = prepared.length;
+    const batch = await Promise.all(references.slice(index, index + batchSize).map(async reference => {
+      const resolved = await registry.resolve({
+        resourceId: reference.resourceId,
+        revisionId: reference.revisionId,
+      });
+      assertAvailable();
+      const parameters = resolveResourceParameters(resolved.resource, reference.parameters);
+      report(++completed, reference.id);
+      return { reference, resolved, parameters };
+    }));
+    prepared.push(...batch);
   }
 
   assertAvailable();
-
   report(total, null);
 
   return new PreparedResources(prepared);

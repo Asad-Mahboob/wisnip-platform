@@ -13,6 +13,19 @@ import { MasterClock, ProductionRuntime } from "../app/runtime";
 
 import type { ClockDriver } from "../app/runtime";
 
+it("accepts authored subtitle references and rejects invalid text ranges", () => {
+  const production = createProduction();
+  const entryId = "10000000-0000-4000-8000-000000000001";
+  const cue = { id: "cue", text: "Wave and wave", startFrame: 0, durationInFrames: 30,
+    libraryReferences: [{ entryId, start: 0, end: 4 }] };
+  production.scenes[0].subtitles = [{ id: "track", language: "en", label: "English", style: {}, cues: [cue] }];
+  expect(validateProduction(production).success).toBe(true);
+  cue.libraryReferences.push({ entryId, start: 2, end: 8 });
+  expect(validateProduction(production).success).toBe(false);
+  delete (production.scenes[0].subtitles[0].cues[0]).libraryReferences;
+  expect(validateProduction(production).success).toBe(true);
+});
+
 function createTestDriver() {
   let time = 0;
   let nextId = 1;

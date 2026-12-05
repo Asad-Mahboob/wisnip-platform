@@ -6,6 +6,11 @@ export function subtitleStyle(style:JsonObject):CSSProperties {
  const s=(key:string,fallback:string)=>typeof style[key]==='string'?style[key] as string:fallback;
  return {fontFamily:s('fontFamily','sans-serif'),fontSize:`${n('fontSize',32,12,100)/7.2}cqh`,color:s('color','#ffffff'),backgroundColor:s('background','#000000'),opacity:n('opacity',1,0,1),fontWeight:n('fontWeight',500,100,900),padding:'0.3em 0.5em',borderRadius:'0.2em',whiteSpace:'pre-wrap'};
 }
+export function SubtitleLibraryHelp() {
+ return <p className="px-3 pt-3 text-xs text-muted">In the Scoped Code Editor, add <code>libraryReferences</code> to a cue. Use objects with
+  <code> entryId</code>, <code>start</code> and <code>end</code>. Copy the published Library ID from its editor and use
+  zero-based text offsets with the end excluded.</p>;
+}
 export function SubtitleDesigner({track,locked,dirty,onPatch,onSave,onDiscard}:{track:SubtitleTrack;locked:boolean;dirty:boolean;onPatch:(patch:Partial<SubtitleTrack>)=>void;onSave:()=>void;onDiscard:()=>void}){
  const style=track.style;
  const set=(key:string,value:string|number)=>onPatch({style:{...style,[key]:value}});

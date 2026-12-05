@@ -70,6 +70,7 @@ export class VisualTransport {
     modules: VisualModuleRegistration[],
 
     registrations: VisualModuleRegistration[],
+    additions: string[],
   ): void {
     for (const module of modules) {
       const signature = JSON.stringify([module.code, module.imports ?? {}]);
@@ -92,6 +93,7 @@ export class VisualTransport {
         signature,
       );
 
+      additions.push(module.id);
       registrations.push(module);
 
       this.metrics.registeredModules++;
@@ -104,6 +106,8 @@ export class VisualTransport {
     registrations: VisualModuleRegistration[],
 
     imports: Record<string, string>,
+    importSignature: string,
+    additions: string[],
   ): RegisteredVisual {
     let moduleId: string | null = null;
 
@@ -116,7 +120,7 @@ export class VisualTransport {
 
       moduleId = visual.resourceModuleId;
     } else if (visual.code) {
-      const signature = JSON.stringify([visual.code, imports]);
+      const signature = importSignature + "\0" + visual.code;
 
       const existing = this.modules.get(signature);
 
@@ -131,6 +135,7 @@ export class VisualTransport {
           moduleId,
         );
 
+        additions.push(signature);
         registrations.push({
           id: moduleId,
 
@@ -159,6 +164,8 @@ export class VisualTransport {
           registrations,
 
           imports,
+          importSignature,
+          additions,
         ),
       ),
     };
@@ -189,9 +196,10 @@ export class VisualTransport {
 
     const registrations: VisualModuleRegistration[] = [];
 
-    const previousModules = new Map(this.modules);
-
-    const previousResources = new Map(this.resourceModules);
+    const addedModules: string[] = [];
+    const addedResources: string[] = [];
+    const imports = request.imports ?? {};
+    const importSignature = JSON.stringify(imports);
 
     const previousCount = this.metrics.registeredModules;
 
@@ -200,8 +208,8 @@ export class VisualTransport {
     try {
       this.registerResources(
         request.modules ?? [],
-
         registrations,
+        addedResources,
       );
 
       visuals = request.visuals.map((visual) =>
@@ -210,7 +218,9 @@ export class VisualTransport {
 
           registrations,
 
-          request.imports ?? {},
+          imports,
+          importSignature,
+          addedModules,
         ),
       );
 
@@ -222,9 +232,8 @@ export class VisualTransport {
         });
       }
     } catch (error) {
-      this.modules = previousModules;
-
-      this.resourceModules = previousResources;
+      for (const id of addedModules) this.modules.delete(id);
+      for (const id of addedResources) this.resourceModules.delete(id);
 
       this.metrics.registeredModules = previousCount;
 

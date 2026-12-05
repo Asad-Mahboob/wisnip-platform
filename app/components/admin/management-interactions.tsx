@@ -72,10 +72,10 @@ export function SearchCombobox({ label, name, options, value, onSelect, required
     </div>
     <ul id={id + "-list"} role="listbox" aria-label={label} hidden={!open}
       className="absolute z-20 mt-1 max-h-56 w-full overflow-auto rounded-lg border border-border bg-surface p-1 shadow-lg">
-      {matches.map(([key, text], index) => <li key={key} id={id + "-" + index} role="option" aria-selected={key === value}
+      {open && matches.map(([key, text], index) => <li key={key} id={id + "-" + index} role="option" aria-selected={key === value}
         className={"cursor-pointer rounded px-3 py-2 text-sm hover:bg-soft " + (active === index ? "bg-soft" : "")}
         onMouseDown={(event) => event.preventDefault()} onClick={() => select(key)}>{text}</li>)}
-      {!matches.length && <li className="px-3 py-2 text-sm text-muted">No matching options</li>}
+      {open && !matches.length && <li className="px-3 py-2 text-sm text-muted">No matching options</li>}
     </ul>
   </div>;
 }

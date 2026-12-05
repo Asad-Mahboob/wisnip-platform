@@ -112,10 +112,23 @@ const audioElement = z.strictObject({
 const subtitleCue = z.strictObject({
   id,
   text: z.string(),
+  libraryReferences: z.array(z.strictObject({
+    entryId: z.uuid(),
+    start: z.int().nonnegative(),
+    end: z.int().positive(),
+  })).max(24).optional(),
 
   startFrame: frame,
   durationInFrames: duration,
-});
+}).refine(cue => {
+  let end = 0;
+  for (const reference of cue.libraryReferences ?? []) {
+    if (reference.start < end || reference.end <= reference.start || reference.end > cue.text.length ||
+      !cue.text.slice(reference.start, reference.end).trim()) return false;
+    end = reference.end;
+  }
+  return true;
+}, { path: ["libraryReferences"], message: "Use ordered, non-overlapping ranges within the subtitle text." });
 
 const subtitleTrack = z.strictObject({
   id,

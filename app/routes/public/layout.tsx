@@ -1,17 +1,18 @@
-import logo from "../../public/wisnip-logo.png";
-import { Skeleton } from "../../public/skeleton";
+import logo from "../../public/wisnip-logo.webp";
+import { PublicPageSkeleton, Skeleton } from "../../public/skeleton";
 import { editionPreview } from "../../public/preview.server";
 import { data, Link, NavLink, Outlet, useLocation, useNavigation, useRouteError } from "react-router";
+import type { ShouldRevalidateFunctionArgs } from "react-router";
 import { CircleUserRound, Clapperboard, House, LibraryBig, MessagesSquare, Search, Settings, Waves } from "lucide-react";
-import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import type { Route } from "./+types/layout";
-import { catalogue, publicSession } from "../../public/data.server";
+import { catalogue, publicRequest } from "../../public/data.server";
 import { editionStyle } from "../../public/theme";
 import type { Publication } from "../../catalogue/published.server";
 import "@fontsource-variable/inter";
 import "../../public/platform.css";
 
-export function links() { return [{ rel: "icon", type: "image/png", href: logo }]; }
+export function links() { return [{ rel: "icon", type: "image/webp", href: logo }]; }
 export function meta() { return [{ title: "Wisnip" }]; }
 export function headers({ loaderHeaders }: { loaderHeaders: Headers }) {
   const headers = new Headers(loaderHeaders);
@@ -19,20 +20,32 @@ export function headers({ loaderHeaders }: { loaderHeaders: Headers }) {
   return headers;
 }
 
-export async function loader({ request }: Route.LoaderArgs) {
-  const session = await publicSession(request);
+export async function loader({ request, context }: Route.LoaderArgs) {
+  const session = publicRequest(request, context);
   if (!session) return { edition: null, user: null, preferences: null, previewTheme: undefined, preview: false };
   const params = new URL(request.url).searchParams;
   const preview = params.get("editionPreview");
   const previewTheme = preview && params.get("previewTheme") === "dark" ? "dark" : preview ? "light" : undefined;
-  const [editions, profile] = await Promise.all([
-    catalogue(session.supabase, ["edition"], { limit: 1 }),
-    session.user ? session.supabase.from("wisnip_profiles").select("settings").eq("user_id", session.user.id).maybeSingle() : null,
+  const [edition, viewer] = await Promise.all([
+    preview ? editionPreview(request, preview) : catalogue(session.supabase, ["edition"], { limit: 1 }).then(rows => rows[0] ?? null),
+    session.viewer.then(async user => ({
+      user,
+      profile: user ? await session.supabase.from("wisnip_profiles").select("settings").eq("user_id", user.id).maybeSingle() : null,
+    })),
   ]);
-  return data({ edition: preview ? await editionPreview(request, preview) : editions[0] ?? null, previewTheme, preview: !!preview,
-    user: session.user ? { id: session.user.id, name: session.user.user_metadata.full_name || session.user.email || "Account" } : null,
+  const { user, profile } = viewer;
+  return data({ edition, previewTheme, preview: !!preview,
+    user: user ? { id: user.id, name: user.user_metadata.full_name || user.email || "Account" } : null,
     preferences: profile?.data?.settings ?? null,
   }, { headers: session.headers });
+}
+
+export function shouldRevalidate({ currentUrl, nextUrl, formMethod, defaultShouldRevalidate }: ShouldRevalidateFunctionArgs) {
+  const flowFilterChange = !formMethod && currentUrl.pathname === "/flow" && nextUrl.pathname === "/flow" &&
+    currentUrl.search !== nextUrl.search;
+  if (flowFilterChange && ["editionPreview", "previewTheme", "oauth-return"].every(key =>
+    currentUrl.searchParams.get(key) === nextUrl.searchParams.get(key))) return false;
+  return defaultShouldRevalidate;
 }
 
 type Overlay = { type: "auth"; reason: string } | { type: "library"; id: string } | { type: "panel"; title: string; body: ReactNode };
@@ -94,22 +107,32 @@ function Definition({ id, open }: { id: string; open: Platform["open"] }) {
   </article>;
 }
 
+function browserPreference(key: string, value?: string) {
+  try {
+    if (value !== undefined) localStorage.setItem(key, value);
+    else return localStorage.getItem(key);
+  } catch {
+    // Playback and theme still work when the browser blocks storage.
+  }
+  return null;
+}
+
 export default function PlatformLayout({ loaderData }: Route.ComponentProps) {
   const { edition, user, preferences, preview, previewTheme } = loaderData;
   const location = useLocation();
   const [overlay, setOverlay] = useState<Overlay | null>(null);
-  const [muted, setMuted] = useState(true);
+  const [muted, setMuted] = useState(preferences?.audio === false);
   useEffect(() => {
-    const saved = localStorage.getItem("wisnip-muted");
-    setMuted(preferences?.audio !== undefined ? !preferences.audio : saved !== "false");
+    const saved = browserPreference("wisnip-muted");
+    setMuted(saved === null ? preferences?.audio === false : saved === "true");
   }, [preferences?.audio]);
   useEffect(() => {
     const media = matchMedia("(prefers-color-scheme: dark)");
     const apply = () => {
-      const appearance = preferences?.appearance ?? localStorage.getItem("wisnip-theme");
+      const appearance = preferences?.appearance ?? browserPreference("wisnip-theme");
       document.documentElement.dataset.theme = appearance === "light" || appearance === "dark" ? appearance :
         media.matches ? "dark" : "light";
-      if (preferences?.appearance) localStorage.setItem("wisnip-theme", preferences.appearance);
+      if (preferences?.appearance) browserPreference("wisnip-theme", preferences.appearance);
     };
     apply(); media.addEventListener("change", apply);
     return () => media.removeEventListener("change", apply);
@@ -123,22 +146,34 @@ export default function PlatformLayout({ loaderData }: Route.ComponentProps) {
     }
   }, [location.pathname, location.search, user]);
   const navigation = useNavigation();
-  const enteringFlow = navigation.location?.pathname === "/flow" && location.pathname !== "/flow";
-  const [showFlowSkeleton, setShowFlowSkeleton] = useState(false);
+  const pendingLocation = navigation.location;
+  const changingPage = pendingLocation && (pendingLocation.pathname !== location.pathname ||
+    (pendingLocation.search !== location.search && /^\/(journeys|clusters)(\/|$)/.test(location.pathname)));
+  const destination = navigation.state === "loading" && (!navigation.formMethod || navigation.formMethod === "GET") &&
+    changingPage ? pendingLocation : undefined;
+  const requestedLink = useRef<HTMLAnchorElement>(null);
   useEffect(() => {
-    if (!enteringFlow) { setShowFlowSkeleton(false); return; }
-    const id = setTimeout(() => setShowFlowSkeleton(true), 180);
-    return () => clearTimeout(id);
-  }, [enteringFlow]);
+    if (navigation.state !== "idle") return;
+    requestedLink.current?.removeAttribute("data-requested");
+    requestedLink.current = null;
+  }, [navigation.state, location.key]);
+  function showNavigationIntent(event: MouseEvent<HTMLAnchorElement>) {
+    const link = event.currentTarget;
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey ||
+        event.shiftKey || link.pathname === location.pathname) return;
+    requestedLink.current?.removeAttribute("data-requested");
+    requestedLink.current = link;
+    link.setAttribute("data-requested", "");
+  }
   const next = location.pathname + location.search;
-  return <div className="wp-platform" data-preview-theme={previewTheme} style={editionStyle(edition && "accent" in edition.metadata ? edition.metadata : undefined)}>
-    <Context.Provider value={{ edition, user, preferences, preview, blocked: !!overlay, open: setOverlay, muted,
-      setMuted: value => { setMuted(value); localStorage.setItem("wisnip-muted", String(value)); } }}>
+  return <div className="wp-platform" data-preview-theme={previewTheme} aria-busy={navigation.state === "loading"} style={editionStyle(edition && "accent" in edition.metadata ? edition.metadata : undefined)}>
+    <Context.Provider value={{ edition, user, preferences, preview, blocked: !!overlay || !!destination, open: setOverlay, muted,
+      setMuted: value => { setMuted(value); browserPreference("wisnip-muted", String(value)); } }}>
       <a className="wp-skip" href="#main">Skip to content</a>
       <header className="wp-top"><div className="wp-nav-inner">
         <Link to="/" className="wp-brand"><img src={logo} alt="" width={44} height={44}/><span>Wisnip</span></Link>
         <nav aria-label="Primary" className="wp-desktop">{sections.map(([url, label]) =>
-          <NavLink prefetch="intent" to={url} key={url} end={url === "/"}>{label}</NavLink>)}</nav>
+          <NavLink onClick={showNavigationIntent} prefetch={url === "/flow" ? "none" : "intent"} to={url} key={url} end={url === "/"}>{label}</NavLink>)}</nav>
         <div className="wp-account">
           <Link to="/library?search=1" prefetch="intent" aria-label="Search"><Search size={21} strokeWidth={1.75}/></Link>
           {user ? <details className="wp-account-menu"><summary aria-label="Account"><CircleUserRound size={23} strokeWidth={1.75}/></summary>
@@ -151,14 +186,12 @@ export default function PlatformLayout({ loaderData }: Route.ComponentProps) {
             </Link>}
         </div>
       </div></header>
-      <main id="main"><div hidden={enteringFlow && showFlowSkeleton}><Outlet /></div>
-        {enteringFlow && showFlowSkeleton && <section className="wp-wrap wp-flow">
-          <Skeleton variant="subject-carousel" label="Loading subjects"/>
-          <Skeleton variant="flow-card" label="Loading Flows"/>
-        </section>}
+      <main id="main" aria-busy={!!destination}>
+        <div hidden={!!destination}><Outlet /></div>
+        {destination && <PublicPageSkeleton pathname={destination.pathname} search={destination.search}/>}
       </main>
       <nav aria-label="Mobile primary" className="wp-bottom">{sections.map(([url, label, Icon]) =>
-        <NavLink prefetch="intent" to={url} key={url} end={url === "/"}><Icon size={20} strokeWidth={1.75}/><span>{label}</span></NavLink>)}</nav>
+        <NavLink onClick={showNavigationIntent} prefetch={url === "/flow" ? "none" : "intent"} to={url} key={url} end={url === "/"}><Icon size={20} strokeWidth={1.75}/><span>{label}</span></NavLink>)}</nav>
       {overlay && <Modal key={overlay.type} title={overlay.type === "auth" ? "Sign in to Wisnip" : overlay.type === "library" ? "Library" : overlay.title}
         close={() => setOverlay(null)}>
         {overlay.type === "library" && <Definition key={overlay.id} id={overlay.id} open={setOverlay}/>}

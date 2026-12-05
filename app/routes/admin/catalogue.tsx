@@ -10,7 +10,8 @@ import { z } from "zod";
 import type { Route } from "./+types/catalogue";
 import { requireAdmin } from "../../lib/admin.server";
 import { drafts, editionActive, sections, type Draft, type Entry, type Kind, type ProductionLink, type Section } from "../../catalogue/model";
-import { draftError, productionChoices, publicationManifest, readCatalogue, readForm, validateRelationships, validateArtwork } from "../../catalogue/store.server";
+import { draftError, productionChoices, publishedProductionChoices, publicationManifest, readCatalogue, readForm, validateRelationships, validateArtwork, validateProductionChoices } from "../../catalogue/store.server";
+import { supportsProductionField, type ProductionField, type ProductionOption as PublishedProduction } from "../../catalogue/production-options";
 
 function sectionOf(section: string | undefined): Section {
   if (!section || !Object.hasOwn(sections, section)) throw new Response("Catalogue page not found", { status: 404 });
@@ -25,24 +26,28 @@ export function shouldRevalidate({ currentUrl, nextUrl, formMethod, defaultShoul
   return defaultShouldRevalidate;
 }
 
-export async function loader({ request, params }: Route.LoaderArgs) {
-  const { supabase, headers } = await requireAdmin(request);
+export async function loader({ request, params, context }: Route.LoaderArgs) {
+  const { supabase, headers } = await requireAdmin(request, context);
   const section = sectionOf(params.section);
   const url = new URL(request.url);
   try {
-    const entries = await readCatalogue(supabase);
-    const choices = section === "flow" || section === "journeys" || section === "editions"
-      ? await productionChoices(supabase) : { productions: [], revisions: [] };
     const editId = url.searchParams.get("item") ?? url.searchParams.get("id");
-    const edit = entries.find((entry) => editId ? entry.id === editId : section === "settings" && entry.kind === "settings");
-    const published = edit?.published_id ? await supabase.from("catalogue_publications").select("draft_version")
-      .eq("id", edit.published_id).eq("entry_id", edit.id).maybeSingle() : null;
+    const entriesRequest = readCatalogue(supabase, section);
+    const editRequest = entriesRequest.then(entries =>
+      entries.find(entry => editId ? entry.id === editId : section === "settings" && entry.kind === "settings"));
+    const [entries, choices, publishedChoices, published] = await Promise.all([
+      entriesRequest,
+      editId && section === "editions" ? productionChoices(supabase) : { productions: [], revisions: [] },
+      editId && (section === "flow" || section === "journeys") ? publishedProductionChoices(supabase) : [],
+      editRequest.then(edit => edit?.published_id ? supabase.from("catalogue_publications").select("draft_version")
+        .eq("id", edit.published_id).eq("entry_id", edit.id).maybeSingle() : null),
+    ]);
     if (published?.error) throw new Error(published.error.message);
     const publishedVersion = published?.data?.draft_version as number | undefined;
-    return data({ section, entries, ...choices, publishedVersion, id: url.searchParams.get("id"), item: url.searchParams.get("item"),
+    return data({ section, entries, ...choices, publishedChoices, publishedVersion, id: url.searchParams.get("id"), item: url.searchParams.get("item"),
       error: null }, { headers });
   } catch (error) {
-    return data({ section, entries: [], productions: [], revisions: [], id: null, item: null,
+    return data({ section, entries: [], productions: [], revisions: [], publishedChoices: [], id: null, item: null,
       publishedVersion: undefined, error: draftError(error) }, { headers, status: 503 });
   }
 }
@@ -90,6 +95,10 @@ export async function action({ request, params }: Route.ActionArgs) {
         .eq("id", current.id).eq("version", current.version).select("id").maybeSingle();
       if (error || !row) throw new Error(error?.message ?? "The Edition changed. Reload before retrying.");
     } else if (intent === "publish" && current) {
+      const previous = current.published_id && kind !== "edition" ? await supabase.from("catalogue_publications")
+        .select("metadata:snapshot->metadata").eq("entry_id", current.id).eq("id", current.published_id).maybeSingle() : null;
+      if (previous?.error) throw previous.error;
+      await validateProductionChoices(supabase, current.draft, previous?.data?.metadata as Draft | undefined);
       const manifest = await publicationManifest(supabase, current, entries);
       const { error } = await supabase.rpc("catalogue_publish", { p_id: current.id, p_expected: current.version, p_manifest: manifest });
       if (error) throw new Error(error.message);
@@ -108,7 +117,7 @@ export async function action({ request, params }: Route.ActionArgs) {
       if (current?.archived_at) throw new Error("Restore the entry before editing it.");
       const next = readForm(kind, form);
       validateRelationships({ ...next, kind, id: current?.id }, entries);
-      await validateArtwork(supabase, next.draft);
+      await Promise.all([validateArtwork(supabase, next.draft), validateProductionChoices(supabase, next.draft, current?.draft)]);
       const saved = current
         ? await supabase.from("catalogue_entries")
           .update({ ...next, updated_at: new Date().toISOString(), version: current.version + 1 })
@@ -176,7 +185,9 @@ export default function Catalogue({ loaderData: state, actionData }: Route.Compo
   const create = new URLSearchParams(params);
   create.set("id", "new");
   const simple = kind === "subject" || kind === "topic";
-  const busy = useNavigation().state !== "idle";
+  const navigation = useNavigation();
+  const busy = navigation.state !== "idle";
+  const pendingIntent = navigation.formData?.get("intent");
   const submit = useSubmit();
   const [dragged, setDragged] = useState<string | null>(null);
   const activeChildren = children.filter((row) => !row.archived_at);
@@ -205,8 +216,9 @@ export default function Catalogue({ loaderData: state, actionData }: Route.Compo
   const heading = settings ? title : editing?.draft.title ?? (editingChild ? "Attach production" : "New " + label);
   const editorKey = editing ? editing.id + ":" + editing.version : editKind;
   const props = {
-    entry: editing, kind: editKind, entries, productionOptions: state.productions, revisionOptions: state.revisions,
+    entry: editing, kind: editKind, entries, productionOptions: state.productions, revisionOptions: state.revisions, publishedChoices: state.publishedChoices,
     parent: editingChild ? selected?.id : undefined, busy, publishedVersion: state.publishedVersion,
+    pendingIntent,
     newPosition: editingChild ? Math.max(-1, ...children.map((row) => row.position)) + 1 : 0,
   };
   const close = () => navigate(back, { replace: true });
@@ -279,9 +291,10 @@ export default function Catalogue({ loaderData: state, actionData }: Route.Compo
 type ProductionOption = { id: string; title: string };
 type RevisionOption = { id: string; production_id: string; label: string | null; version: number };
 
-function Editor({ entry, kind, entries, productionOptions, revisionOptions, parent, busy, publishedVersion, newPosition, close, associations }: {
+function Editor({ entry, kind, entries, productionOptions, revisionOptions, publishedChoices, parent, busy, pendingIntent, publishedVersion, newPosition, close, associations }: {
   entry?: Entry; kind: Kind; entries: Entry[]; productionOptions: ProductionOption[];
-  revisionOptions: RevisionOption[]; parent?: string; busy: boolean; publishedVersion?: number; newPosition: number;
+  revisionOptions: RevisionOption[]; publishedChoices: PublishedProduction[]; parent?: string; busy: boolean; publishedVersion?: number; newPosition: number;
+  pendingIntent?: FormDataEntryValue | null;
   close?: () => void; associations?: ReactNode;
 }) {
   const defaults = (entry?.draft ?? {}) as Draft & Record<string, unknown>;
@@ -336,8 +349,9 @@ function Editor({ entry, kind, entries, productionOptions, revisionOptions, pare
     </select></label>;
 
   const choices = (type: Kind): [string, string][] => live(type).map((item) => [item.id, item.draft.title]);
-  const production = (label: string, name: string) => <ProductionSelect label={label} name={name}
-    value={defaults[name] as ProductionLink | undefined} options={productionOptions} revisions={revisionOptions} changed={changed} />;
+  const production = (label: string, name: ProductionField) => <ProductionSelect label={label} name={name}
+    value={defaults[name] as ProductionLink | undefined} options={productionOptions} revisions={revisionOptions}
+    published={publishedChoices} changed={changed} />;
   return <Form method="post" onChange={(e) => { if (!(e.target instanceof HTMLInputElement && e.target.type === "search")) changed(); }} className={(close ? "" : adminSurface) + " space-y-4 p-4 sm:p-5"}
     onInvalidCapture={(event) => {
       const target = event.target as HTMLElement;
@@ -348,7 +362,8 @@ function Editor({ entry, kind, entries, productionOptions, revisionOptions, pare
     }}
     onSubmit={(event) => {
       const intent = ((event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null)?.value;
-      const prompt = intent === "archive" ? (kind === "journey-item" ? "Remove this production from the Journey?" : "Archive this entry?")
+      const prompt = intent === "archive" ? (kind === "journey-item" ? "Delete this episode association? The production and its saved revisions will be kept." :
+        "Delete this entry from active use? Linked entries are protected and the archive can be restored.")
         : intent === "unpublish" ? "Remove the current publication?" : null;
       if (prompt && !window.confirm(prompt)) event.preventDefault();
     }}>
@@ -360,6 +375,12 @@ function Editor({ entry, kind, entries, productionOptions, revisionOptions, pare
       {kind === "settings" && <h2 className="font-semibold">Platform identity</h2>}
       {dirty && <Status tone="warning">Unsaved changes</Status>}
       {entry && <span className="text-xs text-muted">{status(entry)} · Version {entry.version}</span>}
+      {kind === "library" && entry?.published_id && <label className="text-xs text-muted">
+        Published Library ID
+        <input className={input} value={entry.id} readOnly onFocus={event => event.currentTarget.select()} />
+        In visual code, add the ID to the production’s <code>properties.libraryEntryIds</code> and set
+        <code> data-library-id</code> on the specific button that should open the entry.
+      </label>}
     </div>
     {panels.length > 0 && <nav aria-label="Editor sections" className="flex flex-wrap gap-2 border-b border-border pb-3">
       {panels.map((name) => <button type="button" key={name} aria-pressed={panel === name}
@@ -458,29 +479,35 @@ function Editor({ entry, kind, entries, productionOptions, revisionOptions, pare
     {associations && <div hidden={panel !== "Productions"}>{associations}</div>}
     <div className="sticky bottom-0 z-10 -mx-4 -mb-4 flex flex-wrap items-center gap-2 border-t border-border bg-surface px-4 py-3 sm:-mx-5 sm:-mb-5 sm:px-5">
       {close && <button type="button" className={button} onClick={close}>Cancel</button>}
-      {!entry?.archived_at && <button className={adminPrimary} disabled={busy} name="intent" value="save">{busy ? "Working…" : "Save draft"}</button>}
+      {!entry?.archived_at && <button className={adminPrimary} disabled={busy} name="intent" value="save">{pendingIntent === "save" ? "Saving draft…" : "Save draft"}</button>}
       {entry && kind === "edition" && !entry.archived_at && <button className={button} disabled={busy || dirty} formNoValidate name="intent" value="restore-publication">Restore previous publication as draft</button>}
       {entry && (entry.archived_at ? <button className={button} disabled={busy} formNoValidate name="intent" value="restore">Restore</button> : <>
-        <button className={button} disabled={busy || dirty} formNoValidate name="intent" value="publish">{entry.published_id ? "Publish update" : "Publish"}</button>
+        <button className={button} disabled={busy || dirty} formNoValidate name="intent" value="publish">{pendingIntent === "publish" ? "Publishing…" : entry.published_id ? "Publish update" : "Publish"}</button>
         {entry.published_id && <button className={button} disabled={busy} formNoValidate name="intent" value="unpublish">Unpublish</button>}
-        <button className={button + " ml-auto"} disabled={busy || dirty} formNoValidate name="intent" value="archive">{kind === "journey-item" ? "Remove association" : "Archive"}</button>
+        <button className={button + " ml-auto"} disabled={busy || dirty} formNoValidate name="intent" value="archive">{pendingIntent === "archive" ? "Deleting…" : kind === "journey-item" ? "Delete association…" : "Delete…"}</button>
       </>)}
     </div>
   </Form>;
 }
 
-function ProductionSelect({ name, label, value, options, revisions, changed }: {
-  name: string; label: string; value?: ProductionLink; options: ProductionOption[]; revisions: RevisionOption[]; changed: () => void;
+function ProductionSelect({ name, label, value, options, revisions, published, changed }: {
+  name: ProductionField; label: string; value?: ProductionLink; options: ProductionOption[]; revisions: RevisionOption[];
+  published: PublishedProduction[]; changed: () => void;
 }) {
   const original = value ? `${value.productionId}|${value.revisionId ?? ""}` : "";
   const [selected, setSelected] = useState(original);
   const [id, revision] = selected.split("|");
-  const choices: [string, string][] = options.flatMap((option) => [
+  const choices: [string, string][] = name === "environment" ? options.flatMap((option) => [
     [option.id + "|", option.title + " · Studio draft"],
     ...revisions.filter((item) => item.production_id === option.id).map((item): [string, string] =>
       [option.id + "|" + item.id, option.title + " · " + (item.label ?? "Version " + item.version)]),
+  ]) : published.filter(option => supportsProductionField(name, option.mode)).map(option => [
+    option.id + "|" + option.revision_id,
+    option.title + " · " + option.mode + " · " + (option.label || "Version " + option.version),
   ]);
-  if (original && !choices.some(([key]) => key === original)) choices.push([original, "Unavailable production or revision"]);
+  const previous = published.find(option => option.id === id);
+  if (original && selected === original && !choices.some(([key]) => key === original))
+    choices.push([original, (previous?.title ? previous.title + " · " : "") + "Previously linked revision"]);
   return <div className="grid gap-2 rounded-lg border border-border p-3 sm:grid-cols-[1fr_auto_auto] sm:items-end">
     <SearchCombobox label={label} name={name} value={selected} options={choices}
       onSelect={(value) => { setSelected(value); changed(); }} />

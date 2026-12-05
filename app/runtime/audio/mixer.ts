@@ -128,6 +128,10 @@ export class AudioMixer<Context extends BaseAudioContext = AudioContext> {
     };
   }
 
+  getBusMetrics(id: AudioBusId): AudioBusMetrics {
+    return this.measure(this.getBus(id));
+  }
+
   setVolume(id: AudioBusId, volume: number): void {
     if (!Number.isFinite(volume)) {
       throw new Error("Volume must be finite.");

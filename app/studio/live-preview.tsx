@@ -1,26 +1,27 @@
 import { PrerenderedVideo } from "./prerendered-video";
-import { createRuntimeAudioResolver, type PreparedResources } from "../resources";
+import { AssetCache, createRuntimeAudioResolver, type PreparedResources } from "../resources";
 import { resourceProvider, resolveLibraryAsset } from "./resource-library";
-import { Play, Pause, Square, RefreshCw, Activity } from "lucide-react";
+import { Play, Pause, Square, RefreshCw, Activity, Maximize, Minimize } from "lucide-react";
 import { applyMix, type Mix } from "./studio-mixer";
-import { useEffect, useState, useRef } from "react";
-import type { Production } from "../production/types";
+import { memo, useEffect, useMemo, useState, useRef } from "react";
+import type { CodeModule, Production, VisualElement } from "../production/types";
 import {
   ProductionRuntime,
   type RuntimeSnapshot,
   type ProductionLifecycle,
 } from "../runtime/production-runtime";
 import { VisualPreview } from "../runtime/visual/visual-preview";
-import {
-  waveformProcedural as renderProceduralAudio,
-  rememberWaveform,
-} from "./waveforms";
+import { renderProceduralAudio } from "../runtime/audio/procedural-renderer";
+import { rememberWaveform } from "./waveforms";
 import { subtitleStyle } from "./subtitle-designer";
 
 import { PerformanceInspector } from "../components/admin/performance-inspector";
+import { AdminPlaceholder } from "../components/admin/admin-loading";
+import { AudioBufferCache } from "../runtime/audio/buffer-cache";
+import { compileVisual } from "../runtime/visual/compiler";
 const button =
   "rounded border border-border px-2 py-1 text-xs hover:bg-soft disabled:opacity-40";
-export function LivePreview({
+export const LivePreview = memo(function LivePreview({
   production,
   selected,
   visible,
@@ -49,16 +50,41 @@ export function LivePreview({
   const [life, setLife] = useState<ProductionLifecycle | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [buffering, setBuffering] = useState(false);
   const [language, setLanguage] = useState("en");
   const [subtitles, setSubtitles] = useState(true);
   const [inspector, setInspector] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [videoActive, setVideoActive] = useState(false);
+  const surface = useRef<HTMLDivElement>(null);
+  const [fullscreen, setFullscreen] = useState(false);
+  useEffect(() => {
+    const sync = () => setFullscreen(document.fullscreenElement === surface.current);
+    document.addEventListener("fullscreenchange", sync);
+    return () => document.removeEventListener("fullscreenchange", sync);
+  }, []);
+  async function toggleFullscreen() {
+    const panel = surface.current;
+    if (!panel) return;
+    try {
+      if (document.fullscreenElement === panel) await document.exitFullscreen();
+      else if (panel.requestFullscreen) await panel.requestFullscreen();
+      else setError("Fullscreen is unavailable in this browser.");
+    } catch {
+      setError("The browser could not change fullscreen mode.");
+    }
+  }
   const runtime =
     session?.production === production && session.attempt === attempt
       ? session.runtime
       : null;
   const active = useRef<ProductionRuntime | null>(null);
+  const wantsPlayback = useRef(false);
+  const [assetCache] = useState(() => new AudioBufferCache(32 * 1024 * 1024));
+  const [visualCache] = useState(() => new AssetCache(32 * 1024 * 1024));
+  const reusableResources = useRef<{ key: string; resources: PreparedResources }>(undefined);
+  const referenceKey = useMemo(() => JSON.stringify(production.resources), [production.resources]);
+  useEffect(() => () => { assetCache.clear(); visualCache.clear(); }, [assetCache, visualCache]);
   const lastFrame = useRef(0);
   const lastSelected = useRef(selected);
 
@@ -72,7 +98,7 @@ export function LivePreview({
     narrationRequest.current = controller;
     setError(null);
     try {
-      setNarrationProgress("Checking narration�");
+      setNarrationProgress("Checking narration…");
       const changed = await onPrepareNarration(controller.signal, setNarrationProgress);
       if (!changed) await prepareRuntime(r);
     } catch (error) {
@@ -82,29 +108,42 @@ export function LivePreview({
       if (!controller.signal.aborted) setNarrationProgress("");
     }
   }
-  const hasAudio = production.scenes.some((scene) => scene.audio.some((clip) => clip.enabled));
+  const hasAudio = useMemo(() => production.scenes.some(scene => scene.audio.some(clip => clip.enabled)), [production]);
+  const hasMissingNarration = useMemo(() => production.scenes.some(scene => scene.audio.some(clip =>
+    clip.enabled && clip.source.type === "narration" && !clip.source.preparedResourceRefId)), [production]);
+  const languages = useMemo(() => [...new Set(["en", "hiLatn",
+    ...production.scenes.flatMap(scene => scene.subtitles.map(track => track.language)),
+  ])], [production]);
   useEffect(() => {
     const r = new ProductionRuntime(production, undefined, {
       requireVisual: true,
     });
     const controller = new AbortController();
-    r.attachResources({ provider: resourceProvider(controller.signal) });
+    r.attachResources({ provider: resourceProvider(controller.signal),
+      prepared: reusableResources.current?.key === referenceKey ? reusableResources.current.resources : undefined });
     active.current = r;
+    wantsPlayback.current = false;
+    setBuffering(false);
     setPrepared(null);
+    if (lastSelected.current !== selected) r.seekScene(selected);
+    else r.seekFrame(Math.min(lastFrame.current, r.clock.getSnapshot().durationInFrames - 1));
     setSession({ runtime: r, production, attempt });
     setSnapshot(r.getSnapshot());
     setError(null);
     setBusy(false);
     busyRef.current = false;
+    let previous: RuntimeSnapshot | undefined;
     const unsub = r.subscribe((s) => {
-        lastFrame.current = s.clock.frame;
-        setSnapshot(s);
-      }),
-      unsubLife = r.subscribeLifecycle(setLife);
-    const waitingForNarration = production.scenes.some((scene) => scene.audio.some((clip) =>
-      clip.enabled && clip.source.type === "narration" && !clip.source.preparedResourceRefId,
-    ));
-    if (!waitingForNarration) void prepareRuntime(r);
+      lastFrame.current = s.clock.frame;
+      if (s.clock.status === "ended") wantsPlayback.current = false;
+      if (s.clock.status === "playing" && previous?.clock.status === "playing" &&
+        s.scene?.scene === previous.scene?.scene && Math.abs(s.clock.time - previous.clock.time) < 0.066 &&
+        s.subtitles.length === previous.subtitles.length && s.subtitles.every((cue, index) => cue.cue === previous?.subtitles[index]?.cue)) return;
+      previous = s;
+      setSnapshot(s);
+    });
+    const unsubLife = r.subscribeLifecycle(setLife);
+    void prepareRuntime(r);
     return () => {
       lastFrame.current = r.getSnapshot().clock.frame;
       active.current = null;
@@ -129,11 +168,45 @@ export function LivePreview({
     }
   }, [runtime, selected]);
   useEffect(() => {
-    if (!visible && runtime && active.current === runtime) runtime.pause();
+    if (!visible && runtime && active.current === runtime) {
+      wantsPlayback.current = false;
+      runtime.pause();
+    }
   }, [visible, runtime]);
+  useEffect(() => {
+    if (!visible) return;
+    const index = production.scenes.findIndex(scene => scene.id === selected);
+    if (index < 0) return;
+    const candidates: CodeModule[] = [];
+    function collect(elements: VisualElement[]) {
+      for (const element of elements) {
+        if (candidates.length >= 12) return;
+        if (!element.enabled || element.startFrame >= production.settings.fps * 3) continue;
+        if (element.code) candidates.push(element.code);
+        collect(element.children);
+      }
+    }
+    for (const scene of [production.scenes[index + 1], production.scenes[index - 1]]) {
+      if (!scene || candidates.length >= 12) continue;
+      if (scene.code) candidates.push(scene.code);
+      collect(scene.visuals);
+    }
+    let timer: number;
+    function warm() {
+      const candidate = candidates.shift();
+      if (!candidate) return;
+      compileVisual(candidate);
+      if (candidates.length) timer = window.setTimeout(warm, 75);
+    }
+    timer = window.setTimeout(warm, 500);
+    return () => window.clearTimeout(timer);
+  }, [production, selected, visible]);
   function publishResources(r: ProductionRuntime) {
     const resources = r.getPreparedResources();
-    if (active.current === r && resources) setPrepared({ runtime: r, resources });
+    if (active.current === r && resources) {
+      reusableResources.current = { key: referenceKey, resources };
+      setPrepared({ runtime: r, resources });
+    }
   }
   async function prepareRuntime(r: ProductionRuntime) {
     if (r !== active.current || busyRef.current) return;
@@ -143,9 +216,20 @@ export function LivePreview({
     try {
       if (hasAudio && !r.getAudioRuntime()) {
         r.attachAudio({
-          resolveResource: createRuntimeAudioResolver(r, resolveLibraryAsset),
+          resolveResource: createRuntimeAudioResolver(r, resolveLibraryAsset, true),
           renderProcedural: renderProceduralAudio,
           onPreparedBuffer: rememberWaveform,
+          sharedAssetCache: assetCache,
+          cacheBytes: 48 * 1024 * 1024,
+          onError: error => { if (active.current === r) setError(String(error)); },
+          onBuffering: value => {
+            if (active.current !== r) return;
+            setBuffering(value);
+            if (!value && wantsPlayback.current) queueMicrotask(() => {
+              if (active.current === r && wantsPlayback.current)
+                void r.play({ silent: true }).catch(error => setError(String(error)));
+            });
+          },
         });
       }
       await r.prepare();
@@ -170,21 +254,23 @@ export function LivePreview({
   const clock = runtime ? snapshot?.clock : undefined,
     ready = !!runtime && life?.status === "ready";
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div ref={surface} className="flex h-full min-h-0 flex-col bg-surface text-text fullscreen:w-screen fullscreen:h-dvh">
       <div
         className="relative min-h-0 flex-1 bg-black"
         style={{ containerType: "size" }}
       >
-        {runtime && (!production.resources.length || prepared?.runtime === runtime) && (
+        {runtime && (!production.resources.length || prepared?.runtime === runtime) ? (
           <div className={videoActive ? "invisible h-full" : "h-full"}><VisualPreview
             key={attempt}
             runtime={runtime}
             resources={prepared?.runtime === runtime ? prepared.resources : undefined}
             resolveAssetUrl={resolveLibraryAsset}
+            sharedAssetCache={visualCache}
             suspendRendering={videoActive}
           /></div>
-        )}
-        {runtime && <PrerenderedVideo production={production} snapshot={snapshot} onActive={setVideoActive} />}
+        ) : <AdminPlaceholder variant="preview" label="Preparing Visual Preview" />}
+        {runtime && snapshot?.scene?.scene.prerender?.mode === "video" &&
+          <PrerenderedVideo production={production} runtime={runtime} snapshot={snapshot} onActive={setVideoActive} />}
         {runtime &&
           subtitles &&
           snapshot?.subtitles
@@ -211,14 +297,19 @@ export function LivePreview({
           <span className="text-muted">
             {life?.status ?? "idle"} · {snapshot?.scene?.scene.name}
           </span>
-          {hasAudio && !ready && (
+          <button type="button" className={button} onClick={() => { void toggleFullscreen(); }}
+            aria-pressed={fullscreen} aria-label={fullscreen ? "Exit fullscreen" : "Fullscreen preview"}
+            title={fullscreen ? "Exit fullscreen" : "Fullscreen preview"}>
+            {fullscreen ? <Minimize size={15} /> : <Maximize size={15} />}
+          </button>
+          {hasAudio && (!ready || hasMissingNarration) && (
             <button
               className={button}
               disabled={!runtime || busy || !!narrationProgress || narrationLocked}
               title={narrationLocked ? "Apply or discard pending edits before preparing audio" : undefined}
               onClick={() => { if (runtime) void preparePreviewAudio(runtime); }}
             >
-              {busy ? "Preparing audio…" : "Prepare audio"}
+              {busy ? "Preparing audio…" : hasMissingNarration ? "Prepare narration" : "Prepare audio"}
             </button>
           )}
           {onAddNarration && <button className={button} disabled={narrationLocked || !!narrationProgress}
@@ -234,12 +325,23 @@ export function LivePreview({
             disabled={!ready}
             onClick={() => {
               const r = active.current;
-              void r?.toggle().catch((e) => {
+              if (!r) return;
+              if (wantsPlayback.current) {
+                wantsPlayback.current = false;
+                r.pause();
+                return;
+              }
+              wantsPlayback.current = true;
+              setError(null);
+              void r.unlockAudio(true).then(() => {
+                if (active.current === r && wantsPlayback.current) return r.play({ silent: true });
+              }).catch((e) => {
+                wantsPlayback.current = false;
                 if (active.current === r) setError(String(e));
               });
             }}
           >
-            {clock?.status === "playing" ? (
+            {clock?.status === "playing" || (buffering && wantsPlayback.current) ? (
               <Pause size={15} />
             ) : (
               <Play size={15} />
@@ -250,7 +352,7 @@ export function LivePreview({
             disabled={!ready}
             title="Stop"
             aria-label="Stop"
-            onClick={() => runtime?.stop()}
+            onClick={() => { wantsPlayback.current = false; runtime?.stop(); }}
           >
             <Square size={15} />
           </button>
@@ -280,15 +382,7 @@ export function LivePreview({
             value={language}
             onChange={(e) => setLanguage(e.target.value)}
           >
-            {Array.from(
-              new Set([
-                "en",
-                "hiLatn",
-                ...production.scenes.flatMap((s) =>
-                  s.subtitles.map((t) => t.language),
-                ),
-              ]),
-            ).map((v) => (
+            {languages.map((v) => (
               <option key={v} value={v}>
                 {v}
               </option>
@@ -326,7 +420,8 @@ export function LivePreview({
           {(clock?.durationInSeconds ?? 0).toFixed(2)}s · Frame{" "}
           {clock?.frame ?? 0}
         </div>
-        {busy && <div>Preparing audio and narration…</div>}
+        {busy && <div role="status">Preparing preview resources…</div>}
+        {buffering && <div role="status">Buffering audio near the playhead…</div>}
         {(error || life?.error) && (
           <div role="alert" className="max-h-20 overflow-auto text-red-500">
             {error || life?.error}
@@ -340,4 +435,4 @@ export function LivePreview({
       </div>
     </div>
   );
-}
+});

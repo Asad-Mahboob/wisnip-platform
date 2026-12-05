@@ -7,28 +7,23 @@ import { ResourceComponents } from "../../components/admin/resource-components";
 import { createComponent } from "../../resources/authoring";
 import { duplicateResource } from "../../resources/create";
 import { Form, data, useNavigation, useSubmit } from "react-router";
-import { useEffect, useState } from "react";
-import { ResourcePreview } from "../../components/admin/resource-preview";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { fetchLibraryRevision, loadLibrary, type LibraryRevision } from "../../studio/resource-library";
+import { listLibraryRevisions } from "../../resources/admin-library.server";
+import { AdminPlaceholder } from "../../components/admin/admin-loading";
 import type { Route } from "./+types/resources";
 import { requireAdmin } from "../../lib/admin.server";
 import { createResource, createResourceRevision } from "../../resources/create";
 import { parseResource, validateResource } from "../../resources/validation";
 import { RESOURCE_KINDS, type Resource } from "../../resources/types";
-export async function loader({ request }: Route.LoaderArgs) {
-  const { supabase, headers } = await requireAdmin(request);
-  const { data: rows, error } = await supabase
-    .from("resource_revisions")
-    .select("document,created_at")
-    .order("created_at", { ascending: false });
-  if (error) throw new Response(error.message, { status: 500, headers });
-  const revisions: Resource[] = [];
-  for (const row of rows ?? []) {
-    const r = validateResource(row.document);
-    if (r.success) revisions.push(r.resource);
-  }
-  const { data: catalog, error: catalogError } = await supabase.from("resources").select("id,archived_at");
-  if (catalogError) throw new Response("Unable to read resource archive status.", { status: 500, headers });
-  return data({ revisions, selectedResource: new URL(request.url).searchParams.get("resource"), archivedIds: (catalog ?? []).filter((entry) => entry.archived_at).map((entry) => entry.id) }, { headers });
+const ResourcePreview = lazy(() => import("../../components/admin/resource-preview")
+  .then(module => ({ default: module.ResourcePreview })));
+export async function loader({ request, context }: Route.LoaderArgs) {
+  const { supabase, headers } = await requireAdmin(request, context);
+  const revisions = (await listLibraryRevisions(supabase, null, request.signal))
+    .map(({ id, revisionId, name, kind, archived }) => ({ id, revisionId, name, kind, archived }));
+  return data({ revisions, selectedResource: new URL(request.url).searchParams.get("resource"),
+    archivedIds: [...new Set(revisions.filter(row => row.archived).map(row => row.id))] }, { headers });
 }
 export async function action({ request }: Route.ActionArgs) {
   const { supabase, headers } = await requireAdmin(request);
@@ -43,7 +38,7 @@ export async function action({ request }: Route.ActionArgs) {
       const { data: updated, error } = await supabase.from("resources")
         .update({ archived_at: intent === "archive" ? new Date().toISOString() : null })
         .eq("id", id).select("id").maybeSingle();
-      if (error || !updated) throw new Error("Unable to update resource archive status.");
+      if (error || !updated) throw new Error(error?.message ?? "Unable to update resource archive status.");
       return data({ saved: null, error: null }, { headers });
     }
     const parsed = parseResource(String(f.get("document") ?? ""));
@@ -124,6 +119,8 @@ export default function Resources({
   const [componentPending, setComponentPending] = useState(false);
   const submit = useSubmit();
   function clearEditing() {
+    readController.current?.abort();
+    setReading(false);
     setUndo([]);
     setRedo([]);
     setSelected(null);
@@ -149,10 +146,12 @@ export default function Resources({
   }
   const [base, setBase] = useState("");
   const [identity, setIdentity] = useState("");
+  const [limit, setLimit] = useState(30);
+  const [reading, setReading] = useState(false);
+  const readController = useRef<AbortController>(undefined);
+  useEffect(() => () => readController.current?.abort(), []);
+  useEffect(() => setLimit(30), [kind, archived, search]);
   const busy = useNavigation().state !== "idle";
-  const latest = Array.from(
-    new Map([...loaderData.revisions].reverse().map((r) => [r.id, r])).values(),
-  );
   function open(r: Resource) {
     clearEditing();
     setBase(r.revisionId);
@@ -160,6 +159,22 @@ export default function Resources({
     const text = JSON.stringify(r, null, 2);
     setSavedText(text);
     setDraft(text);
+  }
+  async function openRevision(r: { id: string; revisionId: string }) {
+    if (draft !== savedText && !window.confirm("Discard unsaved resource edits and open this revision?")) return;
+    readController.current?.abort();
+    const controller = new AbortController();
+    readController.current = controller;
+    setReading(true);
+    setEditError("");
+    try {
+      const resource = await fetchLibraryRevision(r.id, r.revisionId, controller.signal);
+      if (!controller.signal.aborted) open(resource);
+    } catch (error) {
+      if (!controller.signal.aborted) setEditError(String(error));
+    } finally {
+      if (!controller.signal.aborted) setReading(false);
+    }
   }
   function fresh() {
     clearEditing();
@@ -174,7 +189,14 @@ export default function Resources({
       ),
     );
   }
-  const parsed = parseResource(draft);
+  const parsed = useMemo(() => parseResource(draft), [draft]);
+  const savedResource = useMemo(() => {
+    const saved = parseResource(savedText);
+    return saved.success ? [saved.resource] : [];
+  }, [savedText]);
+  const visibleResources = useMemo(() => loaderData.revisions.filter(r => (!kind || r.kind === kind) &&
+    r.archived === archived && (r.name + " " + r.kind).toLowerCase().includes(search.toLowerCase())),
+  [loaderData.revisions, kind, archived, search]);
   const valid =
     parsed.success &&
     (!base ||
@@ -182,6 +204,15 @@ export default function Resources({
   const [mode, setMode] = useState<"Code" | "Split" | "Visual">("Split");
   const [library, setLibrary] = useState(true);
   const [history, setHistory] = useState(false);
+  const [revisionHistory, setRevisionHistory] = useState<{ id: string; items: LibraryRevision[] }>();
+  useEffect(() => {
+    if (!history || !identity) return;
+    const controller = new AbortController();
+    loadLibrary(controller.signal, identity).then(items => {
+      if (!controller.signal.aborted) setRevisionHistory({ id: identity, items });
+    }).catch(error => { if (!controller.signal.aborted) setEditError(String(error)); });
+    return () => controller.abort();
+  }, [history, identity, loaderData.revisions]);
   const [components, setComponents] = useState(true);
   const [componentWidth, setComponentWidth] = useState(245);
   const resource = parsed.success ? parsed.resource : null;
@@ -211,7 +242,7 @@ export default function Resources({
   }, [draft, savedText, scopedDraft, componentPending]);
   useEffect(() => {
     const selected = loaderData.revisions.find((revision) => revision.id === loaderData.selectedResource);
-    if (selected) open(selected);
+    if (selected) void openRevision(selected);
   }, [loaderData.selectedResource]);
   useEffect(() => {
     if (actionData?.saved) open(actionData.saved);
@@ -264,8 +295,7 @@ export default function Resources({
             type="button"
             className={btn}
             onClick={() => {
-              const r = loaderData.revisions.find((r) => r.revisionId === base);
-              if (r) open(r);
+              if (savedResource[0]) open(savedResource[0]);
               else setDraft("");
             }}
           >
@@ -299,11 +329,11 @@ export default function Resources({
           }}>Duplicate resource</button>}
           {identity && <button type="button" className={btn} disabled={busy || scopedDraft !== null || componentPending} onClick={() => {
             const isArchived = loaderData.archivedIds.includes(identity);
-            if (isArchived || window.confirm("Archive this resource?")) {
+            if (isArchived || window.confirm("Delete this resource from active use? Referenced resources are protected and stored files are retained.")) {
               submit({ intent: isArchived ? "restore" : "archive", resourceId: identity }, { method: "post" });
             }
           }}>
-            {loaderData.archivedIds.includes(identity) ? "Restore resource" : "Archive resource"}
+            {loaderData.archivedIds.includes(identity) ? "Restore resource" : "Delete resource…"}
           </button>}
           <button
             name="intent" value={base ? "revise" : "create"}
@@ -313,6 +343,7 @@ export default function Resources({
             {busy ? "Saving…" : base ? "Save revision" : "Create resource"}
           </button>
         </header>
+        {reading && <p role="status" className="text-sm text-muted">Opening resource revision…</p>}
         {editError && <p role="alert" className="max-h-20 overflow-auto whitespace-pre-wrap text-sm text-red-500">{editError}</p>}
         {actionData?.error && (
           <p role="alert" className="text-sm text-red-500">
@@ -321,15 +352,14 @@ export default function Resources({
         )}
         {history && (
           <div className="max-h-32 shrink-0 overflow-auto rounded border border-border p-2">
-            {loaderData.revisions
-              .filter((r) => r.id === identity)
-              .map((r) => (
+            {identity && revisionHistory?.id !== identity && <AdminPlaceholder variant="editor" label="Loading revision history" />}
+            {identity && revisionHistory?.id === identity && revisionHistory.items.map((r) => (
                 <button
                   type="button"
                   key={r.revisionId}
                   className="block text-xs p-2 hover:bg-soft"
                   disabled={scopedDraft !== null || componentPending}
-                  onClick={() => open(r)}
+                  onClick={() => { void openRevision(r); }}
                 >
                   {new Date(r.createdAt).toLocaleString()} · {r.revisionId}
                 </button>
@@ -377,13 +407,7 @@ export default function Resources({
                 setKind(assetKind);
                 setDraft(JSON.stringify(next, null, 2));
               }} />
-              {latest
-                .filter((r) =>
-                  (kind === "" || r.kind === kind) && loaderData.archivedIds.includes(r.id) === archived && `${r.name} ${r.kind}`
-                    .toLowerCase()
-                    .includes(search.toLowerCase()),
-                )
-                .map((r) => (
+              {visibleResources.slice(0, limit).map((r) => (
                   <button
                     type="button"
                     key={r.id}
@@ -392,12 +416,13 @@ export default function Resources({
                       (identity === r.id ? "bg-soft" : "")
                     }
                     disabled={scopedDraft !== null || componentPending}
-                  onClick={() => open(r)}
+                  onClick={() => { void openRevision(r); }}
                   >
                     {r.name}
                     <span className="block text-xs text-muted">{r.kind}</span>
                   </button>
                 ))}
+              {limit < visibleResources.length && <button type="button" className={btn} onClick={() => setLimit(limit + 30)}>Show more</button>}
             </aside>
           )}
           {components && resource?.authoring && (
@@ -464,10 +489,10 @@ export default function Resources({
                 (mode === "Code" ? "hidden" : "")
               }
             >
-              {valid && parsed.success ? (
-                <ResourcePreview
+              {reading && !resource ? <AdminPlaceholder variant="preview" label="Loading resource preview" /> : valid && parsed.success ? (
+                <Suspense fallback={<AdminPlaceholder variant="preview" label="Loading resource preview" />}><ResourcePreview
                   resource={parsed.resource}
-                  revisions={loaderData.revisions}
+                  revisions={savedResource}
                   selected={selected}
                   onModelOverride={scopedDraft === null && !componentPending && !busy && resource ? (id, patch) => {
                     const modelOverrides = { ...resource.modelOverrides };
@@ -481,7 +506,7 @@ export default function Resources({
                       (node) => node.id === id ? { ...node, ...patch } : node,
                     ) } });
                   } : undefined}
-                />
+                /></Suspense>
               ) : (
                 <EmptyState title="Resource preview">Create a resource or import valid resource JSON to preview it.</EmptyState>
               )}

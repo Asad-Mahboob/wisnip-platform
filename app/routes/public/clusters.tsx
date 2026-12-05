@@ -1,14 +1,16 @@
-import { data, Link, useFetcher, useSearchParams } from "react-router";
+import { Suspense } from "react";
+import { Await, data, Link, useFetcher, useSearchParams } from "react-router";
 import { catalogue, filters, interactions, publicSession, uuid } from "../../public/data.server";
 import { Composer, Empty, Filters, Heading, Social } from "../../public/ui";
 import { usePlatform } from "./layout";
+import type { Publication } from "../../catalogue/published.server";
 import type { Route } from "./+types/clusters";
 
 type Discussion = { id: string; user_id: string; parent_id: string | null; content_id: string | null;
   at_seconds: number | null; body: string; image_url: string | null; created_at: string; author: string; avatar: string | null; likes: number };
 
-export async function loader({ request, params }: Route.LoaderArgs) {
-  const session = await publicSession(request);
+export async function loader({ request, params, context }: Route.LoaderArgs) {
+  const session = await publicSession(request, context);
   const url = new URL(request.url);
   const filter = filters(url);
   const content = uuid.safeParse(url.searchParams.get("content")).data;
@@ -22,23 +24,26 @@ export async function loader({ request, params }: Route.LoaderArgs) {
     p_filter: id ? null : tab, p_id: post, p_parent: parent, p_content: content ?? null, p_subject: filter.subject ?? null,
     p_topic: filter.topic ?? null, p_offset: post ? 0 : page * 24,
   });
-  const [rootResult, feed, taxonomy, follows] = await Promise.all([
+  const [rootResult, feed, taxonomy] = await Promise.all([
     id ? query(id, null) : null, query(null, id ?? null),
     catalogue(supabase, ["subject", "topic"], { limit: 100 }),
-    user ? supabase.from("wisnip_follows").select("author_id").limit(1000) : null,
   ]);
-  if (rootResult?.error || feed.error || follows?.error) throw new Response("Discussions unavailable", { status: 503, headers });
+  if (rootResult?.error || feed.error) throw new Response("Discussions unavailable", { status: 503, headers });
   const root = (rootResult?.data?.[0] ?? null) as Discussion | null;
   if (id && !root) throw new Response(null, { status: 404 });
   const posts = (feed.data ?? []) as Discussion[];
   const displayed = root ? [root, ...posts] : posts;
-  const [reactions, references] = await Promise.all([
+  const [reactions, follows] = await Promise.all([
     user ? interactions(supabase, displayed.map(post => post.id)) : [],
-    Promise.all([...new Set([content, ...displayed.map(post => post.content_id)].filter((entry): entry is string => !!entry))]
-      .map(entry => catalogue(supabase, ["flow", "journey", "journey-item"], { entry }))),
+    user && displayed.length ? supabase.from("wisnip_follows").select("author_id")
+      .in("author_id", [...new Set(displayed.map(post => post.user_id))]) : null,
   ]);
+  if (follows?.error) throw new Response("Discussions unavailable", { status: 503, headers });
+  const references = Promise.all([...new Set([content, ...displayed.map(post => post.content_id)]
+    .filter((entry): entry is string => !!entry))].map(entry =>
+      catalogue(supabase, ["flow", "journey", "journey-item"], { entry, limit: 1 }))).then(pages => pages.flat());
   return data({ root, posts, taxonomy, reactions, following: (follows?.data ?? []).map(row => row.author_id),
-    references: references.flat(), content, filter, tab, page }, { headers });
+    references, content, filter, tab, page }, { headers });
 }
 
 export default function Clusters({ loaderData }: Route.ComponentProps) {
@@ -48,11 +53,15 @@ export default function Clusters({ loaderData }: Route.ComponentProps) {
   const follow = useFetcher<{ error?: string }>();
   const href = (key: string, value: string) => { const params = new URLSearchParams(search); params.set(key, value);
     if (key === "view") params.delete("page"); return "?" + params; };
-  function postCard(post: Discussion) {
-    const reference = references.find(entry => entry.id === post.content_id);
+  function referenceLink(post: Discussion, entries: Publication[]) {
+    const reference = entries.find(entry => entry.id === post.content_id);
     const referenceHref = reference?.kind === "flow" ? "/flow?entry=" + reference.id : reference?.kind === "journey-item"
       ? "/journeys/" + reference.parentId + "?episode=" + reference.id + (post.at_seconds === null ? "" : "&t=" + post.at_seconds) + "#watch"
       : reference ? "/journeys/" + reference.id : null;
+    return referenceHref && <Link className="wp-reference" to={referenceHref}>{reference?.metadata.title}
+      {post.at_seconds !== null && " · " + Math.floor(post.at_seconds / 60) + ":" + String(post.at_seconds % 60).padStart(2, "0")}</Link>;
+  }
+  function postCard(post: Discussion) {
     const followed = following.includes(post.user_id);
     return <article className="wp-post" key={post.id}>
       {post.avatar ? <img className="wp-avatar" src={post.avatar} alt=""/> : <span className="wp-avatar" aria-hidden="true">{post.author[0]}</span>}
@@ -64,8 +73,11 @@ export default function Clusters({ loaderData }: Route.ComponentProps) {
         }}>{followed ? "Following" : "Follow"}</button>}</div>
         <p className="wp-prose">{post.body}</p>
         {post.image_url && (/^https:\/\//.test(post.image_url) || post.image_url === "/cluster-image/" + post.id) && <img className="wp-post-image" src={post.image_url} loading="lazy" alt="Image attached to discussion"/>}
-        {referenceHref && <Link className="wp-reference" to={referenceHref}>{reference?.metadata.title}
-          {post.at_seconds !== null && " · " + Math.floor(post.at_seconds / 60) + ":" + String(post.at_seconds % 60).padStart(2, "0")}</Link>}
+        {post.content_id && <Suspense fallback={null}>
+          <Await resolve={references} errorElement={<span role="status">Linked content is unavailable.</span>}>
+            {entries => referenceLink(post, entries)}
+          </Await>
+        </Suspense>}
         <Social id={post.id} reactions={reactions} url={"/clusters/" + post.id} discussion={"/clusters/" + post.id} likes={post.likes}/>
       </div></article>;
   }

@@ -132,7 +132,9 @@ export function CatalogueListing({ entries, kind, title, busy }: {
           <Form method="post" action={path + "?" + params} className="absolute right-0 z-10 mt-1 grid min-w-36 gap-1 rounded-lg border border-border bg-surface p-1 shadow-lg"
             onSubmit={(event) => {
               const intent = (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value");
-              if ((intent === "archive" || intent === "unpublish") && !window.confirm(intent === "archive" ? "Archive this entry?" : "Remove the current publication?")) event.preventDefault();
+              if ((intent === "archive" || intent === "unpublish") && !window.confirm(intent === "archive"
+                ? "Delete this entry from active use? Linked entries are protected and the archive can be restored."
+                : "Remove the current publication?")) event.preventDefault();
             }}>
             <input type="hidden" name="listing" value="1" />
             <input type="hidden" name="id" value={entry.id} />
@@ -141,7 +143,7 @@ export function CatalogueListing({ entries, kind, title, busy }: {
             {entry.archived_at ? <button className={adminButton} name="intent" value="restore" disabled={busy}>Restore</button> : <>
               <button className={adminButton} name="intent" value="publish" disabled={busy}>{entry.published_id ? "Publish update" : "Publish"}</button>
               {entry.published_id && <button className={adminButton} name="intent" value="unpublish" disabled={busy}>Unpublish</button>}
-              <button className={adminButton} name="intent" value="archive" disabled={busy}>Archive</button>
+              <button className={adminButton} name="intent" value="archive" disabled={busy}>Delete…</button>
             </>}
           </Form>
         </details>

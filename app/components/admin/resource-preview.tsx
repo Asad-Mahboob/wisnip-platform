@@ -1,6 +1,6 @@
 import { modelInspectionSchema, type ModelInspection, type ModelOverride } from "../../resources/model-overrides";
 import type { ResourceComponent } from "../../resources/authoring";
-import { resolveLibraryAsset } from "../../studio/resource-library";
+import { fetchLibraryRevision, resolveLibraryAsset } from "../../studio/resource-library";
 import { useEffect, useRef, useState } from "react";
 import { createProduction } from "../../production";
 import type { Resource } from "../../resources/types";
@@ -194,6 +194,7 @@ export function ResourcePreview({
   }, [key]);
   useEffect(() => {
     let cancelled = false;
+    const controller = new AbortController();
     let r: ProductionRuntime | undefined;
     let unsub: (() => void) | undefined;
     setSession(null);
@@ -252,8 +253,7 @@ export function ResourcePreview({
                   x.id === identity.resourceId &&
                   x.revisionId === identity.revisionId,
               );
-              if (!found) throw new Error("Missing resource dependency");
-              return found;
+              return found ?? fetchLibraryRevision(identity.resourceId, identity.revisionId, controller.signal);
             },
           });
           await r.prepare();
@@ -273,6 +273,7 @@ export function ResourcePreview({
     }, 350);
     return () => {
       cancelled = true;
+      controller.abort();
       clearTimeout(timer);
       unsub?.();
       active.current = null;
@@ -426,7 +427,7 @@ export function ResourcePreview({
         <ul className="max-h-40 overflow-auto">
           {modelInspection.nodes.map((node) => <li key={node.id} style={{ paddingLeft: Math.min(100, node.id.split("/").length * 10) }}>
             <button type="button" className={btn} aria-pressed={node.id === modelSelection}
-              onClick={() => setModelSelection(node.id)}>{node.name || node.id} · {node.kind}</button>
+              onClick={() => setModelSelection(node.id)}>{node.name || node.id} Â· {node.kind}</button>
           </li>)}
         </ul>
         <p>Clips {modelInspection.clips.map((clip) => `${clip.name || "Unnamed"} (${clip.duration.toFixed(2)}s)`).join(", ") || "None"}</p>
@@ -504,7 +505,7 @@ function StoredAssetPreview({ resource, saved }: { resource: Resource; saved: bo
       </dl>
       {!saved && <p>Save the binary reference to preview its stored file.</p>}
       {saved && !audio && !image && !video && <p>This asset type has no standalone browser preview.</p>}
-      {saved && (audio || image || video) && !result.url && !result.error && <p>Opening stored asset…</p>}
+      {saved && (audio || image || video) && !result.url && !result.error && <p>Opening stored assetâ€¦</p>}
       {saved && result.url && audio && <audio className="w-full" src={result.url} controls
         onLoadedMetadata={(event) => {
           const seconds = event.currentTarget.duration;

@@ -13,8 +13,9 @@ async function request<T>(query: Record<string, string>, signal?: AbortSignal): 
   return body;
 }
 
-export async function loadLibrary(signal: AbortSignal): Promise<LibraryRevision[]> {
-  return (await request<{ revisions: LibraryRevision[] }>({ catalog: "" }, signal)).revisions;
+export async function loadLibrary(signal: AbortSignal, history?: string): Promise<LibraryRevision[]> {
+  const query: Record<string, string> = history ? { catalog: "", history } : { catalog: "" };
+  return (await request<{ revisions: LibraryRevision[] }>(query, signal)).revisions;
 }
 
 export function resourceProvider(signal: AbortSignal): ResourceProvider {

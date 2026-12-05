@@ -15,6 +15,17 @@ describe('StudioDocument',()=>{
  it('duplicates nested visual identities',()=>{const d=setup();const id=d.getSnapshot().production.scenes[0].id;const v=createVisual('Parent',90);v.children.push(createVisual('Child',30));d.edit(addVisual(id,v));expect(d.edit(duplicateScene(id)).success).toBe(true);const [a,b]=d.getSnapshot().production.scenes;expect(a.visuals[0].children[0].id).not.toBe(b.visuals[0].children[0].id);});
  it('rejects invalid timing atomically',()=>{const d=setup();const id=d.getSnapshot().production.scenes[0].id;d.edit(addVisual(id,createVisual('Visual',90)));expect(d.edit(updateScene(id,{durationInFrames:30})).success).toBe(false);expect(d.getSnapshot().production.scenes[0].durationInFrames).toBe(300);});
  it('bounds history',()=>{const d=new StudioDocument(createProduction(),1);d.edit(renameProduction('A'));d.edit(renameProduction('B'));expect(d.undo()).toBe(true);expect(d.undo()).toBe(false);});
+ it('isolates shared scenes across snapshot edits and undo', () => {
+   const document = setup();
+   document.edit(addScene('Second', 90));
+   const original = document.getSnapshot().production.scenes;
+   document.edit(updateScene(original[1].id, { name: 'Updated second' }));
+   document.getSnapshot().production.scenes[0].name = 'Outside edit';
+   expect(document.undo()).toBe(true);
+   expect(document.getSnapshot().production.scenes.map(scene => scene.name)).toEqual(original.map(scene => scene.name));
+   expect(document.redo()).toBe(true);
+   expect(document.getSnapshot().production.scenes.map(scene => scene.name)).toEqual([original[0].name, 'Updated second']);
+ });
  it('tracks saved revision',()=>{const d=setup();d.edit(renameProduction('A'));expect(d.markSaved(0)).toBe(false);expect(d.markSaved(d.getSnapshot().revision)).toBe(true);expect(d.getSnapshot().dirty).toBe(false);});
  it('notifies and unsubscribes',()=>{const d=setup();let n=0;const off=d.subscribe(()=>n++);d.edit(renameProduction('A'));off();d.undo();expect(n).toBe(1);});
 });

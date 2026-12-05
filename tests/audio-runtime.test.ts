@@ -7,6 +7,8 @@ import { createProduction, createScene, createAudio } from "../app/production";
 
 import {
   AudioBufferCache,
+  AudioRuntime,
+  AudioSourceManager,
   buildAudioTimeline,
   getActiveAudio,
   getUpcomingAudio,
@@ -549,6 +551,20 @@ describe("Audio scheduler", () => {
     expect(sources).toHaveLength(1);
   });
 
+  it("does not recreate a completed source when the audio clock is a sample behind", () => {
+    const { scheduler, sources, context, score } = createSchedulerTest();
+    scheduler.setBuffer(score.id, createBuffer());
+    scheduler.update(createClock(1));
+    sources[0].onended?.();
+    context.currentTime = 1 - 1 / 48000;
+    scheduler.update(createClock(2));
+    expect(sources).toHaveLength(1);
+
+    scheduler.reset();
+    scheduler.update(createClock(1.5));
+    expect(sources[1].start).toHaveBeenCalledWith(context.currentTime, 0.5);
+  });
+
   it("starts at the correct offset after seeking", () => {
     const { scheduler, sources } = createSchedulerTest();
 
@@ -731,4 +747,156 @@ it("recovers playback from a saved production with a pinned narration revision",
     expect(recovered.getLifecycle().status).toBe("ready");
     expect(environment.sources.at(-1)?.start).toHaveBeenCalled();
   } finally { recovered.dispose(); }
+});
+
+describe("Public playback readiness", () => {
+  it("keeps a long overlapping soundtrack in late audio windows", () => {
+    const { mixer } = createMockAudioEnvironment();
+    const [clip] = buildAudioTimeline(createTestProduction().production);
+    const soundtrack = { ...clip, id: "soundtrack", startTime: 0, endTime: 2700 };
+    const narration = Array.from({ length: 90 }, (_, scene) => ({
+      ...clip, id: "narration-" + scene, startTime: scene * 30, endTime: scene * 30 + 3,
+    }));
+    const scheduler = new AudioScheduler(mixer as unknown as AudioMixer, [soundtrack, ...narration], 30);
+    expect(scheduler.getUpcoming(2669.75, 2670.25).map(item => item.id)).toEqual(["soundtrack", "narration-89"]);
+    expect(scheduler.getUpcoming(2673, 2674).map(item => item.id)).toEqual(["soundtrack"]);
+    scheduler.dispose();
+  });
+
+  it.each(["running", "suspended"] as const)("handles opening narration with a %s audio context", async initialState => {
+    const production = createProduction("Progressive audio");
+    production.scenes[0].audio.push(createAudio({
+      type: "code", code: { language: "javascript", source: "{}" },
+    }, "Opening score", "score", 300));
+    production.scenes.push(createScene("Later"));
+    production.scenes[1].audio.push(createAudio({
+      type: "code", code: { language: "javascript", source: '{"notes":[]}' },
+    }, "Later score", "score"));
+    const { context, sources } = createMockAudioEnvironment();
+    const audioContext = {
+      ...context, state: initialState as AudioContextState, destination: {},
+      async resume() { this.state = "running"; },
+      close: vi.fn(),
+      createDynamicsCompressor: () => ({
+        ...context.createGain(), threshold: {}, knee: {}, ratio: {}, attack: {}, release: {},
+      }),
+      createAnalyser: () => ({ ...context.createGain(), fftSize: 0 }),
+    };
+    const runtime = new ProductionRuntime(production, { now: () => 0, request: () => 1, cancel: () => {} },
+      { audioRequired: false });
+    let decoded!: (buffer: AudioBuffer) => void;
+    const render = vi.fn(() => new Promise<AudioBuffer>(resolve => { decoded = resolve; }));
+    const onBuffering = vi.fn();
+    try {
+      const audio = runtime.attachAudio({ context: audioContext as unknown as AudioContext, resolveResource: vi.fn(),
+        onBuffering, renderProcedural: render });
+      await runtime.prepare();
+      await runtime.play({ silent: true });
+      if (initialState === "suspended") {
+        expect(runtime.clock.getSnapshot().status).toBe("playing");
+        runtime.seek(2);
+        await runtime.unlockAudio();
+      }
+      expect(runtime.clock.getSnapshot().status).toBe("paused");
+      expect(audio.isBuffering()).toBe(true);
+      expect(sources).toHaveLength(0);
+      expect(render).toHaveBeenCalledOnce();
+
+      decoded(createBuffer(480000));
+      await vi.waitFor(() => expect(audio.isBuffering()).toBe(false));
+      await runtime.play({ silent: true });
+      expect(sources[0].start).toHaveBeenCalledWith(0, initialState === "suspended" ? 2 : 0);
+      expect(onBuffering.mock.calls).toEqual([[true], [false]]);
+      expect(render).toHaveBeenCalledOnce();
+
+      runtime.pause();
+      expect(audio.scheduler.getMetrics().activeNodes).toBe(0);
+    } finally {
+      runtime.dispose();
+    }
+  });
+
+  it("refreshes an inaccessible signed audio URL once before decoding", async () => {
+    const reference = { id: "clip", resourceId: "audio", revisionId: "one", parameters: {} };
+    const element = createAudio({ type: "resource", resourceRefId: reference.id });
+    const resolveUrl = vi.fn(async (refresh?: boolean) => refresh ? "https://example.test/fresh" : "https://example.test/expired");
+    const decodeAudioData = vi.fn(async () => createBuffer());
+    const context = { sampleRate: 48000, decodeAudioData } as unknown as AudioContext;
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 403 }))
+      .mockResolvedValueOnce(new Response(new Uint8Array([1])));
+    vi.stubGlobal("fetch", fetcher);
+    const manager = new AudioSourceManager({ context, resources: [reference], onState: vi.fn(),
+      resolveResource: async () => ({ cacheKey: "published", resolveUrl }) });
+    try {
+      await manager.resolve(element, 30);
+      expect(resolveUrl.mock.calls).toEqual([[], [true]]);
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      expect(decodeAudioData).toHaveBeenCalledOnce();
+    } finally {
+      manager.dispose();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("keeps visual playback ready when audio preparation fails after the first frame", async () => {
+    const { production } = createTestProduction();
+    const { context } = createMockAudioEnvironment();
+    const audioContext = {
+      ...context, destination: {},
+      createDynamicsCompressor: () => ({
+        ...context.createGain(), threshold: {}, knee: {}, ratio: {}, attack: {}, release: {},
+      }),
+      createAnalyser: () => ({ ...context.createGain(), fftSize: 0 }),
+    } as unknown as AudioContext;
+    let finish!: (error: Error) => void;
+    const prepare = vi.spyOn(AudioRuntime.prototype, "prepare")
+      .mockImplementationOnce(() => new Promise((_, reject) => { finish = reject; }));
+    const runtime = new ProductionRuntime(production, { now: () => 0, request: () => 1, cancel: () => {} },
+      { requireVisual: true, audioRequired: false });
+    const error = vi.fn();
+    try {
+      runtime.attachAudio({ context: audioContext, resolveResource: vi.fn(), onError: error });
+      await runtime.prepare();
+      runtime.setVisualReady(true);
+      await runtime.play({ silent: true });
+      finish(new Error("Unsupported audio encoding"));
+      await vi.waitFor(() => expect(error).toHaveBeenCalledOnce());
+      expect(runtime.getLifecycle().status).toBe("ready");
+      expect(runtime.clock.getSnapshot().status).toBe("playing");
+    } finally {
+      runtime.dispose();
+      prepare.mockRestore();
+    }
+  });
+
+  it("reuses verified decoded audio without signing or downloading it again", async () => {
+    const reference = { id: "clip", resourceId: "audio", revisionId: "one", parameters: {} };
+    const element = createAudio({ type: "resource", resourceRefId: reference.id });
+    const sharedAssetCache = new AudioBufferCache();
+    const resolveUrl = vi.fn(async () => "https://example.test/file");
+    const decodeAudioData = vi.fn(async () => createBuffer());
+    const context = { sampleRate: 48000, decodeAudioData } as unknown as AudioContext;
+    const fetcher = vi.fn(async () => new Response(new Uint8Array([1])));
+    vi.stubGlobal("fetch", fetcher);
+    const options = { context, resources: [reference], sharedAssetCache,
+      resolveResource: async () => ({ cacheKey: "published", resolveUrl }) };
+    const first = new AudioSourceManager(options);
+    const second = new AudioSourceManager(options);
+    try {
+      const [firstBuffer, secondBuffer] = await Promise.all([
+        first.resolve(element, 30),
+        second.resolve(element, 30),
+      ]);
+      expect(firstBuffer).toBe(secondBuffer);
+      expect(await second.resolve(element, 30)).toBe(firstBuffer);
+      expect(resolveUrl).toHaveBeenCalledOnce();
+      expect(fetcher).toHaveBeenCalledOnce();
+      expect(decodeAudioData).toHaveBeenCalledOnce();
+    } finally {
+      first.dispose();
+      second.dispose();
+      vi.unstubAllGlobals();
+    }
+  });
 });

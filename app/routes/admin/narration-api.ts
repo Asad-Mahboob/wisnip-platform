@@ -23,8 +23,8 @@ async function lookup(supabase: Supabase, key: string): Promise<Resource | null>
   return parsed.resource;
 }
 
-export async function loader({ request }: Route.LoaderArgs) {
-  const { supabase, headers } = await requireAdmin(request);
+export async function loader({ request, context }: Route.LoaderArgs) {
+  const { supabase, headers } = await requireAdmin(request, context);
   const key = new URL(request.url).searchParams.get("key") ?? "";
   if (!/^[0-9a-f]{64}$/.test(key))
     return Response.json({ error: "Invalid narration identity." }, { status: 400, headers });
@@ -65,7 +65,7 @@ export async function action({ request }: Route.ActionArgs) {
       type: "asset", bucket: MEDIA_BUCKET, path, byteSize: compressed.length, mimeType: "audio/ogg", checksum,
     });
     resource.id = narrationResourceId(key);
-    resource.metadata = { narrationKey: key, duration };
+    resource.metadata = { assetScope: "production", narrationKey: key, duration };
     const saved = await supabase.rpc("studio_save_resource", { p_document: resource, p_new: !existing });
     if (saved.error) {
       const recovered = await lookup(supabase, key);

@@ -1,14 +1,16 @@
 import { requireAdmin } from "../../lib/admin.server";
 import { editionPreview } from "../../public/preview.server";
 import { validateProduction } from "../../production";
+import type { Resource } from "../../resources/types";
 import { validateResource } from "../../resources/validation";
-import { publicSession, uuid } from "../../public/data.server";
+import { publicConfig, serverSupabase } from "../../lib/supabase.server";
+import { catalogue, uuid, type PublicDb } from "../../public/data.server";
 import type { Route } from "./+types/production";
+import { readAuthorizedProduction } from "../../public/production.server";
 
 export async function loader({ request, params }: Route.LoaderArgs) {
   const { entry, revision } = params;
-  const session = await publicSession(request);
-  if (!session || !uuid.safeParse(entry).success || !uuid.safeParse(revision).success) throw new Response(null, { status: 404 });
+  if (!publicConfig().configured || !uuid.safeParse(entry).success || !uuid.safeParse(revision).success) throw new Response(null, { status: 404 });
   const query = new URL(request.url).searchParams;
   if (query.has("preview")) {
     const { supabase, headers } = await requireAdmin(request);
@@ -22,7 +24,8 @@ export async function loader({ request, params }: Route.LoaderArgs) {
     return Response.json(result.production, { headers });
   }
   const resource = query.get("resource");
-  const { supabase, headers } = session;
+  const { supabase, headers } = serverSupabase(request);
+  if (query.has("resolve")) return resolveResources(supabase, headers, entry, query);
   if (resource !== null) {
     if (!uuid.safeParse(resource).success) throw new Response(null, { status: 404 });
     const { data: document, error } = await supabase.rpc("public_production_resource", {
@@ -31,16 +34,177 @@ export async function loader({ request, params }: Route.LoaderArgs) {
     if (error) throw new Response(null, { status: 503 });
     const result = validateResource(document);
     if (!result.success || result.resource.id !== resource || result.resource.revisionId !== revision) throw new Response(null, { status: 404 });
-    if (!query.has("asset")) return Response.json(result.resource, { headers });
+    if (!query.has("asset")) return revisionResponse(request, headers, "resource", revision, () => result.resource);
     const source = result.resource.source;
     if (source.type !== "asset") throw new Response(null, { status: 404 });
     const signed = await supabase.storage.from(source.bucket).createSignedUrl(source.path, 300);
     if (!signed.data) throw new Response(null, { status: 404 });
     return Response.json({ url: signed.data.signedUrl }, { headers });
   }
-  const { data: snapshot, error } = await supabase.rpc("public_production", { p_entry: entry, p_revision: revision });
-  if (error) throw new Response(null, { status: 503 });
-  const result = validateProduction(snapshot);
-  if (!result.success) throw new Response(null, { status: 404 });
-  return Response.json(result.production, { headers });
+  const sceneParam = query.get("scene");
+  const scene = sceneParam === null ? null : Number(sceneParam);
+  if (scene !== null && (!/^\d+$/.test(sceneParam!) || !Number.isSafeInteger(scene))) {
+    throw new Response(null, { status: 404 });
+  }
+  const manifest = scene === null && query.has("manifest");
+  const variant = scene !== null ? "scene-" + scene : manifest ? "manifest" : "production";
+  const production = await readAuthorizedProduction(supabase, entry, revision.toLowerCase());
+  return revisionResponse(request, headers, variant, revision, () => {
+    if (scene !== null) {
+      const item = production.scenes[scene];
+      if (!item) throw new Response(null, { status: 404 });
+      return { id: item.id, visuals: item.visuals, code: item.code };
+    }
+    if (manifest) {
+      return { ...production, scenes: production.scenes.map((item, index) =>
+        index === 0 ? item : { ...item, visuals: [], code: undefined }) };
+    }
+    return production;
+  });
+}
+
+const resourceDocuments = new Map<string, { resource: Resource; bytes: number }>();
+let resourceBytes = 0;
+const resourceBudget = 8 * 1024 * 1024;
+const publicAssetUrls = new Map<string, { url: string; expires: number }>();
+
+async function resolveResources(db: PublicDb, headers: Headers, entry: string, query: URLSearchParams) {
+  const started = performance.now();
+  const keys = [...new Set((query.get("resolve") ?? "").toLowerCase().split(","))];
+  const pairs = keys.map(key => key.split(":"));
+  if (pairs.length > 16 || pairs.some(pair => pair.length !== 2 || pair.some(id => !uuid.safeParse(id).success))) {
+    throw new Response(null, { status: 400, headers });
+  }
+
+  const documents = keys.map(key => resourceDocuments.get(key));
+  const batch = await db.rpc("public_playback_resources", {
+    p_entry: entry,
+    p_resources: pairs.map(([resourceId]) => resourceId),
+    p_revisions: pairs.map(([, revisionId]) => revisionId),
+    p_known: documents.map(Boolean),
+  });
+  // Support rolling deployment against a project where the migration is still pending.
+  const legacy = batch.error?.code === "PGRST202" || batch.error?.code === "42883";
+  if (batch.error && !legacy) throw new Response(null, { status: 503, headers });
+  const allowed = new Map<string, unknown>((batch.data ?? []).map((row: {
+    resource_id: string; revision_id: string; document: unknown;
+  }) => [row.resource_id + ":" + row.revision_id, row.document]));
+  // Cached documents are usable only if the current publication authorizes the exact pair.
+  const authorization = legacy && documents.some(Boolean)
+    ? catalogue(db, ["flow", "journey", "journey-item", "edition"], { entry, limit: 1 })
+      .then(([publication]) => new Set(publication?.dependencies.resources.map(link => link.resourceId + ":" + link.revisionId)))
+    : Promise.resolve(new Set<string>());
+  const results: Record<string, { value?: Resource | string; status?: number; signedUrl?: string }> = Object.create(null);
+  const opening = new Set((query.get("sign") ?? "").toLowerCase().split(","));
+  const assetOnly = query.has("asset");
+  const deliverUrl = (key: string, url?: string) => {
+    if (assetOnly) results[key] = url ? { value: url } : { status: 503 };
+    else if (url) results[key].signedUrl = url;
+  };
+  const assets = new Map<string, Map<string, string[]>>();
+  await Promise.all(pairs.map(async ([resourceId, revisionId], index) => {
+    const key = keys[index];
+    const cached = documents[index];
+    try {
+      if (!legacy && !allowed.has(key)) { results[key] = { status: 404 }; return; }
+      let resource: Resource;
+      if (cached) {
+        if (legacy && !(await authorization).has(key)) { results[key] = { status: 404 }; return; }
+        resource = cached.resource;
+      } else {
+        const { data: document, error } = legacy ? await db.rpc("public_production_resource", {
+          p_entry: entry, p_resource: resourceId, p_revision: revisionId,
+        }) : { data: allowed.get(key), error: null };
+        if (error) { results[key] = { status: 503 }; return; }
+        const validated = validateResource(document);
+        if (!validated.success || validated.resource.id !== resourceId || validated.resource.revisionId !== revisionId) {
+          results[key] = { status: 404 };
+          return;
+        }
+        resource = validated.resource;
+        const bytes = Buffer.byteLength(JSON.stringify(resource));
+        if (bytes <= resourceBudget && !resourceDocuments.has(key)) {
+          while (resourceBytes + bytes > resourceBudget || resourceDocuments.size >= 96) {
+            const oldest = resourceDocuments.keys().next().value!;
+            resourceBytes -= resourceDocuments.get(oldest)!.bytes;
+            resourceDocuments.delete(oldest);
+          }
+          resourceDocuments.set(key, { resource, bytes });
+          resourceBytes += bytes;
+        }
+      }
+      if (!assetOnly) results[key] = { value: resource };
+      const { source } = resource;
+      if (!assetOnly && (!opening.has(key) || source.type !== "asset" || !source.mimeType.startsWith("audio/"))) return;
+      if (source.type !== "asset") { results[key] = { status: 404 }; return; }
+      // The shared signing cache applies only to the bucket whose public media policy
+      // grants the same published-object access to anon and authenticated callers.
+      const signed = source.bucket === "wisnip-stage8-media" ? publicAssetUrls.get(source.path) : undefined;
+      if (signed && signed.expires > Date.now()) { deliverUrl(key, signed.url); return; }
+      const paths = assets.get(source.bucket) ?? new Map<string, string[]>();
+      const matches = paths.get(source.path) ?? [];
+      matches.push(key);
+      paths.set(source.path, matches);
+      assets.set(source.bucket, paths);
+    } catch {
+      results[key] = { status: 503 };
+    }
+  }));
+  const signingStarted = performance.now();
+  await Promise.all([...assets].map(async ([bucket, paths]) => {
+    try {
+      const { data } = await db.storage.from(bucket).createSignedUrls([...paths.keys()], 300);
+      const signed = new Map(data?.map(item => [item.path, item.signedUrl]));
+      for (const [path, matches] of paths) {
+        const url = signed.get(path);
+        if (url && bucket === "wisnip-stage8-media") {
+          publicAssetUrls.delete(path);
+          if (publicAssetUrls.size >= 128) publicAssetUrls.delete(publicAssetUrls.keys().next().value!);
+          publicAssetUrls.set(path, { url, expires: Date.now() + 90_000 });
+        }
+        for (const key of matches) deliverUrl(key, url ?? undefined);
+      }
+    } catch {
+      for (const matches of paths.values()) for (const key of matches) deliverUrl(key);
+    }
+  }));
+  headers.set("Server-Timing", "authorize;dur=" + Math.round(signingStarted - started) +
+    ", sign;dur=" + Math.round(performance.now() - signingStarted));
+  return Response.json(results, { headers });
+}
+
+const revisions = new Map<string, { body: string; bytes: number }>();
+const cacheBudget = 16 * 1024 * 1024;
+let cachedBytes = 0;
+
+// The RPC must authorize the revision before any cached body or validator is used.
+function revisionResponse(request: Request, headers: Headers, kind: string, revision: string, read: () => unknown) {
+  const key = kind + "-" + revision.toLowerCase();
+  const etag = 'W/"wisnip-v1-' + key + '"';
+  let response = revisions.get(key);
+  if (response) {
+    revisions.delete(key);
+    revisions.set(key, response);
+  } else {
+    const body = JSON.stringify(read());
+    const bytes = Buffer.byteLength(body);
+    response = { body, bytes };
+    if (bytes <= cacheBudget) {
+      while (cachedBytes + bytes > cacheBudget || revisions.size >= 64) {
+        const oldest = revisions.keys().next().value!;
+        cachedBytes -= revisions.get(oldest)!.bytes;
+        revisions.delete(oldest);
+      }
+      revisions.set(key, response);
+      cachedBytes += bytes;
+    }
+  }
+  headers.set("Cache-Control", "private, no-cache");
+  headers.set("ETag", etag);
+  headers.set("Content-Type", "application/json");
+  const validators = request.headers.get("If-None-Match")?.split(",").map(value => value.trim().replace(/^W\//, ""));
+  if (validators?.includes(etag.slice(2)) || validators?.includes("*")) {
+    return new Response(null, { status: 304, headers });
+  }
+  return new Response(response.body, { headers });
 }

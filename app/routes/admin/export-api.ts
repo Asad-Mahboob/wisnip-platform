@@ -28,8 +28,8 @@ const jobs = new Map<string, Job>();
 let active = false;
 const expiredAfterMs = 15 * 60_000;
 
-export async function loader({ request }: Route.LoaderArgs) {
-  const { headers, user } = await requireAdmin(request);
+export async function loader({ request, context }: Route.LoaderArgs) {
+  const { headers, user } = await requireAdmin(request, context);
   const url = new URL(request.url);
   const id = url.searchParams.get("job");
   if (!id) return Response.json({ available: !!process.env.WISNIP_EXPORT_CHROMIUM && !!process.env.WISNIP_EXPORT_FFMPEG }, { headers });
@@ -76,7 +76,7 @@ export async function action({ request }: Route.ActionArgs) {
       const resource = createResource("Prerendered scene", "object", {
         type: "asset", bucket: MEDIA_BUCKET, path, mimeType: "video/mp4", checksum, byteSize: bytes.length,
       });
-      resource.metadata = { sceneFingerprint: job.association.fingerprint };
+      resource.metadata = { assetScope: "production", sceneFingerprint: job.association.fingerprint };
       const { error } = await supabase.rpc("studio_save_resource", { p_document: resource, p_new: true });
       if (error) throw new Error("Unable to save the video asset revision.");
       return Response.json({ sceneId: job.association.sceneId, prerender: {

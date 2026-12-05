@@ -462,9 +462,10 @@ window.addEventListener("click", (event) => {
   if (!document.body.hasAttribute("data-wisnip-public-interactions")) return;
   const target = event.target instanceof Element ? event.target : null;
   const term = target?.closest("[data-library-id]");
-  if (term) {
+  const libraryId = term?.getAttribute("data-library-id");
+  if (libraryId && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(libraryId)) {
     event.preventDefault();
-    window.parent.postMessage({ type: "wisnip:library", id: term.getAttribute("data-library-id") }, "*");
+    window.parent.postMessage({ type: "wisnip:library", id: libraryId }, "*");
     return;
   }
   if (!target || event.defaultPrevented || target.closest(

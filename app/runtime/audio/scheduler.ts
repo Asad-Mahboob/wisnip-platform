@@ -4,7 +4,6 @@ import type { AudioMixer } from "./mixer";
 
 import type { ScheduledAudio } from "./timeline";
 
-import { getUpcomingAudio } from "./timeline";
 
 type ScheduledNode = {
   source: AudioBufferSourceNode;
@@ -25,16 +24,19 @@ export class AudioScheduler {
   private readonly mixer: AudioMixer<BaseAudioContext>;
 
   private readonly timeline: ScheduledAudio[];
+  private readonly latestEnd: Float64Array;
+  private readonly leafCount: number;
 
   private readonly buffers = new Map<string, AudioBuffer>();
 
   private readonly nodes = new Map<string, ScheduledNode>();
+  private readonly finished = new Map<string, number>();
 
   private readonly fps: number;
 
   private readonly lookAhead = 0.25;
 
-  private readonly driftTolerance = 0.08;
+  private readonly driftTolerance = 0.05;
 
   private anchorAudioTime = 0;
   private anchorProductionTime = 0;
@@ -53,6 +55,12 @@ export class AudioScheduler {
   constructor(mixer: AudioMixer<BaseAudioContext>, timeline: ScheduledAudio[], fps: number) {
     this.mixer = mixer;
     this.timeline = timeline;
+    this.leafCount = 2 ** Math.ceil(Math.log2(Math.max(1, timeline.length)));
+    this.latestEnd = new Float64Array(this.leafCount * 2);
+    timeline.forEach((item, index) => { this.latestEnd[this.leafCount + index] = item.endTime; });
+    for (let node = this.leafCount - 1; node > 0; node--) {
+      this.latestEnd[node] = Math.max(this.latestEnd[2 * node], this.latestEnd[2 * node + 1]);
+    }
     this.fps = fps;
   }
 
@@ -68,6 +76,31 @@ export class AudioScheduler {
     for (const [id, buffer] of buffers) {
       this.buffers.set(id, buffer);
     }
+  }
+
+  retainBuffers(ids: ReadonlySet<string>): void {
+    for (const id of this.buffers.keys()) {
+      if (!ids.has(id)) this.buffers.delete(id);
+    }
+  }
+
+  getUpcoming(from: number, to: number): ScheduledAudio[] {
+    const result: ScheduledAudio[] = [];
+    // Each branch stores its latest end, so a long soundtrack cannot force
+    // a scan through every intervening clip.
+    const collect = (node: number, start: number, width: number) => {
+      const first = this.timeline[start];
+      if (!first || first.startTime >= to || this.latestEnd[node] <= from) return;
+      if (width === 1) {
+        result.push(first);
+        return;
+      }
+      const half = width / 2;
+      collect(node * 2, start, half);
+      collect(node * 2 + 1, start + half, half);
+    };
+    collect(1, 0, this.leafCount);
+    return result;
   }
 
   private get context(): BaseAudioContext {
@@ -103,7 +136,7 @@ export class AudioScheduler {
   }
 
   private schedule(entry: ScheduledAudio, productionTime: number): void {
-    if (this.nodes.has(entry.id)) {
+    if (this.nodes.has(entry.id) || this.finished.has(entry.id)) {
       return;
     }
 
@@ -185,6 +218,7 @@ export class AudioScheduler {
     source.onended = () => {
       if (this.nodes.get(entry.id) === node) {
         this.nodes.delete(entry.id);
+        this.finished.set(entry.id, entry.endTime);
       }
 
       source.disconnect();
@@ -226,6 +260,7 @@ export class AudioScheduler {
     }
 
     this.nodes.clear();
+    this.finished.clear();
   }
 
   private synchronize(snapshot: ClockSnapshot): void {
@@ -273,9 +308,11 @@ export class AudioScheduler {
     }
 
     const time = this.expectedProductionTime();
+    for (const [id, endTime] of this.finished) {
+      if (endTime <= time) this.finished.delete(id);
+    }
 
-    const upcoming = getUpcomingAudio(
-      this.timeline,
+    const upcoming = this.getUpcoming(
       time,
       time + this.lookAhead * this.playbackRate,
     );

@@ -4,8 +4,7 @@ import { ResourceRegistry, prepareResources } from "../resources";
 import type { ResourceProvider, PreparedResources } from "../resources";
 import {
   validateProduction,
-  getProductionDuration,
-  getSceneAtFrame,
+  framesToSeconds,
   getSceneStartFrame,
 } from "../production";
 
@@ -64,13 +63,16 @@ export type ProductionLifecycle = {
   preparationTimeMs: number | null;
 };
 
-export type ProductionRuntimeOptions = { requireVisual?: boolean };
+export type ProductionRuntimeOptions = {
+  audioRequired?: boolean;
+  requireVisual?: boolean;
+};
 export type VisualPreparationState =
   "not-required" | "waiting" | "ready" | "error";
 
 export type ProductionAudioOptions = Omit<AudioRuntimeOptions, "runtime">;
 
-export type ProductionResourceOptions = { provider: ResourceProvider };
+export type ProductionResourceOptions = { provider: ResourceProvider; prepared?: PreparedResources };
 export type ResourcePreparationStatus =
   "idle" | "preparing" | "ready" | "error" | "disposed";
 export type ResourcePreparationState = {
@@ -120,6 +122,7 @@ function resolveVisuals(
 
 export class ProductionRuntime {
   private readonly production: Production;
+  private readonly sceneEnds: number[] = [];
 
   readonly clock: MasterClock;
   readonly performance = new PerformanceMonitor();
@@ -150,6 +153,7 @@ export class ProductionRuntime {
 
   private resourceRegistry: ResourceRegistry | null = null;
   private preparedResources: PreparedResources | null = null;
+  private reusableResources: PreparedResources | undefined;
   private resourceState: ResourcePreparationState = {
     status: "idle",
     total: 0,
@@ -159,8 +163,11 @@ export class ProductionRuntime {
   };
 
   private audioRuntime: AudioRuntime | null = null;
+  private onOptionalAudioError?: (error: unknown) => void;
 
   private listeners = new Set<RuntimeListener>();
+  private snapshotVersion = 0;
+  private sceneBuffering = false;
 
   private lifecycleListeners = new Set<(state: ProductionLifecycle) => void>();
 
@@ -172,6 +179,7 @@ export class ProductionRuntime {
 
   private disposed = false;
   private readonly requireVisual: boolean;
+  private readonly audioRequired: boolean;
   private visualState: VisualPreparationState;
   private corePrepared = false;
   private preparationStartedAt = 0;
@@ -199,12 +207,18 @@ export class ProductionRuntime {
     }
 
     this.production = result.production;
+    let endFrame = 0;
+    for (const scene of this.production.scenes) {
+      endFrame += scene.durationInFrames;
+      this.sceneEnds.push(endFrame);
+    }
     this.requireVisual = options.requireVisual ?? false;
+    this.audioRequired = options.audioRequired ?? true;
     this.visualState = this.requireVisual ? "waiting" : "not-required";
 
     this.clock = new MasterClock(
       this.production.settings.fps,
-      getProductionDuration(this.production),
+      endFrame,
       driver,
     );
     if (this.requireVisual) {
@@ -274,6 +288,7 @@ export class ProductionRuntime {
     }
     this.corePrepared = false;
     this.resourceRegistry = new ResourceRegistry(options.provider);
+    this.reusableResources = options.prepared;
     this.preparedResources = null;
     this.resourceState = {
       status: "idle",
@@ -292,6 +307,12 @@ export class ProductionRuntime {
 
   getPreparedResources(): PreparedResources | null {
     return this.preparedResources;
+  }
+
+  async resolveResourceRevision(reference: { resourceId: string; revisionId: string }) {
+    this.assertAvailable();
+    if (!this.resourceRegistry) throw new Error("No Resource Registry is attached.");
+    return (await this.resourceRegistry.resolve(reference)).resource;
   }
   getResourceState(): ResourcePreparationState {
     return { ...this.resourceState };
@@ -324,7 +345,7 @@ export class ProductionRuntime {
         throw new Error(
           "Production contains resources but no Resource Registry is attached.",
         );
-      const prepared = await prepareResources(
+      const prepared = this.reusableResources ?? await prepareResources(
         this.production,
         this.resourceRegistry,
         {
@@ -436,13 +457,14 @@ export class ProductionRuntime {
     }
 
     this.corePrepared = false;
+    if (!this.audioRequired) this.onOptionalAudioError = options.onError;
     this.audioRuntime = new AudioRuntime({
       ...options,
 
       runtime: this,
 
       onError: (error) => {
-        this.handleError(error);
+        if (this.audioRequired) this.handleError(error);
         options.onError?.(error);
       },
     });
@@ -457,9 +479,15 @@ export class ProductionRuntime {
   }
 
   private resolveSnapshot(clock: ClockSnapshot): RuntimeSnapshot {
-    const scene = getSceneAtFrame(this.production, clock.frame);
-
-    if (!scene) {
+    let low = 0;
+    let high = this.sceneEnds.length;
+    while (low < high) {
+      const middle = (low + high) >>> 1;
+      if (clock.frame >= this.sceneEnds[middle]) low = middle + 1;
+      else high = middle;
+    }
+    const item = this.production.scenes[low];
+    if (!item) {
       return {
         clock,
         scene: null,
@@ -469,7 +497,12 @@ export class ProductionRuntime {
       };
     }
 
-    const frame = scene.localFrame;
+    const startFrame = this.sceneEnds[low - 1] ?? 0;
+    const frame = clock.frame - startFrame;
+    const scene = {
+      scene: item, sceneIndex: low, startFrame, endFrame: this.sceneEnds[low],
+      localFrame: frame, localTime: framesToSeconds(frame, this.production.settings.fps),
+    };
 
     const visuals = resolveVisuals(scene.scene.visuals, frame);
 
@@ -507,6 +540,24 @@ export class ProductionRuntime {
     };
   }
 
+  updateSceneVisuals(index: number, visuals: Production["scenes"][number]["visuals"],
+    code?: Production["scenes"][number]["code"]): void {
+    this.assertAvailable();
+    const scene = this.production.scenes[index];
+    if (!scene) throw new RangeError("Invalid scene index.");
+    scene.visuals = visuals;
+    scene.code = code;
+  }
+
+  refreshSnapshot(): void {
+    this.emit(this.clock.getSnapshot());
+  }
+
+  setSceneBuffering(buffering: boolean): void {
+    this.sceneBuffering = buffering;
+    if (buffering) this.pause();
+  }
+
   getSnapshot(): RuntimeSnapshot {
     return this.resolveSnapshot(this.clock.getSnapshot());
   }
@@ -522,9 +573,11 @@ export class ProductionRuntime {
   }
 
   private emit(clock: ClockSnapshot): void {
+    const version = ++this.snapshotVersion;
     const snapshot = this.resolveSnapshot(clock);
 
     for (const listener of [...this.listeners]) {
+      if (version !== this.snapshotVersion) break;
       try {
         listener(snapshot);
       } catch (error) {
@@ -533,7 +586,7 @@ export class ProductionRuntime {
     }
   }
 
-  async prepare(): Promise<void> {
+  async prepare(onResourcesReady?: () => void): Promise<void> {
     this.assertAvailable();
 
     if (this.preparation) {
@@ -548,7 +601,7 @@ export class ProductionRuntime {
       scene.audio.some((element) => element.enabled),
     );
 
-    if (hasAudio && !this.audioRuntime) {
+    if (hasAudio && this.audioRequired && !this.audioRuntime) {
       const error = new Error(
         "Production contains audio but no Audio Runtime is attached.",
       );
@@ -573,9 +626,11 @@ export class ProductionRuntime {
     const task = Promise.resolve()
       .then(async () => {
         this.assertAvailable();
+        if (!this.audioRequired) void this.audioRuntime?.prepare().catch(error => this.onOptionalAudioError?.(error));
         await this.prepareProductionResources();
         this.assertAvailable();
-        await this.audioRuntime?.prepare();
+        onResourcesReady?.();
+        if (this.audioRequired) await this.audioRuntime?.prepare();
 
         this.assertAvailable();
 
@@ -606,10 +661,10 @@ export class ProductionRuntime {
     return task;
   }
 
-  async unlockAudio(): Promise<void> {
+  async unlockAudio(retry = false): Promise<void> {
     this.assertAvailable();
 
-    await this.audioRuntime?.unlock();
+    await this.audioRuntime?.unlock(retry);
 
     this.assertAvailable();
   }
@@ -641,7 +696,7 @@ export class ProductionRuntime {
         throw new Error("Audio context could not be started.");
       }
 
-      this.clock.play();
+      if (!this.sceneBuffering && !this.audioRuntime?.isBuffering()) this.clock.play();
     } catch (error) {
       if (!this.disposed && request === this.playbackRequest) {
         this.handleError(error);
@@ -674,7 +729,7 @@ export class ProductionRuntime {
   seek(seconds: number): void {
     this.assertAvailable();
 
-    this.audioRuntime?.scheduler.reset();
+    this.audioRuntime?.resetForDiscontinuity();
 
     this.clock.seek(seconds);
   }
@@ -682,7 +737,7 @@ export class ProductionRuntime {
   seekFrame(frame: number): void {
     this.assertAvailable();
 
-    this.audioRuntime?.scheduler.reset();
+    this.audioRuntime?.resetForDiscontinuity();
 
     this.clock.seekFrame(frame);
   }
@@ -708,8 +763,7 @@ export class ProductionRuntime {
       throw new Error("Invalid playback rate.");
     }
 
-    this.audioRuntime?.scheduler.reset();
-
+    this.audioRuntime?.resetForDiscontinuity();
     this.clock.setPlaybackRate(rate);
   }
 
@@ -764,6 +818,7 @@ export class ProductionRuntime {
     this.resourceRegistry?.dispose();
     this.resourceRegistry = null;
     this.preparedResources = null;
+    this.reusableResources = undefined;
     this.resourceState = {
       ...this.resourceState,
       status: "disposed",

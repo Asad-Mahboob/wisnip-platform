@@ -1,5 +1,4 @@
 import type { AudioElement } from "../production/types";
-import { sharedNarration } from "./shared-narration";
 import { renderProceduralAudio } from "../runtime/audio/procedural-renderer";
 const cache = new Map<string, { peaks: number[]; duration: number }>();
 const listeners = new Set<() => void>();
@@ -42,7 +41,8 @@ export function clipPeaks(a: AudioElement, fps: number) {
       : w.peaks[Math.min(255, Math.floor((t / w.duration) * 256))];
   });
 }
-export const waveformNarration: typeof sharedNarration = async (r) => {
+export const waveformNarration: typeof import("./shared-narration").sharedNarration = async (r) => {
+  const { sharedNarration } = await import("./shared-narration");
   const b = await sharedNarration(r);
   rememberWaveform(r.element, r.fps, b);
   return b;
