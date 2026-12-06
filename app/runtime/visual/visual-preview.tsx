@@ -455,7 +455,7 @@ export function VisualPreview(props: VisualPreviewProps) {
         }
         return;
       }
-      if (event.origin === "null" && message && ["wisnip:resource-authoring", "wisnip:surface-tap", "wisnip:library"].includes(message.type))
+      if (event.origin === "null" && message && ["wisnip:resource-authoring", "wisnip:surface-tap", "wisnip:library", "wisnip:exploration-gesture"].includes(message.type))
         resourceCallback.current?.(message);
 
       if (message?.type === "wisnip:ready") {

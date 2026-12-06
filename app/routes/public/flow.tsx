@@ -1,14 +1,13 @@
 import { Skeleton } from "../../public/skeleton";
-import { pageSize } from "../../public/pagination";
+import { emptyHints, type DiscoveryHints } from "../../public/flow-history.browser";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { Link, useFetcher, useLocation, useNavigation } from "react-router";
+import { Link, useLocation, useNavigation } from "react-router";
 import { Compass } from "lucide-react";
 import type { Route } from "./+types/flow";
 import { loadFlow } from "../../public/flow.server";
 import type { Publication } from "../../catalogue/published.server";
 import { Empty, Social, SubjectAvatar } from "../../public/ui";
-import { Modal } from "./layout";
-import type { loader as feedLoader } from "./flow-page";
+import { Modal, usePlatform } from "./layout";
 
 export function loader({ request, context }: Route.LoaderArgs) { return loadFlow(request, true, context); }
 const loadPlayer = () => import("../../public/player");
@@ -21,34 +20,83 @@ function subjectFor(topic?: Publication) {
 export default function Flow(props: Route.ComponentProps) {
   const location = useLocation();
   const { subject, topic, query } = props.loaderData.filter;
-  return <Feed key={JSON.stringify([subject, topic, query, new URLSearchParams(location.search).get("entry"), props.loaderData.start])} {...props}/>;
+  const { user } = usePlatform();
+  const search = new URLSearchParams(location.search);
+  return <Feed key={JSON.stringify([user?.id, subject, topic, query, search.get("entry"), search.get("t")])} {...props}/>;
 }
 
 function Feed({ loaderData }: Route.ComponentProps) {
-  const fetcher = useFetcher<typeof feedLoader>();
-  const [extra, setExtra] = useState<Map<number, NonNullable<typeof fetcher.data>>>(new Map());
-  const [last, setLast] = useState<typeof fetcher.data>();
-  const [active, setActive] = useState<string | undefined>(loaderData.entries[0]?.id);
+
+  const { flowHistory, user, preview } = usePlatform();
+  const [initial] = useState(loaderData);
+  const [pages, setPages] = useState(initial.needsLocal ? [] : [initial]);
+  const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [active, setActive] = useState<string | undefined>(initial.entries[0]?.id);
   const [exploring, setExploring] = useState<Publication | null>(null);
   const [lastExploration, setLastExploration] = useState<string>();
   const [desktop, setDesktop] = useState(false);
   const [desktopExploring, setDesktopExploring] = useState<string>();
   const [lastFocused, setLastFocused] = useState(active);
-  const requestedOffset = useRef(0);
+  const request = useRef<AbortController | null>(null);
+  const hints = useRef<Promise<DiscoveryHints> | undefined>(undefined);
   const list = useRef<HTMLDivElement>(null);
   const sentinel = useRef<HTMLDivElement>(null);
   const location = useLocation();
   const navigation = useNavigation();
   const topicMenu = useRef<HTMLDetailsElement>(null);
-  const pages = [...extra.values()];
-  const next = pages.at(-1) ?? loaderData;
-  const entries = [...new Map([loaderData, ...pages].flatMap(page => page.entries).map(entry => [entry.id, entry])).values()];
-  if (fetcher.data && fetcher.data !== last) {
-    setLast(fetcher.data);
-    setExtra(new Map(extra).set(fetcher.data.offset, fetcher.data));
+  const next = pages.at(-1);
+  const first = pages[0];
+  const entries = pages.flatMap(page => page.entries);
+  const reactions = pages.flatMap(page => page.reactions);
+  const { taxonomy, filter } = initial;
+
+  function loadNext() {
+    if (request.current || (next && !next.cursor)) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setLoading(true);
+    setFailed(false);
+    const params = new URLSearchParams(location.search);
+    params.delete("after");
+    if (next?.cursor) params.set("after", JSON.stringify(next.cursor));
+    void (async () => {
+      const local = initial.needsLocal
+        ? await (hints.current ??= preview ? Promise.resolve(emptyHints) : flowHistory.hints())
+        : emptyHints;
+      const response = await fetch("/flow-page?" + params, {
+        method: "POST", headers: { "Content-Type": "application/json" }, signal: controller.signal,
+        body: JSON.stringify({ owner: user?.id ?? null, hints: local }),
+      });
+      if (!response.ok) throw new Error("Flow page unavailable");
+      const page: typeof initial = await response.json();
+      if (!controller.signal.aborted) {
+        setPages(current => {
+          const seen = new Set(current.flatMap(previous => previous.entries.map(entry => entry.id)));
+          return [...current, { ...page, entries: page.entries.filter(entry => !seen.has(entry.id)) }];
+        });
+        if (!next && page.entries.length) {
+          setActive(page.entries[0].id);
+          setLastFocused(page.entries[0].id);
+        }
+      }
+    })().catch(() => {
+      if (!controller.signal.aborted) setFailed(true);
+    }).finally(() => {
+      if (request.current === controller) {
+        request.current = null;
+        setLoading(false);
+      }
+    });
   }
-  const reactions = [...loaderData.reactions, ...pages.flatMap(page => page.reactions)];
-  const { taxonomy, filter } = loaderData;
+
+  useEffect(() => {
+    if (initial.needsLocal) loadNext();
+    return () => {
+      request.current?.abort();
+      request.current = null;
+    };
+  }, []);
   const subjects = taxonomy.filter(record => record.kind === "subject");
   const topics = taxonomy.filter(record => record.kind === "topic");
   const selectedSubject = filter.subject ?? (filter.topic ? subjectFor(topics.find(topic => topic.id === filter.topic)) : null);
@@ -82,7 +130,7 @@ function Feed({ loaderData }: Route.ComponentProps) {
   }, [entryIds, desktop]);
 
   useEffect(() => {
-    if (!next.more || fetcher.state !== "idle" || !sentinel.current) return;
+    if (!next?.cursor || loading || failed || !sentinel.current) return;
     const observer = new IntersectionObserver(([entry]) => {
       if (!entry.isIntersecting) return;
       observer.disconnect();
@@ -90,16 +138,7 @@ function Feed({ loaderData }: Route.ComponentProps) {
     }, { rootMargin: "0px 0px 650px" });
     observer.observe(sentinel.current);
     return () => observer.disconnect();
-  }, [next.more, extra.size, fetcher.state, location.search]);
-
-  function loadNext() {
-    const offset = next.offset + pageSize;
-    if (!next.more || fetcher.state !== "idle" || requestedOffset.current >= offset) return;
-    requestedOffset.current = offset;
-    const params = new URLSearchParams(location.search);
-    params.set("offset", String(offset));
-    void fetcher.load("/flow-page?" + params);
-  }
+  }, [next, loading, failed, location.search]);
 
   function filterUrl(subject?: string | null, topic?: string | null) {
     const params = new URLSearchParams(location.search);
@@ -230,7 +269,9 @@ function Feed({ loaderData }: Route.ComponentProps) {
       </header>
       {changingFeed && <div className="wp-flow-list"><Skeleton variant="flow-card" label="Loading filtered Flows"/></div>}
       <div hidden={changingFeed}>
-      {!entries.length && (
+      {!first && !failed && <Skeleton variant="flow-card" label="Loading Flows"/>}
+      {!first && failed && <button onClick={loadNext}>Retry loading Flows</button>}
+      {first && !entries.length && (
         <Empty>No Flows are available for these filters.</Empty>
       )}
       {entries.length > 0 && (
@@ -284,9 +325,9 @@ function Feed({ loaderData }: Route.ComponentProps) {
                         <Player
                           entry={entry.id}
                           revision={summary.revisionId}
-                          opening={loaderData.opening?.entry === entry.id &&
-                            loaderData.opening.revision === summary.revisionId ? loaderData.opening.snapshot : undefined}
-                          start={entry === entries[0] ? loaderData.start : 0}
+                          opening={first?.opening?.entry === entry.id &&
+                            first.opening.revision === summary.revisionId ? first.opening.snapshot : undefined}
+                          start={entry === entries[0] ? first?.start ?? 0 : 0}
                           mode="flow"
                           active={isActive && !changingFeed && !exploring && desktopExploring !== entry.id}
                         />
@@ -343,9 +384,9 @@ function Feed({ loaderData }: Route.ComponentProps) {
               </article>
             );
           })}
-          {next.more && (
+          {next?.cursor && (
             <div ref={sentinel} className="wp-flow-next">
-              {fetcher.state === "idle" ? (
+              {!loading ? (
                 <button onClick={loadNext}>Load more</button>
               ) : (
                 <Skeleton variant="flow-card" label="Loading more Flows" />

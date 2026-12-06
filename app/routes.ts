@@ -12,6 +12,7 @@ export default [
     route("sign-in", "routes/public/sign-in.tsx"),
   ]),
   route("flow-page", "routes/public/flow-page.ts"),
+  route("flow-history", "routes/public/flow-history.ts"),
   route("public-artwork/:id/:field", "routes/public/artwork.ts"),
   route("public-definition/:id", "routes/public/definition.ts"),
   route("public-production/:entry/:revision", "routes/public/production.ts"),

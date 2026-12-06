@@ -98,6 +98,10 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
   const offsets: number[] = [];
   const user = { id: randomUUID(), email: "fixture@example.test", aud: "authenticated", role: "authenticated",
     app_metadata: {}, user_metadata: {}, created_at: new Date(0).toISOString() };
+  const other = { ...user, id: randomUUID(), email: "other@example.test" };
+  let rejectHistory = false;
+  let rejectedHistory = 0;
+  const historyBatches: { owner: string; records: { entry: string; completed: boolean }[] }[] = [];
   const database = createServer(async (request, response) => {
     let body = "";
     for await (const chunk of request) body += chunk;
@@ -109,14 +113,38 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
       if (args.p_entry) matching = matching.filter(row => row.id === args.p_entry);
       if (args.p_parent) matching = matching.filter(row => row.parentId === args.p_parent);
       if (args.p_topic) matching = matching.filter(row => "topic" in row.metadata && row.metadata.topic === args.p_topic);
-      if (kinds.includes("flow") && !args.p_entry) offsets.push(args.p_offset);
       result = matching.slice(args.p_offset, args.p_offset + args.p_limit);
+    } else if (request.url?.endsWith("/wisnip_discover_flows")) {
+      const offset = Number(args.p_after?.[1] ?? 0);
+      offsets.push(offset);
+      const rank = (id: string) => args.p_completed.includes(id) ? 2 : args.p_viewed.includes(id) ? 1 : 0;
+      result = rows.filter(row => row.id !== args.p_pin && (!args.p_topic || row.metadata.topic === args.p_topic))
+        .sort((a, b) => rank(a.id) - rank(b.id) || a.position - b.position)
+        .slice(offset, offset + pageSize + 1)
+        .map((snapshot, index) => ({ snapshot, cutoff: "2026-01-01T00:00:00Z",
+          rank_key: ["0", String(offset + index + 1), "0", "0", "0"] }));
     } else if (request.url?.endsWith("/wisnip_library_relations")) {
       result = args.p_id === fullId ? [{ id: definitionId, kind: "library", title: "Motion definition" }] : [];
     } else if (request.url?.endsWith("/public_production")) {
       result = snapshots.get(args.p_revision);
     } else if (request.url === "/auth/v1/user") {
-      result = user;
+      const payload = request.headers.authorization?.split(".")[1] ?? "";
+      const { sub } = JSON.parse(Buffer.from(payload, "base64url").toString());
+      result = sub === other.id ? other : user;
+    } else if (request.url?.endsWith("/wisnip_sync_flow_history")) {
+      if (rejectHistory) {
+        rejectedHistory++;
+        response.writeHead(503, { "Content-Type": "application/json" });
+        response.end(JSON.stringify({ message: "Fixture database temporarily unavailable" }));
+        return;
+      }
+      historyBatches.push({ owner: args.p_owner, records: args.p_records });
+      result = args.p_records.map((record: { entry: string }) => record.entry);
+    } else if (request.url?.startsWith("/rest/v1/wisnip_reactions?") ||
+        request.url?.startsWith("/rest/v1/wisnip_watch_history?")) {
+      result = [];
+    } else if (request.url?.startsWith("/rest/v1/wisnip_profiles?")) {
+      result = null;
     } else if (request.url?.startsWith("/rest/v1/admin_roles?")) {
       result = [{ role: "super_admin" }];
     } else if (request.url?.endsWith("/studio_load_working")) {
@@ -133,12 +161,14 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
   const url = "http://127.0.0.1:" + port;
   const app = spawn(process.execPath, ["scripts/start.mjs", "./build/server/index.js"], {
     env: { ...process.env, PORT: String(port), HOST: "127.0.0.1", SUPABASE_URL: "http://127.0.0.1:" + databasePort,
-      SUPABASE_PUBLISHABLE_KEY: "local-fixture" },
-    stdio: "ignore", windowsHide: true,
+      SUPABASE_PUBLISHABLE_KEY: "local-fixture", APP_ORIGIN: url },
+    stdio: ["ignore", "ignore", "pipe"], windowsHide: true,
   });
 
+  let appErrors = "";
+  app.stderr.on("data", chunk => { appErrors = (appErrors + chunk).slice(-8000); });
   try {
-    await expect.poll(async () => (await fetch(url + "/flow").catch(() => null))?.status, { timeout: 15_000 })
+    await expect.poll(async () => (await fetch(url + "/flow").catch(() => null))?.status, { timeout: 30_000 })
       .toBe(200);
     const browser = await chromium.launch({ executablePath });
     try {
@@ -274,6 +304,82 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
       } finally {
         await journey.close();
       }
+      const historyContext = await browser.newContext({ reducedMotion: "reduce" });
+      try {
+        const page = await historyContext.newPage();
+        const firstFlow = page.locator(".wp-flow-caption h2").first();
+        const explore = async () => {
+          const control = page.locator(".wp-flow-row").first().locator(".wp-exploration")
+            .frameLocator("iframe").getByRole("button", { name: "Count 0" });
+          await control.click();
+          await expect.poll(async () => (await historyContext.cookies(url)).some(cookie =>
+            cookie.name === "wisnip-flow-local")).toBe(true);
+        };
+        const signInAs = async (account: typeof user) => {
+          const expires_at = Math.floor(Date.now() / 1000) + 3600;
+          const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+          const access_token = encode({ alg: "HS256", typ: "JWT" }) + "." +
+            encode({ sub: account.id, exp: expires_at, aud: account.aud, role: account.role }) + ".fixture";
+          await historyContext.addCookies([{ url, name: "sb-127-auth-token", value: "base64-" +
+            encode({ access_token, refresh_token: "fixture", expires_at, user: account }) }]);
+        };
+
+        await page.goto(url + "/flow");
+        await firstFlow.waitFor();
+        expect(await firstFlow.textContent()).toBe("Flow 1");
+        await page.locator(".wp-flow-frame").first().frameLocator("iframe").locator("[data-frame]").waitFor();
+        expect((await historyContext.cookies(url)).some(cookie => cookie.name === "wisnip-flow-local")).toBe(false);
+        await explore();
+        await page.reload();
+        await expect.poll(() => firstFlow.textContent()).toBe("Flow 2");
+        expect(historyBatches).toHaveLength(0);
+
+        await signInAs(user);
+        await page.reload();
+        await expect.poll(() => firstFlow.textContent()).toBe("Flow 2");
+        await page.getByRole("link", { name: "Science", exact: true }).first().click();
+        await expect.poll(() => firstFlow.textContent()).toBe("Flow 2");
+        expect(historyBatches).toHaveLength(0);
+
+        rejectHistory = true;
+        await page.reload();
+        await expect.poll(() => firstFlow.textContent()).toBe("Flow 2");
+        await expect.poll(() => rejectedHistory).toBeGreaterThan(0);
+        expect(historyBatches).toHaveLength(0);
+
+        await signInAs(other);
+        const otherTab = await historyContext.newPage();
+        await otherTab.bringToFront();
+        await otherTab.goto(url + "/flow");
+        await expect.poll(() => otherTab.locator(".wp-flow-caption h2").first().textContent()).toBe("Flow 1");
+        expect(historyBatches).toHaveLength(0);
+
+        await signInAs(user);
+        rejectHistory = false;
+        await page.reload();
+        await page.bringToFront();
+        await expect.poll(() => historyBatches.length).toBeGreaterThan(0);
+        for (const batch of historyBatches) {
+          expect(batch).toMatchObject({ owner: user.id, records: [{ entry: rows[0].id, completed: false }] });
+        }
+        await expect.poll(async () => page.evaluate(async () => {
+          const db = await new Promise<IDBDatabase>((resolve, reject) => {
+            const open = indexedDB.open("wisnip-flow-history", 1);
+            open.onsuccess = () => resolve(open.result);
+            open.onerror = () => reject(open.error);
+          });
+          return new Promise<number>((resolve, reject) => {
+            const read = db.transaction("records").objectStore("records").getAll();
+            read.onsuccess = () => { resolve(read.result.filter(record => record.pending).length); db.close(); };
+            read.onerror = () => reject(read.error);
+          });
+        })).toBe(0);
+        await historyContext.clearCookies({ name: "sb-127-auth-token" });
+        await page.goto(url + "/flow");
+        await expect.poll(() => firstFlow.textContent()).toBe("Flow 1");
+      } finally {
+        await historyContext.close();
+      }
       const studio = await browser.newPage({ viewport: { width: 1366, height: 900 } });
       try {
         const expires_at = Math.floor(Date.now() / 1000) + 3600;
@@ -315,6 +421,9 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
     } finally {
       await browser.close();
     }
+  } catch (error) {
+    if (appErrors) console.error(appErrors);
+    throw error;
   } finally {
     app.kill();
     database.closeAllConnections();

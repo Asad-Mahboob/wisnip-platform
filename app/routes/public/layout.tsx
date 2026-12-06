@@ -4,13 +4,15 @@ import { editionPreview } from "../../public/preview.server";
 import { data, Link, NavLink, Outlet, useLocation, useNavigation, useRouteError } from "react-router";
 import type { ShouldRevalidateFunctionArgs } from "react-router";
 import { CircleUserRound, Clapperboard, House, LibraryBig, MessagesSquare, Search, Settings, Waves } from "lucide-react";
-import { createContext, lazy, Suspense, useContext, useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { createContext, lazy, Suspense, useContext, useEffect, useId, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import type { Route } from "./+types/layout";
 import { catalogue, publicRequest } from "../../public/data.server";
 import { editionStyle } from "../../public/theme";
 import type { Publication } from "../../catalogue/published.server";
 import "@fontsource-variable/inter";
 import "../../public/platform.css";
+
+import { BrowserFlowHistory } from "../../public/flow-history.browser";
 
 const LibraryDetail = lazy(() => import("../../public/library-detail"));
 
@@ -53,7 +55,7 @@ export function shouldRevalidate({ currentUrl, nextUrl, formMethod, defaultShoul
 type Overlay = { type: "auth"; reason: string } | { type: "library"; id: string } | { type: "panel"; title: string; body: ReactNode };
 type Platform = { edition: Publication | null; user: { id: string; name: string } | null;
   preferences: { appearance?: string; audio?: boolean; narration?: string; subtitles?: string; subtitleVisibility?: boolean } | null;
-  preview: boolean; blocked: boolean; open: (value: Overlay) => void; muted: boolean; setMuted: (value: boolean) => void };
+  flowHistory: BrowserFlowHistory; preview: boolean; blocked: boolean; open: (value: Overlay) => void; muted: boolean; setMuted: (value: boolean) => void };
 const Context = createContext<Platform | null>(null);
 export function usePlatform() { return useContext(Context)!; }
 
@@ -102,6 +104,8 @@ function browserPreference(key: string, value?: string) {
 
 export default function PlatformLayout({ loaderData }: Route.ComponentProps) {
   const { edition, user, preferences, preview, previewTheme } = loaderData;
+  const flowHistory = useMemo(() => new BrowserFlowHistory(user?.id), [user?.id]);
+  useEffect(() => preview ? undefined : flowHistory.start(), [flowHistory, preview]);
   const location = useLocation();
   const [overlay, setOverlay] = useState<Overlay | null>(null);
   const [muted, setMuted] = useState(preferences?.audio === false);
@@ -150,7 +154,7 @@ export default function PlatformLayout({ loaderData }: Route.ComponentProps) {
   }
   const next = location.pathname + location.search;
   return <div className="wp-platform" data-preview-theme={previewTheme} aria-busy={navigation.state === "loading"} style={editionStyle(edition && "accent" in edition.metadata ? edition.metadata : undefined)}>
-    <Context.Provider value={{ edition, user, preferences, preview, blocked: !!overlay || !!destination, open: setOverlay, muted,
+    <Context.Provider value={{ edition, user, preferences, preview, flowHistory, blocked: !!overlay || !!destination, open: setOverlay, muted,
       setMuted: value => { setMuted(value); browserPreference("wisnip-muted", String(value)); } }}>
       <a className="wp-skip" href="#main">Skip to content</a>
       <header className="wp-top"><div className="wp-nav-inner">

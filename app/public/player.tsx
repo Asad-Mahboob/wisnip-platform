@@ -1,3 +1,4 @@
+import { samplePlayback, viewingLevel, type PlaybackSample } from "./flow-history";
 import { Skeleton } from "./skeleton";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Captions, Maximize, Pause, Play, Volume2, VolumeX } from "lucide-react";
@@ -45,7 +46,7 @@ let rejectedHistoryViewer: string | undefined;
 export default function Player({ entry, revision, active, playbackEnabled = true, mode, opening, start = 0, onPlayingChange, onPlayIntent, onPreparedChange, reveal = true, fitExploration = false }: {
   entry: string; revision: string; active: boolean; playbackEnabled?: boolean; mode: "flow" | "journey" | "background" | "exploration"; opening?: Promise<Production | null>; start?: number; onPlayingChange?: (playing: boolean) => void; onPlayIntent?: (play: boolean) => void; onPreparedChange?: (ready: boolean) => void; reveal?: boolean; fitExploration?: boolean;
 }) {
-  const { blocked, muted, setMuted, open, user, preferences, preview } = usePlatform();
+  const { blocked, muted, setMuted, open, user, preferences, preview, flowHistory } = usePlatform();
   const mutedPreference = useRef(muted);
   mutedPreference.current = muted;
   const [VisualPreview, setVisualPreview] = useState<Awaited<ReturnType<typeof loadVisualPreview>>["VisualPreview"]>();
@@ -80,8 +81,11 @@ export default function Player({ entry, revision, active, playbackEnabled = true
   const surface = useRef<HTMLDivElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const indicatorTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const flowSample = useRef<PlaybackSample>(undefined);
+  const recordedLevel = useRef(0);
   const historyAt = useRef<{ time: number; position: number; completed: boolean }>(undefined);
-  const positionKey = `wisnip-position-${entry}-${revision}`;
+  const flowOwner = mode === "flow" || mode === "exploration" ? (user?.id ?? "guest") + "-" : "";
+  const positionKey = `wisnip-position-${flowOwner}${entry}-${revision}`;
   const position = useRef(start);
   const openingSnapshot = useRef(opening);
   openingSnapshot.current = opening;
@@ -381,9 +385,37 @@ export default function Player({ entry, revision, active, playbackEnabled = true
     void runtime.play({ silent: true }).catch(() => {});
   }, [background, runtime, snapshot?.clock.status, shouldPlay]);
 
-  useEffect(() => { historyAt.current = undefined; }, [entry, revision, user?.id]);
+  useEffect(() => {
+    historyAt.current = undefined;
+    flowSample.current = undefined;
+    recordedLevel.current = 0;
+  }, [entry, revision, user?.id]);
+
+  useEffect(() => {
+    if (recordedLevel.current >= (mode === "flow" ? 3 : 2)) return;
+    if (preview || (mode !== "flow" && mode !== "exploration") || !ready || (!firstFrame && !videoActive) || !active || hidden || blocked ||
+        waiting || !playbackEnabled || !snapshot || document.visibilityState !== "visible") {
+      if (flowSample.current) flowSample.current.status = "paused";
+      return;
+    }
+    const { time, durationInSeconds, status } = snapshot.clock;
+    const sample = samplePlayback(flowSample.current, time, performance.now(), status);
+    flowSample.current = sample;
+    const level = viewingLevel(sample, durationInSeconds);
+    if (level <= recordedLevel.current) return;
+    recordedLevel.current = level;
+    flowHistory.record({ entry, revision, seconds: mode === "exploration" ? 0 : Math.min(86400, Math.max(1, Math.floor(time))),
+      completed: mode === "flow" && level === 3 });
+  }, [mode, ready, firstFrame, videoActive, active, hidden, blocked, waiting, playbackEnabled, snapshot, flowHistory, entry, revision, preview]);
+
+  function recordExploration() {
+    if (preview || !interactiveExploration || !firstFrame || !active || hidden || blocked || recordedLevel.current ||
+        document.visibilityState !== "visible") return;
+    recordedLevel.current = 1;
+    flowHistory.record({ entry, revision, seconds: 0, completed: false });
+  }
   const persistHistory = useCallback((value: RuntimeSnapshot, immediate = false) => {
-    if (!user || user.id === rejectedHistoryViewer || background || mode === "exploration" || value.clock.time <= 0) return;
+    if (!user || user.id === rejectedHistoryViewer || mode !== "journey" || value.clock.time <= 0) return;
     const completed = value.clock.status === "ended";
     const previous = historyAt.current;
     const now = performance.now();
@@ -398,7 +430,7 @@ export default function Player({ entry, revision, active, playbackEnabled = true
       if (response.status === 403) rejectedHistoryViewer = user.id;
       playbackDiagnostic("history-write", { status: response.status, entry, completed });
     }).catch(() => playbackDiagnostic("history-write-failed", { entry }));
-  }, [entry, revision, background, mode, user]);
+  }, [entry, revision, mode, user]);
   useEffect(() => {
     if (ready && snapshot && (playing || snapshot.clock.status === "ended")) persistHistory(snapshot);
   }, [snapshot, playing, ready, persistHistory]);
@@ -414,7 +446,10 @@ export default function Player({ entry, revision, active, playbackEnabled = true
     const next = waiting ? !shouldPlay : runtime.getSnapshot().clock.status !== "playing";
     if (next) {
       if (!muted) unlock(true);
-      if (runtime.getSnapshot().clock.status === "ended") runtime.seek(0);
+      if (runtime.getSnapshot().clock.status === "ended") {
+        flowSample.current = undefined;
+        runtime.seek(0);
+      }
       if (!waiting && !playIntentCallback.current) void runtime.play({ silent: true }).catch(() => {});
     } else { runtime.pause(); persistHistory(runtime.getSnapshot(), true); }
     setManual(next);
@@ -443,12 +478,13 @@ export default function Player({ entry, revision, active, playbackEnabled = true
   const message = useCallback((event: unknown) => {
     if (!event || typeof event !== "object") return;
     const value = event as { type?: unknown; id?: unknown; canvas?: boolean };
+    if (value.type === "wisnip:exploration-gesture") recordExploration();
     if (value.type === "wisnip:surface-tap" && !background &&
       (!value.canvas || productionData?.settings.mode === "timeline")) toggle();
     if (value.type === "wisnip:library" && runtime && typeof value.id === "string" &&
       Array.isArray(productionData?.properties.libraryEntryIds) && productionData?.properties.libraryEntryIds.includes(value.id))
       openLibrary(value.id);
-  }, [runtime, ready, blocked, muted, background, openLibrary, productionData, active, interactiveExploration, waiting, shouldPlay, unlock, persistHistory]);
+  }, [runtime, ready, blocked, muted, background, openLibrary, productionData, active, interactiveExploration, waiting, shouldPlay, unlock, persistHistory, firstFrame, hidden, flowHistory, entry, revision, preview]);
 
   const tracks = useMemo(() => new Map(productionData?.scenes.flatMap(scene =>
     scene.subtitles.map(track => [track.language, track.label] as const))), [productionData]);
@@ -506,6 +542,7 @@ export default function Player({ entry, revision, active, playbackEnabled = true
       <input className="wp-seek" aria-label="Playback position" type="range" min="0" max={clock?.durationInSeconds ?? 1}
         step="0.05" value={clock?.time ?? 0} style={mode === "flow" && clock ? { backgroundSize: 100 * clock.time / clock.durationInSeconds + "% 2px, 100% 2px" } : undefined} disabled={!ready} onChange={event => {
           if (!runtime) return;
+          flowSample.current = undefined;
           runtime.seek(Number(event.target.value));
           setSnapshot(runtime.getSnapshot());
         }}/>

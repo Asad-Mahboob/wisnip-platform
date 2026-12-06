@@ -22,7 +22,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
   void library.catch(() => {});
   const [journeys, history, editions] = await Promise.all([
     catalogue(supabase, ["journey"], { limit: 5 }),
-    user ? supabase.from("wisnip_history").select("entry_id,revision_id,seconds,completed,updated_at").eq("user_id", user.id).eq("completed", false).order("updated_at", { ascending: false }).limit(8) : null,
+    user ? supabase.from("wisnip_watch_history").select("entry_id,revision_id,seconds,completed,updated_at").eq("user_id", user.id).eq("completed", false).order("updated_at", { ascending: false }).limit(8) : null,
     catalogue(supabase, ["edition"], { limit: 1 }),
   ]);
   const draft = new URL(request.url).searchParams.get("editionPreview");

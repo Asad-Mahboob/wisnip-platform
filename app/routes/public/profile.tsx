@@ -16,7 +16,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
     supabase.from("wisnip_profiles").select("display_name,username,bio,avatar").eq("user_id", user.id).maybeSingle(),
     supabase.from("wisnip_reactions").select("target").eq("user_id", user.id).eq("action", "save")
       .order("target").limit(100),
-    supabase.from("wisnip_history").select("entry_id,revision_id,seconds,completed,updated_at").eq("user_id", user.id)
+    supabase.from("wisnip_watch_history").select("entry_id,revision_id,seconds,completed,updated_at").eq("user_id", user.id)
       .order("updated_at", { ascending: false }).limit(24),
     supabase.from("wisnip_posts").select("id").eq("user_id", user.id).order("created_at", { ascending: false }).limit(16),
   ]);

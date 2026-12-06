@@ -460,6 +460,7 @@ send({
 
 window.addEventListener("click", (event) => {
   if (!document.body.hasAttribute("data-wisnip-public-interactions")) return;
+  if (event.isTrusted) window.parent.postMessage({ type: "wisnip:exploration-gesture" }, "*");
   const target = event.target instanceof Element ? event.target : null;
   const term = target?.closest("[data-library-id]");
   const libraryId = term?.getAttribute("data-library-id");
