@@ -1,10 +1,12 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { createServer, type Server } from "node:http";
+import { createServer, request as forwardRequest, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { chromium } from "playwright-core";
 import { expect, it } from "vitest";
-import { createProduction } from "../app/production";
+import { createAudio, createProduction, createScene, createVisual, type Production } from "../app/production";
+import { encodeWav } from "../app/runtime/audio/narration/wav";
+import { narrationKey, narrationSettings } from "../app/runtime/audio/narration/prepared";
 import { pageSize } from "../app/public/pagination";
 
 async function listen(server: Server) {
@@ -102,6 +104,7 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
   let rejectHistory = false;
   let rejectedHistory = 0;
   const historyBatches: { owner: string; records: { entry: string; completed: boolean }[] }[] = [];
+  let savedStudio: Production | undefined;
   const database = createServer(async (request, response) => {
     let body = "";
     for await (const chunk of request) body += chunk;
@@ -147,6 +150,9 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
       result = null;
     } else if (request.url?.startsWith("/rest/v1/admin_roles?")) {
       result = [{ role: "super_admin" }];
+    } else if (request.url?.endsWith("/studio_save")) {
+      savedStudio = args.p_document;
+      result = 2;
     } else if (request.url?.endsWith("/studio_load_working")) {
       const production = [summary, exploration].find(item => item.id === args.p_id);
       result = production && { production, version: 1, versions: [] };
@@ -223,8 +229,9 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
 
           await summaries.nth(11).scrollIntoViewIfNeeded();
           await expect.poll(() => titles.count()).toBe(24);
-          await summaries.nth(23).scrollIntoViewIfNeeded();
-          await expect.poll(() => titles.count()).toBe(36);
+          await summaries.nth(23).evaluate(el => el.scrollIntoView({ block: "end", behavior: "instant" }));
+          await page.evaluate(() => document.querySelector(".wp-flow-next")?.scrollIntoView({ block: "end", behavior: "instant" }));
+          await expect.poll(() => titles.count(), { timeout: 15_000 }).toBe(36);
           expect(new Set(await titles.allTextContents()).size).toBe(36);
           expect(offsets).toEqual([0, 12, 24]);
           expect(await page.locator(".wp-flow-player-slot").count()).toBeLessThanOrEqual(3);
@@ -415,6 +422,165 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
         const timeline = await viewport();
         expect(timeline.overflow).toBe("visible");
         expect(timeline.content).toBeLessThanOrEqual(timeline.height + 1);
+
+        await studio.getByRole("button", { name: "Play or pause" }).click();
+        await expect.poll(async () => Number(await studio.getByRole("slider", { name: "Master playhead" }).inputValue())).toBeGreaterThan(0);
+        await studio.getByRole("button", { name: "Stop", exact: true }).click();
+        const editorPanel = studio.locator("section").filter({ has: studio.getByRole("heading", { name: "Scoped code editor" }) });
+        const json = editorPanel.getByRole("textbox", { name: "Production JSON" });
+        const apply = () => studio.getByRole("button", { name: "Apply", exact: true }).click();
+        const { id: _working, ...production } = summary;
+        const { id: _scene, ...authoredScene } = createScene("Scene authored from JSON", 60);
+        const { id: _parent, ...parent } = createVisual("Parent layer", 60);
+        const { id: _child, ...child } = createVisual("Child layer", 60);
+        const childCode = { language: "jsx", source: "export default () => <button style={{ position: 'absolute', top: 150, left: 160, width: 180, height: 60 }}>Selectable child</button>" };
+        await studio.getByRole("button", { name: "Code", exact: true }).click();
+        await json.fill(JSON.stringify({ ...production, title: "Authored by fixture",
+          scenes: [{ ...authoredScene, visuals: [{ ...parent, children: [{ ...child, code: childCode }] }] }] }));
+        const pasted = await json.inputValue();
+        await studio.getByRole("button", { name: "Visual", exact: true }).click();
+        await studio.getByRole("button", { name: "Split", exact: true }).click();
+        expect(await json.inputValue()).toBe(pasted);
+        await studio.getByRole("button", { name: "Validate", exact: true }).click();
+        await studio.getByText("Valid production", { exact: true }).waitFor();
+        await apply();
+        const target = iframe.contentFrame().getByRole("button", { name: "Selectable child" });
+        await target.waitFor();
+        const local = await target.evaluate(element => {
+          const box = element.getBoundingClientRect();
+          return { x: (box.left + box.width / 2) / innerWidth, y: (box.top + box.height / 2) / innerHeight };
+        });
+        const frame = (await iframe.boundingBox())!;
+        await studio.mouse.click(frame.x + local.x * frame.width, frame.y + local.y * frame.height);
+        const childSelection = studio.getByLabel("Scene strip").getByRole("button", { name: "Child layer", exact: true, pressed: true });
+        await childSelection.waitFor();
+        await iframe.contentFrame().locator("[data-wisnip-visual-selected] > button").waitFor();
+        expect(JSON.parse(await json.inputValue()).name).toBe("Child layer");
+        const timelinePanel = studio.locator("section").filter({ has: studio.getByRole("heading", { name: "Master timeline" }) });
+        await timelinePanel.getByRole("button", { name: "Parent layer", exact: true }).click();
+        await expect.poll(() => iframe.contentFrame().locator("[data-wisnip-visual-selected]").getAttribute("data-wisnip-visual-id"))
+          .toBe(JSON.parse(await json.inputValue()).id);
+        await expect.poll(() => childSelection.count()).toBe(0);
+        await timelinePanel.getByRole("button", { name: "Child layer", exact: true }).click();
+        await studio.getByRole("button", { name: "Visual source", exact: true }).click();
+        const source = studio.getByRole("textbox", { name: "Visual source" });
+        await source.fill("export default () => <");
+        await apply();
+        await studio.getByText(/visual.code:/).waitFor();
+        await editorPanel.getByRole("button", { name: "Discard", exact: true }).click();
+        await studio.getByRole("button", { name: "Visual JSON", exact: true }).click();
+
+        const create = async (kind: string, payload: unknown) => {
+          await studio.getByLabel("Create from JSON").selectOption(kind);
+          await json.fill(JSON.stringify(payload));
+          await apply();
+          await expect.poll(async () => {
+            try { return JSON.parse(await json.inputValue()).id; } catch { return undefined; }
+          }).toBeTruthy();
+        };
+        const { id: _effect, ...effect } = createAudio({ type: "code",
+          code: { language: "javascript", source: '{"notes":[{"startTime":0,"frequency":220,"duration":0.5,"volume":0.1}]}' } },
+          "Fixture sound", "effect", 60);
+        const { id: _speech, ...speech } = createAudio({ type: "narration", text: "Fixture speech",
+          voice: "am_onyx", language: "en" }, "Fixture narration", "narration", 60);
+        const subtitle = { language: "en", label: "Fixture subtitles", style: {},
+          cues: [{ text: "Fixture cue", startFrame: 0, durationInFrames: 30 }] };
+        await create("scene", { ...authoredScene, name: "Second scene", visuals: [{ ...parent }], audio: [effect], subtitles: [subtitle] });
+        await create("visual", { ...child, name: "Separate visual", code: childCode, enabled: false });
+        await create("audio", { ...effect, name: "Second sound" });
+        await create("subtitle", { ...subtitle, label: "Second track" });
+        await create("narration", speech);
+        await timelinePanel.getByRole("button", { name: "Second sound", exact: true }).click();
+        const inspector = studio.locator("section").filter({ has: studio.getByRole("heading", { name: "Inspector" }) });
+        await inspector.getByRole("button", { name: "Second sound", exact: true, pressed: true }).waitFor();
+        expect(JSON.parse(await json.inputValue()).name).toBe("Second sound");
+        await inspector.getByLabel("Name", { exact: true }).fill("Renamed sound");
+        await inspector.getByLabel("Name", { exact: true }).press("Tab");
+        await expect.poll(async () => JSON.parse(await json.inputValue()).name).toBe("Renamed sound");
+        await inspector.getByRole("button", { name: "Save audio edits" }).click();
+        await inspector.getByRole("button", { name: "Prepare audio", exact: true }).click();
+        const previewClip = inspector.getByRole("button", { name: "Preview clip" });
+        await expect.poll(() => previewClip.isEnabled()).toBe(true);
+        await previewClip.click();
+        const previewPanel = studio.locator("section").filter({ has: studio.getByRole("heading", { name: "Production preview" }) });
+        await studio.getByRole("slider", { name: "Master playhead" }).fill("61");
+        await previewPanel.getByText("Fixture cue", { exact: true }).first().waitFor();
+
+        await studio.getByRole("button", { name: "Production", exact: true }).click();
+        const valid = JSON.parse(await json.inputValue());
+        await json.fill("{");
+        await apply();
+        await studio.getByText(/Malformed JSON/).waitFor();
+        await editorPanel.getByRole("button", { name: "Discard", exact: true }).click();
+        expect(JSON.parse(await json.inputValue())).toEqual(valid);
+        await studio.getByRole("button", { name: "Save production", exact: true }).click();
+        await studio.getByText("Saved to Supabase", { exact: true }).waitFor();
+        expect(savedStudio).toEqual(valid);
+
+        const narrationCalls: string[] = [];
+        studio.on("request", request => { if (request.url().includes("/admin/narration-api")) narrationCalls.push(request.method()); });
+        const prepared: Production = structuredClone(valid);
+        const second = prepared.scenes[1];
+        const clip = second.audio.find(item => item.name === "Fixture narration")!;
+        if (clip.source.type !== "narration") throw new Error("Expected the authored narration clip");
+        const assetId = randomUUID(), revisionId = randomUUID(), alias = randomUUID();
+        const wav = Buffer.from(encodeWav(new Float32Array(2400), 24000));
+        const resource = { format: "wisnip-resource", version: 1, id: assetId, revisionId, name: "Prepared fixture speech",
+          description: "", kind: "audio", target: "audio", parameters: [], dependencies: [], tags: [], metadata: {}, createdAt: new Date(0).toISOString(),
+          source: { type: "asset", bucket: "fixture", path: "fixture-audio.wav", mimeType: "audio/wav", byteSize: wav.length, checksum: null } };
+        await studio.route("**/fixture-audio.wav", route => route.fulfill({ contentType: "audio/wav", body: wav }));
+        await studio.route(requestUrl => requestUrl.pathname === "/admin/studio-api" && requestUrl.searchParams.get("resource") === assetId,
+          route => route.fulfill({ json: new URL(route.request().url()).searchParams.has("asset") ? { url: url + "/fixture-audio.wav" } : { resource } }));
+        clip.source.preparedResourceRefId = alias;
+        clip.source.preparedKey = await narrationKey(narrationSettings(clip));
+        prepared.resources.push({ id: alias, resourceId: assetId, revisionId, parameters: {} });
+        await json.fill(JSON.stringify(prepared));
+        await apply();
+        await expect.poll(async () => JSON.parse(await json.inputValue()).resources?.[0]?.id).toBe(alias);
+        const separate = second.visuals.find(item => item.name === "Separate visual")!;
+        await studio.getByLabel("Edit scene component").selectOption(separate.id);
+        await inspector.getByLabel("Visible", { exact: true }).check();
+        await inspector.getByRole("button", { name: "Save visual edits" }).click();
+        await iframe.contentFrame().getByRole("button", { name: "Selectable child" }).waitFor();
+        await studio.getByRole("button", { name: "Production", exact: true }).click();
+        const afterVisualEdit: Production = JSON.parse(await json.inputValue());
+        expect(afterVisualEdit.scenes[1].audio.find(item => item.id === clip.id)?.source).toEqual(clip.source);
+        expect(afterVisualEdit.resources).toEqual(prepared.resources);
+        expect(narrationCalls).toEqual([]);
+
+        // The fixture proxy simulates a replaced build without touching any compiled files.
+        let missingRuntime = true;
+        const assetProxy = createServer((request, response) => {
+          if (missingRuntime && /^\/assets\/visual-runtime-[^/?]+\.js(?:\?|$)/.test(request.url ?? "")) {
+            response.writeHead(404, { "Content-Type": "text/plain", "Cache-Control": "no-store" });
+            response.end("Missing fixture asset");
+            return;
+          }
+          const upstream = forwardRequest(new URL(request.url ?? "/", url),
+            { method: request.method, headers: request.headers }, result => {
+              response.writeHead(result.statusCode ?? 502, result.headers);
+              result.pipe(response);
+            });
+          upstream.on("error", () => { response.writeHead(502); response.end(); });
+          request.pipe(upstream);
+        });
+        const proxyUrl = "http://127.0.0.1:" + await listen(assetProxy);
+        try {
+          const diagnostic = await browser.newPage({ viewport: { width: 1366, height: 900 },
+            storageState: await studio.context().storageState() });
+          try {
+            await diagnostic.goto(proxyUrl + "/admin/studio?id=" + summary.id);
+            await diagnostic.getByText(/did not acknowledge the sandbox.*HTTP 404/).first().waitFor({ timeout: 22_000 });
+            missingRuntime = false;
+            await diagnostic.getByRole("button", { name: "Reload preview" }).click();
+            await diagnostic.frameLocator('iframe[title="Wisnip production preview"]').locator("[data-frame]").waitFor();
+          } finally {
+            await diagnostic.close();
+          }
+        } finally {
+          assetProxy.closeAllConnections();
+          assetProxy.close();
+        }
       } finally {
         await studio.close();
       }

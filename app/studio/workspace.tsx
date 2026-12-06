@@ -1,4 +1,4 @@
-import { attachPreparedNarration, narrationFromSubtitles } from "./narration-commands";
+import { attachPreparedNarration, narrationFromSubtitles, narrationSourceIdentity } from "./narration-commands";
 import { narrationKey, narrationSettings } from "../runtime/audio/narration/prepared";
 import { sceneFingerprint } from "../production/prerender";
 import { insertLibraryResource, updateLibraryReference, removeLibraryReference } from "./resource-commands";
@@ -33,13 +33,12 @@ import {
 } from "./commands";
 import { createVisual, createAudio } from "../production/create";
 import {
-  importProduction,
   locateVisual,
   duplicateVisual,
   moveVisual,
 } from "./visual-authoring";
 import { updateVisual, removeVisual } from "./commands";
-import { scopedText, applyScope, type Scope } from "./scoped-editor";
+import { scopedText, scopeValue, applyAuthoring, changedVisualSources, type Scope, type Creation } from "./scoped-editor";
 import type { VisualElement } from "../production/types";
 import { createProduction } from "../production/create";
 import type { Production } from "../production/types";
@@ -181,21 +180,6 @@ function Handle({
     />
   );
 }
-// JSON edits may change content, not structural identity. Use Studio actions for structure.
-function identitySignature(p: Production): string {
-  const visual = (v: VisualElement): unknown => [v.id, v.children.map(visual)];
-  return JSON.stringify([
-    p.id,
-    p.resources.map((r) => r.id),
-    p.scenes.map((s) => [
-      s.id,
-      s.visuals.map(visual),
-      s.audio.map((a) => a.id),
-      s.subtitles.map((t) => [t.id, t.cues.map((c) => c.id)]),
-    ]),
-  ]);
-}
-
 export function StudioWorkspace({ opening, canEdit = true, canPublish = true }: { opening?: Promise<StudioOpening>; canEdit?: boolean; canPublish?: boolean } = {}) {
   // Initialize after hydration: factory IDs are random and must not differ between SSR and client.
   const [doc, setDoc] = useState<StudioDocument | null>(null);
@@ -311,6 +295,10 @@ function Workspace({
   );
   const scene = p.scenes.find((s) => s.id === selected) ?? p.scenes[0];
   const [scope, setScope] = useState<Scope>({ kind: "production" });
+  const [audioInspector, setAudioInspector] = useState(false);
+  const [creation, setCreation] = useState<Creation>();
+  const editor = useRef<HTMLTextAreaElement>(null);
+  const selectedVisualButton = useRef<HTMLButtonElement>(null);
   const [mode, setMode] = useState<"json" | "source" | "import">("json");
   const [language, setLanguage] = useState<
     "javascript" | "typescript" | "jsx" | "tsx"
@@ -347,17 +335,38 @@ function Workspace({
       : undefined;
   const canonical = useMemo(() => {
     if (mode === "source") return visual?.code?.source ?? "";
-    if (mode === "import") return "";
-    try {
-      if (scope.kind === "production") return JSON.stringify(p, null, 2);
-      if (scope.kind === "scene") return JSON.stringify(p.scenes.find(item => item.id === scope.id), null, 2);
-      return scopedText(p, scope);
-    } catch {
-      return scopedText(p, { kind: "production" });
+    if (mode === "import" || creation) return "";
+    return scopedText(p, scope);
+  }, [p, scope, mode, creation, visual?.code?.source]);
+  useEffect(() => {
+    if (scope.kind !== "production" && !scopeValue(p, scope) && draft === null) {
+      setAudioInspector(false);
+      setScope({ kind: "scene", sceneId: scene.id, id: scene.id });
+      setSelected(scene.id);
+      setMode("json");
     }
-  }, [p, scope, mode, visual?.code?.source]);
+  }, [p, scope, scene.id, draft]);
+  useEffect(() => {
+    if (hierarchy && branch === "visuals") selectedVisualButton.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [scope, hierarchy, branch, openVisuals]);
+  const components = useMemo(() => {
+    const items: { kind: "visual" | "audio" | "subtitle"; id: string; label: string }[] = [];
+    function addVisuals(visuals: VisualElement[], parent = "") {
+      for (const item of visuals) {
+        const label = parent + item.name;
+        items.push({ kind: "visual", id: item.id, label: "Visual · " + label });
+        addVisuals(item.children, label + " / ");
+      }
+    }
+    addVisuals(scene.visuals);
+    for (const clip of scene.audio) items.push({ kind: "audio", id: clip.id,
+      label: (clip.source.type === "narration" ? "Narration · " : "Audio · ") + clip.name });
+    for (const track of scene.subtitles) items.push({ kind: "subtitle", id: track.id,
+      label: "Subtitle · " + track.label + " (" + track.language + ")" });
+    return items;
+  }, [scene]);
   const previewMix = useMemo(() => mixDraft ?? readMix(p.properties.audioMixer), [mixDraft, p.properties.audioMixer]);
-  const pending = draft !== null && draft !== canonical;
+  const pending = draft !== null && (draft !== canonical || (mode === "source" && language !== (visual?.code?.language ?? "jsx")));
   useEffect(() => {
     if (draft !== null || tool || timelineDraft) {
       const warn = (e: BeforeUnloadEvent) => {
@@ -368,7 +377,10 @@ function Workspace({
       return () => window.removeEventListener("beforeunload", warn);
     }
   }, [draft, tool, timelineDraft]);
-  function choose(next: Scope) {
+  function choose(next: Scope, keepSource = false) {
+    if (busy) return false;
+    if (!creation && mode !== "import" && next.kind === scope.kind &&
+        (next.kind === "production" || (scope.kind !== "production" && next.id === scope.id))) return true;
     if (tool || mixDraft || timelineDraft) {
       setIssue("Save or discard tool edits first.");
       return false;
@@ -377,8 +389,14 @@ function Workspace({
       return false;
     setDraft(null);
     setIssue("");
+    setCreation(undefined);
+    setAudioInspector(next.kind === "audio");
     setScope(next);
-    setMode("json");
+    if (next.kind !== "production") setSelected(next.sceneId);
+    if (keepSource && mode === "source" && next.kind === "visual") {
+      const nextScene = p.scenes.find(item => item.id === next.sceneId);
+      setLanguage((nextScene && locateVisual(nextScene.visuals, next.id)?.value.code?.language) ?? "jsx");
+    } else setMode("json");
     return true;
   }
   function selectScene(id: string) {
@@ -390,76 +408,128 @@ function Workspace({
       setMenu(false);
     }
   }
-  function commit(validateOnly = false) {
-    if (tool || busy || timelineDraft || mixDraft) return;
+  async function commit(validateOnly = false) {
+    if (tool || busy || timelineDraft || mixDraft || (!canEdit && !validateOnly)) return;
+    setBusy(true);
     try {
+      const text = draft ?? canonical;
+      const current = doc.getSnapshot().production;
+      const authored = mode === "source" ? undefined : applyAuthoring(current,
+        mode === "import" ? { kind: "production" } : scope, text, { create: creation, replace: mode === "import" });
+      const source = mode === "source" ? { language, source: text } : undefined;
+      const sources = source ? [{ code: source, path: "visual.code" }]
+        : authored ? changedVisualSources(current, authored.production) : [];
+      if (authored) {
+        const before = new Set(current.resources.map(ref => JSON.stringify([ref.resourceId, ref.revisionId])));
+        for (const item of current.scenes) {
+          if (item.prerender) before.add(JSON.stringify([item.prerender.resourceId, item.prerender.revisionId]));
+        }
+        const added = new Map<string, { resourceId: string; revisionId: string; path: string }>();
+        function check(ref: { resourceId: string; revisionId: string }, path: string) {
+          const key = JSON.stringify([ref.resourceId, ref.revisionId]);
+          if (!before.has(key) && !added.has(key)) added.set(key, { ...ref, path });
+        }
+        authored.production.resources.forEach((ref, index) => check(ref, "resources." + index));
+        authored.production.scenes.forEach((item, index) => {
+          if (item.prerender) check(item.prerender, "scenes." + index + ".prerender");
+        });
+        if (added.size) {
+          const { fetchLibraryRevision } = await import("./resource-library");
+          const revisions = [...added.values()];
+          for (let index = 0; index < revisions.length; index += 8) {
+            await Promise.all(revisions.slice(index, index + 8).map(async ref => {
+              try {
+                const found = await fetchLibraryRevision(ref.resourceId, ref.revisionId, AbortSignal.timeout(10_000));
+                if (found.id !== ref.resourceId || found.revisionId !== ref.revisionId)
+                  throw new Error("Returned revision does not match the supplied reference.");
+              } catch (error) {
+                throw new Error(ref.path + ": " + (error instanceof Error ? error.message : String(error)));
+              }
+            }));
+          }
+        }
+      }
+      if (sources.length) {
+        const { compileVisual } = await import("../runtime/visual/compiler");
+        for (const item of sources) {
+          const result = compileVisual(item.code);
+          if (!result.success) throw new Error(item.path + ": " + result.errors.join("\n"));
+        }
+      }
       const command = (candidate: Production) => {
-        const identities = identitySignature(candidate);
-        if (mode === "import") importProduction(candidate, draft ?? "");
-        else if (mode === "source") {
-          if (!visual) throw new Error("Select a visual");
-          updateVisual(scene.id, visual.id, {
-            code: { language, source: draft ?? canonical },
-          })(candidate);
-        } else if (scope.kind === "production") {
-          const value = JSON.parse(draft ?? canonical);
-          if (value.id !== undefined && value.id !== candidate.id)
-            throw Error("Production ID cannot change. Use Import production to replace content.");
-          Object.assign(candidate, value, { id: candidate.id, title: candidate.title });
-        } else if (scope.kind === "scene") {
-          const i = candidate.scenes.findIndex((s) => s.id === scope.id);
-          const value = JSON.parse(draft ?? canonical);
-          if (i < 0 || value.id !== scope.id)
-            throw Error("Scene ID cannot change");
-          candidate.scenes[i] = value;
-        } else applyScope(candidate, scope, draft ?? canonical);
-        if (mode === "json" && identitySignature(candidate) !== identities)
-          throw new Error(
-            "IDs and structural ordering are immutable in JSON edits. Use Studio controls to add, delete, duplicate or reorder elements.",
-          );
+        if (authored) Object.assign(candidate, authored.production);
+        else {
+          if (!visual) throw new Error("Select a visual.");
+          updateVisual(scene.id, visual.id, { code: { language, source: text } })(candidate);
+        }
       };
       if (validateOnly) {
-        const probe = new StudioDocument(p);
-        const result = probe.edit(command);
-        setIssue(
-          result.success
-            ? "Valid production"
-            : result.issues.map((i) => i.message).join("\n"),
-        );
+        const result = authored ? { success: true as const } : new StudioDocument(current).edit(command);
+        setIssue(result.success ? "Valid production" : result.issues.map(i => i.path + ": " + i.message).join("\n"));
         return;
       }
-      if (
-        mode === "import" &&
-        !window.confirm("Replace this production content? Undo is available.")
-      )
-        return;
+      if (mode === "import" && !window.confirm("Replace this production content? Undo is available.")) return;
       const result = doc.edit(command);
-      if (result.success) {
-        setDraft(null);
-        setIssue("");
-        if (mode === "import") {
-          setMode("json");
-          setScope({ kind: "production" });
-          setSelected(doc.getSnapshot().production.scenes[0].id);
-          setHierarchy(false);
-          setBranch(null);
-          setOpenVisuals([]);
-        }
-      } else setIssue(result.issues.map((i) => i.message).join("\n"));
-    } catch (e) {
-      setIssue(e instanceof Error ? e.message : String(e));
+      if (!result.success) {
+        setIssue(result.issues.map(i => i.path + ": " + i.message).join("\n"));
+        return;
+      }
+      setDraft(null);
+      setIssue("");
+      if (authored) {
+        setScope(authored.scope);
+        setAudioInspector(authored.scope.kind === "audio");
+        setCreation(undefined);
+        setMode("json");
+        if (authored.scope.kind !== "production") setSelected(authored.scope.sceneId);
+        else if (!authored.production.scenes.some(item => item.id === selected)) setSelected(authored.production.scenes[0].id);
+      }
+    } catch (error) {
+      setIssue(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(false);
     }
   }
   function changeMode(next: "json" | "source" | "import") {
-    if (tool || timelineDraft) {
+    if (tool || timelineDraft || mixDraft || busy) {
       setIssue("Save or discard tool edits first.");
       return;
     }
     if (pending && !window.confirm("Discard unapplied edits?")) return;
     setDraft(null);
+    setCreation(undefined);
     setIssue("");
     setMode(next);
     if (next === "source") setLanguage(visual?.code?.language ?? "jsx");
+  }
+  function createFromJson(kind: Creation["kind"], child = false) {
+    if (!canEdit || tool || busy || timelineDraft || mixDraft) return;
+    if (pending && !window.confirm("Discard unapplied edits?")) return;
+    setIssue("");
+    setDraft(null);
+    setMode("json");
+    setCreation({ kind, sceneId: scene.id, parentId: child ? visual?.id : undefined });
+  }
+  function selectVisualComponent(sceneId: string, id: string, reveal = false) {
+    const target = p.scenes.find(item => item.id === sceneId);
+    if (!target) return false;
+    function ancestors(items: VisualElement[], parents: string[]): string[] | undefined {
+      for (const item of items) {
+        if (item.id === id) return parents;
+        const nested = ancestors(item.children, [...parents, item.id]);
+        if (nested) return nested;
+      }
+    }
+    const parents = ancestors(target.visuals, []);
+    if (!parents || !choose({ kind: "visual", sceneId, id }, true)) return false;
+    setOpenVisuals(current => [...new Set([...current, ...parents])]);
+    if (reveal) {
+      setHierarchy(true);
+      setBranch("visuals");
+      setLayout(current => current.hidden.includes("visual")
+        ? { ...current, hidden: current.hidden.filter(panel => panel !== "visual") } : current);
+    }
+    return true;
   }
   function patchVisual(patch: Partial<Omit<VisualElement, "id" | "children">>) {
     if (!visual || pending || busy || timelineDraft) return;
@@ -541,6 +611,8 @@ function Workspace({
     setTool(null);
     setTimelineDraft(null);
     setDraft(null);
+    setCreation(undefined);
+    setAudioInspector(false);
     const r = doc.edit((candidate) =>
       Object.assign(candidate, structuredClone(value), { id: candidate.id }),
     );
@@ -572,9 +644,9 @@ function Workspace({
       <div key={v.id} className="flex shrink-0 items-center gap-1">
         <button
           className={`${button} whitespace-nowrap ${scope.kind === "visual" && scope.id === v.id ? "bg-accent/10 border-accent" : ""}`}
-          onClick={() =>
-            choose({ kind: "visual", sceneId: scene.id, id: v.id })
-          }
+          ref={scope.kind === "visual" && scope.id === v.id ? selectedVisualButton : undefined}
+          aria-pressed={scope.kind === "visual" && scope.id === v.id}
+          onClick={() => selectVisualComponent(scene.id, v.id)}
         >
           {v.name}
           {v.children.length > 0 ? " · " + v.children.length : ""}
@@ -730,12 +802,41 @@ function Workspace({
           <button className={button} onClick={() => changeMode("import")}>
             Import production
           </button>
-          {visual && (
+          <select aria-label="Edit scene" value={!creation && mode !== "import" && scope.kind === "scene" ? scene.id : ""}
+            disabled={busy} onChange={event => { if (event.target.value) selectScene(event.target.value); }}>
+            <option value="">Scenes</option>
+            {p.scenes.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </select>
+          <select aria-label="Edit scene component"
+            value={!creation && scope.kind !== "production" && scope.kind !== "scene" ? scope.id : ""}
+            disabled={!components.length || busy}
+            onChange={event => {
+              const item = components.find(component => component.id === event.target.value);
+              if (item?.kind === "visual") selectVisualComponent(scene.id, item.id);
+              else if (item) choose({ kind: item.kind, sceneId: scene.id, id: item.id });
+            }}>
+            <option value="">Scene components</option>
+            {components.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+          </select>
+          <select aria-label="Create from JSON" value="" disabled={!canEdit || !!tool || busy || !!timelineDraft || !!mixDraft}
+            onChange={event => {
+              const value = event.target.value;
+              if (value) createFromJson(value === "child" ? "visual" : value as Creation["kind"], value === "child");
+            }}>
+            <option value="">New from JSON</option>
+            <option value="scene">Scene</option>
+            <option value="visual">Visual</option>
+            {visual && <option value="child">Child visual</option>}
+            <option value="narration">Narration</option>
+            <option value="audio">Audio</option>
+            <option value="subtitle">Subtitle</option>
+          </select>
+          {visual && !creation && mode !== "import" && (
             <button
               className={button}
               onClick={() => changeMode(mode === "source" ? "json" : "source")}
             >
-              {mode === "source" ? "JSON" : "Source"}
+              {mode === "source" ? "Visual JSON" : "Visual source"}
             </button>
           )}
           {mode === "source" && (
@@ -752,49 +853,45 @@ function Workspace({
             </select>
           )}
           <span className="text-xs text-muted">
-            {mode === "import" ? "Import" : scope.kind}
+            {mode === "import" ? "Import production" : creation ? "New " + creation.kind : scope.kind === "audio" && scene.audio.find(clip => clip.id === scope.id)?.source.type === "narration" ? "narration" : scope.kind}
           </span>
-          <button className={button} onClick={() => commit(true)}>
+          <button className={button} disabled={busy || !!tool || !!mixDraft || !!timelineDraft} onClick={() => void commit(true)}>
             Validate
           </button>
           <button
             className={button}
-            disabled={!pending && mode !== "source"}
-            onClick={() => commit()}
+            disabled={!canEdit || busy || !!tool || !!mixDraft || !!timelineDraft || (!pending && mode !== "source")}
+            onClick={() => void commit()}
           >
             Apply
           </button>
+          <button className={button} onClick={() => {
+            void Promise.resolve().then(() => navigator.clipboard.writeText(draft ?? canonical)).then(() => setIssue("Copied")).catch(() => {
+              editor.current?.focus();
+              editor.current?.select();
+              setIssue("Use your browser’s copy command to copy the selected text.");
+            });
+          }}>Copy</button>
           <button
             className={button}
             disabled={!pending}
             onClick={() => {
               setDraft(null);
+              if (mode === "source") setLanguage(visual?.code?.language ?? "jsx");
               setIssue("");
             }}
           >
             Discard
           </button>
         </div>
-        {mode === "import" && (
-          <p className="px-2 pb-1 text-xs text-muted">Import replaces content, preserves the production name and ID, and generates new scene and element IDs.</p>
-        )}
-        {mode === "json" && (
-          <p className="px-2 pb-1 text-xs text-muted">
-            IDs are locked on Validate and Apply. Use Studio controls for
-            structural changes.
-          </p>
-        )}
         <textarea
+          ref={editor}
           aria-label={mode === "source" ? "Visual source" : "Production JSON"}
-          placeholder={
-            mode === "import"
-              ? "Paste production content here. IDs and title are assigned automatically."
-              : undefined
-          }
+          placeholder={creation ? "Paste " + creation.kind + " JSON" : mode === "import" ? "Paste complete production JSON" : undefined}
           spellCheck={false}
           className="min-h-0 flex-1 resize-none bg-page p-3 font-mono text-xs outline-none"
           value={draft ?? canonical}
-          readOnly={!!tool || busy || !!timelineDraft}
+          readOnly={!canEdit || !!tool || busy || !!timelineDraft || !!mixDraft}
           onChange={(e) => {
             setDraft(e.target.value);
             setIssue("");
@@ -1104,6 +1201,8 @@ function Workspace({
             selected={scene.id}
             visible={shown("preview")}
             onRuntime={setRuntime}
+            selectedVisual={scope.kind === "visual" ? scope.id : undefined}
+            onSelectVisual={(sceneId, id) => id === sceneId ? selectScene(sceneId) : selectVisualComponent(sceneId, id, true)}
             mix={previewMix}
             onPrepareNarration={prepareNarration}
             narrationLocked={pendingEdits}
@@ -1144,7 +1243,7 @@ function Workspace({
           } else setIssue(r.issues.map((i) => i.message).join("\n"));
         }}
       /></>
-    ) : scope.kind === "audio" ? (
+    ) : scope.kind === "audio" || audioInspector ? (
       <AudioTools
         scene={scene}
         fps={p.settings.fps}
@@ -1157,27 +1256,36 @@ function Workspace({
         }
         pending={!!tool && scope.kind === "audio"}
         references={p.resources}
-        onPrepared={(resource, key) => {
+        onPrepared={(clipId, resource, key) => {
+          if (scope.kind !== "audio" || scope.id !== clipId) return;
           if (pending || busy || timelineDraft || mixDraft) return;
           const probe = new StudioDocument(p);
           const result = probe.edit((candidate) => {
-            attachPreparedNarration(candidate, scene.id, scope.id, resource, key);
+            attachPreparedNarration(candidate, scene.id, clipId, resource, key);
           });
           if (result.success) setTool(probe.getSnapshot().production);
           else setIssue(result.issues.map((item) => item.message).join("\n"));
         }}
-        onSelect={(id) =>
-          choose(
-            id
-              ? { kind: "audio", sceneId: scene.id, id }
-              : { kind: "scene", sceneId: scene.id, id: scene.id },
-          )
-        }
+        onSelect={id => {
+          if (choose(id ? { kind: "audio", sceneId: scene.id, id } : { kind: "scene", sceneId: scene.id, id: scene.id })) {
+            setAudioInspector(true);
+          }
+        }}
         onPatch={(patch: Partial<AudioElement>) => {
           if (scope.kind !== "audio" || pending || busy || timelineDraft)
             return;
+          const clipId = scope.id;
           const probe = new StudioDocument(p);
-          const r = probe.edit(updateAudio(scene.id, scope.id, patch));
+          const r = probe.edit(candidate => {
+            const clip = candidate.scenes.find(item => item.id === scene.id)?.audio.find(item => item.id === clipId);
+            if (!clip) throw new Error("The selected audio clip no longer exists.");
+            const previous = narrationSourceIdentity(clip);
+            updateAudio(scene.id, clipId, patch)(candidate);
+            if (previous !== narrationSourceIdentity(clip) && clip.source.type === "narration") {
+              delete clip.source.preparedKey;
+              delete clip.source.preparedResourceRefId;
+            }
+          });
           if (r.success) {
             setTool(probe.getSnapshot().production);
             setIssue("");
@@ -1190,13 +1298,18 @@ function Workspace({
             choose({ kind: "audio", sceneId: scene.id, id: a.id });
         }}
         onDelete={(id) => {
-          if (structural(removeAudio(scene.id, id)))
-            choose({ kind: "scene", sceneId: scene.id, id: scene.id });
+          if (structural(removeAudio(scene.id, id)) && choose({ kind: "scene", sceneId: scene.id, id: scene.id }))
+            setAudioInspector(true);
         }}
       />
     ) : (
       <div className="space-y-3 p-3 text-xs">
-        <p className="font-semibold">{scene.name}</p>
+        <div className="flex items-center justify-between gap-2">
+          <p className="font-semibold">{scene.name}</p>
+          <button className={button} onClick={() => {
+            if (choose({ kind: "scene", sceneId: scene.id, id: scene.id })) setAudioInspector(true);
+          }}>Audio clips</button>
+        </div>
         {tool && scope.kind === "visual" && (
           <div className="flex gap-1">
             <button className={button} onClick={acceptTool}>
@@ -1468,6 +1581,8 @@ function Workspace({
             setScope(next);
             setMode("json");
             setDraft(null);
+          } else if (next.kind === "visual") {
+            if (!selectVisualComponent(next.sceneId, next.id)) return false;
           } else if (!choose(next)) return false;
           if (next.kind !== "production") setSelected(next.sceneId);
           return true;
@@ -1580,6 +1695,19 @@ function Workspace({
           {saveStatus}
         </span>
         <div className="ml-auto flex flex-wrap gap-1">
+          {(["Visual", "Code", "Split"] as const).map(view => (
+            <button key={view} className={button}
+              aria-pressed={!expanded && (view === "Split" ? visible("code") && visible("preview")
+                : view === "Visual" ? visible("preview") && !visible("code") : visible("code") && !visible("preview"))}
+              onClick={() => {
+                setExpanded(null);
+                setLayout(current => {
+                  const hidden: Panel[] = current.hidden.filter(id => id !== "code" && id !== "preview");
+                  if (view !== "Split") hidden.push(view === "Visual" ? "code" : "preview");
+                  return { ...current, hidden };
+                });
+              }}>{view}</button>
+          ))}
           {panels.map((id) => (
             <button
               key={id}

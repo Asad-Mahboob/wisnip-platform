@@ -3,6 +3,13 @@ import { createAudio } from "../production";
 import type { AudioElement, ProductionScene } from "../production";
 import type { Resource } from "../resources";
 
+export function narrationSourceIdentity(element: AudioElement): string | undefined {
+  if (element.source.type !== "narration") return;
+  const { text, voice, language } = element.source;
+  return JSON.stringify([typeof text === "string" ? text.trim() : text, voice, language,
+    typeof element.properties?.speed === "number" ? element.properties.speed : 1]);
+}
+
 export function narrationFromSubtitles(scene: ProductionScene): AudioElement | null {
   const cues = scene.subtitles.find((track) => track.language === "en" && track.cues.some((cue) => cue.text.trim()))?.cues ?? [];
   const text = [...cues].sort((a, b) => a.startFrame - b.startFrame)

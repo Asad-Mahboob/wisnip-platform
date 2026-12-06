@@ -16,8 +16,10 @@ export type VisualRuntimeMessage =
  | { type: "wisnip:register-models"; payload: PreparedVisualModels }
  | { type: "wisnip:register"; modules: VisualModuleRegistration[] }
  | { type: "wisnip:render"; payload: VisualFrameRequest }
+ | { type: "wisnip:studio-selection"; id?: string }
  | { type: "wisnip:dispose" };
 export type VisualRuntimeResponse =
+ | { type: "wisnip:studio-select"; id: string }
  | { type: "wisnip:ready" }
  | { type: "wisnip:models-ready"; diagnostics: { models: number; pending: number; instances: number; animations: number } }
  | { type: "wisnip:models-error"; message: string }

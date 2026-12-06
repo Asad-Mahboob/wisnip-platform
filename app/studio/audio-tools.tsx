@@ -11,6 +11,7 @@ import type {
   AudioCategory,
   ProductionScene,
 } from "../production/types";
+import { narrationSourceIdentity } from "./narration-commands";
 import { createAudio } from "../production/create";
 import {
   rememberWaveform,
@@ -49,7 +50,7 @@ export function AudioTools({
   locked: boolean;
   pending: boolean;
   references: ResourceReference[];
-  onPrepared: (resource: Resource, key: string) => void;
+  onPrepared: (clipId: string, resource: Resource, key: string) => void;
   onSelect: (id: string) => void;
   onPatch: (patch: Partial<AudioElement>) => void;
   onSave: () => void;
@@ -72,9 +73,11 @@ export function AudioTools({
   const applyPrepared = useRef(onPrepared);
   useEffect(() => { applyPrepared.current = onPrepared; }, [onPrepared]);
   const a = scene.audio.find((x) => x.id === selected);
-  const key = JSON.stringify(a?.source.type === "narration" ? {
-    ...a, source: { ...a.source, preparedResourceRefId: undefined, preparedKey: undefined },
-  } : a ?? null);
+  const resourceAlias = a?.source.type === "resource" ? a.source.resourceRefId : undefined;
+  const reference = references.find(entry => entry.id === resourceAlias);
+  const key = JSON.stringify(a && [a.id, a.source.type === "narration" ? narrationSourceIdentity(a) : a.source,
+    reference?.resourceId, reference?.revisionId,
+    a.source.type === "code" ? a.durationInFrames / fps : null]);
   function stop() {
     const n = node.current;
     node.current = null;
@@ -157,7 +160,7 @@ export function AudioTools({
       setStatus(
         `${b.duration.toFixed(2)}s ready${b.duration - a.offsetInSeconds > a.durationInFrames / fps + 1 / fps ? " â€” clip is shorter than audio" : ""}`,
       );
-      if (prepared) applyPrepared.current(prepared.resource, prepared.key);
+      if (prepared) applyPrepared.current(a.id, prepared.resource, prepared.key);
     } catch (e) {
       if (token === generation.current) setStatus(controller.signal.aborted ? "Preparation cancelled." : String(e));
     } finally {
@@ -237,6 +240,7 @@ export function AudioTools({
               key={x.id}
               className={`${btn} ${a?.id === x.id ? "border-accent" : ""}`}
               disabled={pending || locked}
+              aria-pressed={a?.id === x.id}
               onClick={() => onSelect(x.id)}
             >
               {x.name}
@@ -486,7 +490,7 @@ export function AudioTools({
           </div>
           {narration && (
             <div className="space-y-1" aria-live="polite">
-              {narration.device && <p>Backend {narration.device === "webgpu" ? "WebGPU" : "WASM"} · {narration.precision}</p>}
+              {narration.device && <p>Backend {narration.device === "webgpu" ? "WebGPU" : "WASM"} ï¿½ {narration.precision}</p>}
               {narration.fallback && <p>{narration.fallback}</p>}
               {busy && narration.status === "loading" && (
                 <label>Loading Kokoro {Math.round(narration.progress)}%

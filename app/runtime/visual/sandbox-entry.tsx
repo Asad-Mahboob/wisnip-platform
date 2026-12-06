@@ -183,18 +183,18 @@ class VisualErrorBoundary extends React.Component<
   }
 }
 
+const studioSelection = document.body.hasAttribute("data-wisnip-studio-selection");
+let selectedVisual: string | undefined;
+
 function VisualNode({ visual }: { visual: RegisteredVisual }) {
   const children = visual.children.map((child) => (
     <VisualNode key={child.id} visual={child} />
   ));
 
-  if (!visual.moduleId) {
-    return <>{children}</>;
-  }
-
-  const Component = loadVisual(visual.moduleId, visual.entryPoint);
-
-  return <Component {...visual.context}>{children}</Component>;
+  const Component = visual.moduleId ? loadVisual(visual.moduleId, visual.entryPoint) : null;
+  const content = Component ? <Component {...visual.context}>{children}</Component> : <>{children}</>;
+  return studioSelection ? <div style={{ display: "contents" }} data-wisnip-visual-id={visual.id}
+    data-wisnip-visual-selected={visual.id === selectedVisual ? "" : undefined}>{content}</div> : content;
 }
 
 function RenderAcknowledgement({
@@ -311,6 +311,13 @@ function handleMessage(event: MessageEvent<VisualRuntimeMessage>): void {
   }
 
   const message = event.data;
+
+  if (message?.type === "wisnip:studio-selection" && studioSelection) {
+    selectedVisual = message.id;
+    document.getElementById("root")?.querySelectorAll<HTMLElement>("[data-wisnip-visual-id]").forEach(node =>
+      node.toggleAttribute("data-wisnip-visual-selected", node.dataset.wisnipVisualId === selectedVisual));
+    return;
+  }
 
   if (message?.type === "wisnip:dispose") {
     disposed = true;
@@ -439,6 +446,13 @@ function handleMessage(event: MessageEvent<VisualRuntimeMessage>): void {
 }
 
 window.addEventListener("message", handleMessage);
+if (studioSelection) {
+  document.addEventListener("click", event => {
+    if (!event.isTrusted || !(event.target instanceof Element)) return;
+    const id = event.target.closest<HTMLElement>("[data-wisnip-visual-id]")?.dataset.wisnipVisualId;
+    if (id) send({ type: "wisnip:studio-select", id });
+  }, { capture: true });
+}
 
 window.addEventListener("error", (event) => {
   send({

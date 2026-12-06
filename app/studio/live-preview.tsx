@@ -30,6 +30,8 @@ export const LivePreview = memo(function LivePreview({
   onPrepareNarration,
   narrationLocked,
   onAddNarration,
+  selectedVisual,
+  onSelectVisual,
 }: {
   production: Production;
   selected: string;
@@ -39,6 +41,8 @@ export const LivePreview = memo(function LivePreview({
   onPrepareNarration: (signal: AbortSignal, progress: (message: string) => void) => Promise<boolean>;
   narrationLocked: boolean;
   onAddNarration?: () => void;
+  selectedVisual?: string;
+  onSelectVisual?: (scene: string, visual: string) => void;
 }) {
   const [session, setSession] = useState<{
     runtime: ProductionRuntime;
@@ -269,6 +273,11 @@ export const LivePreview = memo(function LivePreview({
             sharedAssetCache={visualCache}
             suspendRendering={videoActive}
             fitWidth={interactive}
+            selectedVisual={selectedVisual}
+            onSelectVisual={onSelectVisual ? id => {
+              const current = runtime.getSnapshot().scene?.scene.id;
+              if (current) onSelectVisual(current, id);
+            } : undefined}
           /></div>
         ) : <AdminPlaceholder variant="preview" label="Preparing Visual Preview" />}
         {runtime && snapshot?.scene?.scene.prerender?.mode === "video" &&

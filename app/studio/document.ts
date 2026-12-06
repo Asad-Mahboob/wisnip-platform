@@ -1,5 +1,7 @@
 import type { Production } from '../production/types';
-import { validateProduction, parseProduction, type ValidationIssue } from '../production/validation';
+import { validateProduction, type ValidationIssue } from '../production/validation';
+
+import { applyAuthoring } from "./scoped-editor";
 
 export type EditResult = { success: true } | { success: false; issues: ValidationIssue[] };
 export type StudioSnapshot = {
@@ -43,14 +45,20 @@ export class StudioDocument {
   setDraft(source: string) { this.draft=source; this.issues=[]; this.notify(); }
   discardDraft() { this.draft=this.canonical; this.issues=[]; this.notify(); }
   validateDraft(): EditResult {
-    const result=parseProduction(this.draft);
-    if (!result.success) return this.reject(result);
-    this.issues=[]; this.notify(); return {success:true};
+    try {
+      applyAuthoring(this.production, { kind: "production" }, this.draft);
+      this.issues=[]; this.notify(); return {success:true};
+    } catch (error) {
+      return this.reject({success:false,issues:[{path:"",message:error instanceof Error ? error.message : String(error)}]});
+    }
   }
   applyDraft(): EditResult {
-    const result=parseProduction(this.draft);
-    if (!result.success) return this.reject(result);
-    return this.commit(result.production);
+    try {
+      const next=applyAuthoring(this.production, { kind: "production" }, this.draft);
+      return this.commit(next.production);
+    } catch (error) {
+      return this.reject({success:false,issues:[{path:"",message:error instanceof Error ? error.message : String(error)}]});
+    }
   }
   edit(command: (draft: Production) => void): EditResult {
     if (this.draft!==this.canonical) return this.reject({success:false,issues:[{path:'',message:'Apply or discard pending JSON edits first.'}]});

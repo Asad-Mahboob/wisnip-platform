@@ -361,6 +361,7 @@ export function MasterTimeline({
                     <button
                       className="truncate text-left"
                       title={r.name}
+                      aria-pressed={selected?.id === r.id}
                       onClick={() => select(r)}
                     >
                       {r.name}

@@ -24,7 +24,7 @@ import type { TransportMetrics } from "./transport";
 const publicVisualAssets = new AssetCache(32 * 1024 * 1024);
 
 type InlineRuntime = { source: string; sha256: string };
-function createSandboxDocument(origin: string, inline?: InlineRuntime, publicInteractions = false, fitWidth = false): string {
+function createSandboxDocument(origin: string, inline?: InlineRuntime, publicInteractions = false, fitWidth = false, studioSelection = false): string {
   const scriptUrl = new URL(visualRuntimeUrl, origin).href;
 
   return `
@@ -65,6 +65,7 @@ function createSandboxDocument(origin: string, inline?: InlineRuntime, publicInt
           body {
             font-family: system-ui, sans-serif;
           }
+          ${studioSelection ? "[data-wisnip-visual-selected] > :not([data-wisnip-visual-id]) { outline: 2px solid #4f9cf9 !important; outline-offset: -2px; }" : ""}
           body[data-wisnip-public-interactions] [data-library-id] {
             cursor: pointer;
             text-decoration-line: underline;
@@ -74,7 +75,7 @@ function createSandboxDocument(origin: string, inline?: InlineRuntime, publicInt
         </style>
       </head>
 
-      <body${publicInteractions ? ' data-wisnip-public-interactions="true"' : ""}${fitWidth ? ' data-wisnip-fit-width="true"' : ""}>
+      <body${publicInteractions ? ' data-wisnip-public-interactions="true"' : ""}${fitWidth ? ' data-wisnip-fit-width="true"' : ""}${studioSelection ? ' data-wisnip-studio-selection="true"' : ""}>
         <div id="root"></div>
         ${inline ? "<script>" + inline.source + "</script>" : `<script src="${scriptUrl}"></script>`}
       </body>
@@ -102,6 +103,8 @@ type VisualPreviewProps = {
   cachePublicAssets?: boolean;
   sharedAssetCache?: AssetCache;
   fitWidth?: boolean;
+  selectedVisual?: string;
+  onSelectVisual?: (id: string) => void;
 };
 
 export function VisualPreview(props: VisualPreviewProps) {
@@ -110,6 +113,14 @@ export function VisualPreview(props: VisualPreviewProps) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
 
   const wrapperRef = useRef<HTMLDivElement>(null);
+
+  const studioSelection = !!props.onSelectVisual;
+  const selection = useRef({ id: props.selectedVisual, onSelect: props.onSelectVisual });
+  selection.current = { id: props.selectedVisual, onSelect: props.onSelectVisual };
+  useEffect(() => {
+    if (studioSelection) iframeRef.current?.contentWindow?.postMessage(
+      { type: "wisnip:studio-selection", id: props.selectedVisual } satisfies VisualRuntimeMessage, "*");
+  }, [studioSelection, props.selectedVisual]);
 
   const readyRef = useRef(false);
 
@@ -246,6 +257,21 @@ export function VisualPreview(props: VisualPreviewProps) {
       deadline = undefined;
     }
 
+    async function handshakeFailure(reason: string) {
+      if (!studioSelection || sandboxStarted || inlineRuntime || !reason.startsWith("Visual Runtime")) {
+        fail(new Error(reason));
+        return;
+      }
+      const path = new URL(visualRuntimeUrl, window.location.origin).pathname;
+      let detail = "Asset check was unavailable.";
+      try {
+        const response = await fetch(path, { method: "HEAD", cache: "no-store",
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(3000)]) });
+        detail = "Asset returned HTTP " + response.status + " (" + (response.headers.get("content-type") ?? "unknown type") + ").";
+      } catch { /* The timeout still reports the sandbox phase and requested path. */ }
+      if (!sandboxStarted) fail(new Error("Visual Runtime did not acknowledge the sandbox. " + path + " · " + detail));
+    }
+
     function manageDeadline() {
       if (!deadline) return;
       if (document.hidden) {
@@ -256,7 +282,7 @@ export function VisualPreview(props: VisualPreviewProps) {
       } else if (timeout === undefined) {
         deadline.started = performance.now();
         const { reason, remaining } = deadline;
-        timeout = window.setTimeout(() => fail(new Error(reason)), Math.max(0, remaining));
+        timeout = window.setTimeout(() => { void handshakeFailure(reason); }, Math.max(0, remaining));
       }
     }
 
@@ -458,6 +484,10 @@ export function VisualPreview(props: VisualPreviewProps) {
       if (event.origin === "null" && message && ["wisnip:resource-authoring", "wisnip:surface-tap", "wisnip:library", "wisnip:exploration-gesture"].includes(message.type))
         resourceCallback.current?.(message);
 
+      if (message?.type === "wisnip:studio-select" && studioSelection && typeof message.id === "string") {
+        selection.current.onSelect?.(message.id);
+        return;
+      }
       if (message?.type === "wisnip:ready") {
         if (sandboxStarted) return;
 
@@ -466,6 +496,7 @@ export function VisualPreview(props: VisualPreviewProps) {
         sandboxWindow = iframeRef.current?.contentWindow ?? null;
 
         clearTimeoutTimer();
+        if (studioSelection) send({ type: "wisnip:studio-selection", id: selection.current.id });
 
         void prepareModels().catch(fail);
 
@@ -556,7 +587,7 @@ export function VisualPreview(props: VisualPreviewProps) {
     const resetQuality = () => { runtime.quality.resetWindow(); manageDeadline(); };
     document.addEventListener("visibilitychange", resetQuality);
 
-    setDocument(createSandboxDocument(window.location.origin, inlineRuntime, publicInteractions, fitWidth));
+    setDocument(createSandboxDocument(window.location.origin, inlineRuntime, publicInteractions, fitWidth, studioSelection));
 
     setSandboxVersion((version) => version + 1);
 
@@ -596,7 +627,7 @@ export function VisualPreview(props: VisualPreviewProps) {
       readyRef.current = false;
       runtime.setVisualReady(false);
     };
-  }, [runtime, production, compilation, resources, resolveAssetUrl, fixedQuality, inlineRuntime, publicInteractions, cachePublicAssets, sharedAssetCache, fitWidth, height]);
+  }, [runtime, production, compilation, resources, resolveAssetUrl, fixedQuality, inlineRuntime, publicInteractions, cachePublicAssets, sharedAssetCache, fitWidth, height, studioSelection]);
 
   return (
     <div
