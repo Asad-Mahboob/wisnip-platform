@@ -4,13 +4,15 @@ import { editionPreview } from "../../public/preview.server";
 import { data, Link, NavLink, Outlet, useLocation, useNavigation, useRouteError } from "react-router";
 import type { ShouldRevalidateFunctionArgs } from "react-router";
 import { CircleUserRound, Clapperboard, House, LibraryBig, MessagesSquare, Search, Settings, Waves } from "lucide-react";
-import { createContext, useContext, useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { createContext, lazy, Suspense, useContext, useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import type { Route } from "./+types/layout";
 import { catalogue, publicRequest } from "../../public/data.server";
 import { editionStyle } from "../../public/theme";
 import type { Publication } from "../../catalogue/published.server";
 import "@fontsource-variable/inter";
 import "../../public/platform.css";
+
+const LibraryDetail = lazy(() => import("../../public/library-detail"));
 
 export function links() { return [{ rel: "icon", type: "image/webp", href: logo }]; }
 export function meta() { return [{ title: "Wisnip" }]; }
@@ -50,7 +52,7 @@ export function shouldRevalidate({ currentUrl, nextUrl, formMethod, defaultShoul
 
 type Overlay = { type: "auth"; reason: string } | { type: "library"; id: string } | { type: "panel"; title: string; body: ReactNode };
 type Platform = { edition: Publication | null; user: { id: string; name: string } | null;
-  preferences: { appearance?: string; audio?: boolean; narration?: string; subtitles?: string } | null;
+  preferences: { appearance?: string; audio?: boolean; narration?: string; subtitles?: string; subtitleVisibility?: boolean } | null;
   preview: boolean; blocked: boolean; open: (value: Overlay) => void; muted: boolean; setMuted: (value: boolean) => void };
 const Context = createContext<Platform | null>(null);
 export function usePlatform() { return useContext(Context)!; }
@@ -88,25 +90,6 @@ export function Modal({ title, children, close, sheet = false, visible = true }:
   </dialog>;
 }
 
-function Definition({ id, open }: { id: string; open: Platform["open"] }) {
-  const [entry, setEntry] = useState<Publication | null>(null);
-  const [error, setError] = useState(false);
-  useEffect(() => {
-    const abort = new AbortController();
-    fetch("/public-definition/" + encodeURIComponent(id), { signal: abort.signal })
-      .then(response => { if (!response.ok) throw Error(); return response.json(); })
-      .then(setEntry).catch(() => { if (!abort.signal.aborted) setError(true); });
-    return () => abort.abort();
-  }, [id]);
-  if (error) return <p role="alert">This Library entry is unavailable.</p>;
-  if (!entry || !("body" in entry.metadata)) return <Skeleton variant="text" label="Loading definition"/>;
-  return <article><span className="wp-kicker">{entry.metadata.entryType}</span><h3>{entry.metadata.title}</h3>
-    <p className="wp-prose">{entry.metadata.body}</p>
-    {entry.metadata.related.length > 0 && <div className="wp-actions">{entry.metadata.related.map((related, index) =>
-      <button key={related} onClick={() => open({ type: "library", id: related })}>Related entry {index + 1}</button>)}</div>}
-  </article>;
-}
-
 function browserPreference(key: string, value?: string) {
   try {
     if (value !== undefined) localStorage.setItem(key, value);
@@ -124,8 +107,8 @@ export default function PlatformLayout({ loaderData }: Route.ComponentProps) {
   const [muted, setMuted] = useState(preferences?.audio === false);
   useEffect(() => {
     const saved = browserPreference("wisnip-muted");
-    setMuted(saved === null ? preferences?.audio === false : saved === "true");
-  }, [preferences?.audio]);
+    setMuted(preferences?.audio === undefined ? saved === "true" : !preferences.audio);
+  }, [preferences?.audio, user?.id]);
   useEffect(() => {
     const media = matchMedia("(prefers-color-scheme: dark)");
     const apply = () => {
@@ -194,7 +177,9 @@ export default function PlatformLayout({ loaderData }: Route.ComponentProps) {
         <NavLink onClick={showNavigationIntent} prefetch={url === "/flow" ? "none" : "intent"} to={url} key={url} end={url === "/"}><Icon size={20} strokeWidth={1.75}/><span>{label}</span></NavLink>)}</nav>
       {overlay && <Modal key={overlay.type} title={overlay.type === "auth" ? "Sign in to Wisnip" : overlay.type === "library" ? "Library" : overlay.title}
         close={() => setOverlay(null)}>
-        {overlay.type === "library" && <Definition key={overlay.id} id={overlay.id} open={setOverlay}/>}
+        {overlay.type === "library" && <Suspense fallback={<Skeleton variant="text" label="Loading Library entry"/>}>
+          <LibraryDetail key={overlay.id} id={overlay.id} close={() => setOverlay(null)}/>
+        </Suspense>}
         {overlay.type === "panel" && overlay.body}
         {overlay.type === "auth" && <><p>{overlay.reason}</p>
           <Link className="wp-button wp-primary" to={"/sign-in?" + new URLSearchParams({ next })} onClick={() =>

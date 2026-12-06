@@ -1,13 +1,12 @@
 import { Skeleton } from "../../public/skeleton";
 import { pageSize } from "../../public/pagination";
-import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Link, useFetcher, useLocation, useNavigation } from "react-router";
-import { Compass, Grid2X2, Shapes } from "lucide-react";
+import { Compass } from "lucide-react";
 import type { Route } from "./+types/flow";
 import { loadFlow } from "../../public/flow.server";
 import type { Publication } from "../../catalogue/published.server";
-import { Empty, Social } from "../../public/ui";
-import { artwork } from "../../public/links";
+import { Empty, Social, SubjectAvatar } from "../../public/ui";
 import { Modal } from "./layout";
 import type { loader as feedLoader } from "./flow-page";
 
@@ -22,7 +21,7 @@ function subjectFor(topic?: Publication) {
 export default function Flow(props: Route.ComponentProps) {
   const location = useLocation();
   const { subject, topic, query } = props.loaderData.filter;
-  return <Feed key={JSON.stringify([subject, topic, query, new URLSearchParams(location.search).get("entry")])} {...props}/>;
+  return <Feed key={JSON.stringify([subject, topic, query, new URLSearchParams(location.search).get("entry"), props.loaderData.start])} {...props}/>;
 }
 
 function Feed({ loaderData }: Route.ComponentProps) {
@@ -255,7 +254,6 @@ function Feed({ loaderData }: Route.ComponentProps) {
                 </span>
               </>
             );
-            const image = artwork(entry);
             const isExploring = exploring?.id === entry.id;
             const isActive = active === entry.id;
             const mounted = anchorIndex >= 0 && Math.abs(index - anchorIndex) <= 1;
@@ -275,9 +273,7 @@ function Feed({ loaderData }: Route.ComponentProps) {
                 </header>
                 <div className="wp-flow-pages">
                   <div className="wp-flow-frame" data-flow-player={entry.id}>
-                    {image && <img alt="" src={image} loading={entry === entries[0] ? "eager" : "lazy"}
-                      fetchPriority={entry === entries[0] ? "high" : undefined} />}
-                    {!summary?.revisionId && !image && <p className="wp-player-status">Playback is unavailable.</p>}
+                    {!summary?.revisionId && <p className="wp-player-status">Playback is unavailable.</p>}
                     {mounted && summary?.revisionId && (
                       <div className="wp-flow-player-slot" inert={!isActive}>
                       <Suspense
@@ -290,6 +286,7 @@ function Feed({ loaderData }: Route.ComponentProps) {
                           revision={summary.revisionId}
                           opening={loaderData.opening?.entry === entry.id &&
                             loaderData.opening.revision === summary.revisionId ? loaderData.opening.snapshot : undefined}
+                          start={entry === entries[0] ? loaderData.start : 0}
                           mode="flow"
                           active={isActive && !changingFeed && !exploring && desktopExploring !== entry.id}
                         />
@@ -360,15 +357,4 @@ function Feed({ loaderData }: Route.ComponentProps) {
       </div>
     </section>
   );
-}
-
-function SubjectAvatar({ subject, all = false }: { subject?: Publication; all?: boolean }) {
-  const avatar = subject && "avatar" in subject.metadata ? subject.metadata.avatar : undefined;
-  // Existing subject records carry their identity palette in their published SVG.
-  const colour = avatar?.match(/(?:fill|stroke|stop-color)="(#[\da-f]{6}|#[\da-f]{3})"/i)?.[1];
-  const style = colour ? { "--wp-subject-colour": colour } as CSSProperties : undefined;
-  return <span className="wp-flow-avatar" aria-hidden="true" style={style}>
-    {avatar ? <img src={"data:image/svg+xml," + encodeURIComponent(avatar)} alt=""/>
-      : all ? <Grid2X2 size={18} strokeWidth={1.75}/> : <Shapes size={18} strokeWidth={1.75}/>}
-  </span>;
 }

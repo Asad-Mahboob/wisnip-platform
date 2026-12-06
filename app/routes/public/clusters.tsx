@@ -1,13 +1,10 @@
-import { Suspense } from "react";
-import { Await, data, Link, useFetcher, useSearchParams } from "react-router";
+import { data, Link, useFetcher, useSearchParams } from "react-router";
 import { catalogue, filters, interactions, publicSession, uuid } from "../../public/data.server";
-import { Composer, Empty, Filters, Heading, Social } from "../../public/ui";
+import { Composer, Empty, Filters, Heading } from "../../public/ui";
 import { usePlatform } from "./layout";
-import type { Publication } from "../../catalogue/published.server";
+import { ClusterPost, type Discussion } from "../../public/cluster-post";
+import { avatarUrl } from "../../public/avatar-media";
 import type { Route } from "./+types/clusters";
-
-type Discussion = { id: string; user_id: string; parent_id: string | null; content_id: string | null;
-  at_seconds: number | null; body: string; image_url: string | null; created_at: string; author: string; avatar: string | null; likes: number };
 
 export async function loader({ request, params, context }: Route.LoaderArgs) {
   const session = await publicSession(request, context);
@@ -29,9 +26,11 @@ export async function loader({ request, params, context }: Route.LoaderArgs) {
     catalogue(supabase, ["subject", "topic"], { limit: 100 }),
   ]);
   if (rootResult?.error || feed.error) throw new Response("Discussions unavailable", { status: 503, headers });
-  const root = (rootResult?.data?.[0] ?? null) as Discussion | null;
+  const resolveAvatar = (post: Discussion) => ({ ...post, avatar: avatarUrl(supabase, post.avatar) ?? null });
+  const rawRoot = (rootResult?.data?.[0] ?? null) as Discussion | null;
+  const root = rawRoot ? resolveAvatar(rawRoot) : null;
   if (id && !root) throw new Response(null, { status: 404 });
-  const posts = (feed.data ?? []) as Discussion[];
+  const posts = ((feed.data ?? []) as Discussion[]).map(resolveAvatar);
   const displayed = root ? [root, ...posts] : posts;
   const [reactions, follows] = await Promise.all([
     user ? interactions(supabase, displayed.map(post => post.id)) : [],
@@ -53,33 +52,13 @@ export default function Clusters({ loaderData }: Route.ComponentProps) {
   const follow = useFetcher<{ error?: string }>();
   const href = (key: string, value: string) => { const params = new URLSearchParams(search); params.set(key, value);
     if (key === "view") params.delete("page"); return "?" + params; };
-  function referenceLink(post: Discussion, entries: Publication[]) {
-    const reference = entries.find(entry => entry.id === post.content_id);
-    const referenceHref = reference?.kind === "flow" ? "/flow?entry=" + reference.id : reference?.kind === "journey-item"
-      ? "/journeys/" + reference.parentId + "?episode=" + reference.id + (post.at_seconds === null ? "" : "&t=" + post.at_seconds) + "#watch"
-      : reference ? "/journeys/" + reference.id : null;
-    return referenceHref && <Link className="wp-reference" to={referenceHref}>{reference?.metadata.title}
-      {post.at_seconds !== null && " · " + Math.floor(post.at_seconds / 60) + ":" + String(post.at_seconds % 60).padStart(2, "0")}</Link>;
-  }
   function postCard(post: Discussion) {
     const followed = following.includes(post.user_id);
-    return <article className="wp-post" key={post.id}>
-      {post.avatar ? <img className="wp-avatar" src={post.avatar} alt=""/> : <span className="wp-avatar" aria-hidden="true">{post.author[0]}</span>}
-      <div><div className="wp-post-heading"><strong>{post.author}</strong>
-        <Link className="wp-date" to={"/clusters/" + post.id}><time dateTime={post.created_at}>{post.created_at.slice(0, 10)}</time></Link>
-        {user?.id !== post.user_id && <button type="button" disabled={follow.state !== "idle"} onClick={() => {
-          if (!user) return open({ type: "auth", reason: "Sign in to follow this author." });
-          follow.submit({ intent: "follow", target: post.user_id, remove: followed ? "on" : "" }, { method: "post", action: "/public-action" });
-        }}>{followed ? "Following" : "Follow"}</button>}</div>
-        <p className="wp-prose">{post.body}</p>
-        {post.image_url && (/^https:\/\//.test(post.image_url) || post.image_url === "/cluster-image/" + post.id) && <img className="wp-post-image" src={post.image_url} loading="lazy" alt="Image attached to discussion"/>}
-        {post.content_id && <Suspense fallback={null}>
-          <Await resolve={references} errorElement={<span role="status">Linked content is unavailable.</span>}>
-            {entries => referenceLink(post, entries)}
-          </Await>
-        </Suspense>}
-        <Social id={post.id} reactions={reactions} url={"/clusters/" + post.id} discussion={"/clusters/" + post.id} likes={post.likes}/>
-      </div></article>;
+    return <ClusterPost key={post.id} post={post} reactions={reactions} references={references}
+      authorAction={user?.id !== post.user_id && <button type="button" disabled={follow.state !== "idle"} onClick={() => {
+        if (!user) return open({ type: "auth", reason: "Sign in to follow this author." });
+        follow.submit({ intent: "follow", target: post.user_id, remove: followed ? "on" : "" }, { method: "post", action: "/public-action" });
+      }}>{followed ? "Following" : "Follow"}</button>}/>;
   }
   return <section className="wp-wrap wp-discussions">
     <Heading title={root ? "Discussion" : "Clusters"}/>

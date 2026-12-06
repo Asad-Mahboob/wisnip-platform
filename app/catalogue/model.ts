@@ -21,6 +21,17 @@ const datetime = z.iso.datetime().nullable();
 const common = { title: z.string().trim().min(1).max(180), description: z.string().trim().max(10_000) };
 const taxonomy = { subject: z.uuid().nullable(), topic: z.uuid().nullable() };
 const hex = z.string().regex(/^#[0-9a-f]{6}$/i).or(z.literal(""));
+const libraryText = z.string().trim().min(1).max(8_000);
+export const libraryContent = z.strictObject({
+  explanation: z.string().trim().min(1).max(40_000).optional(),
+  examples: z.array(libraryText).max(20).optional(),
+  formulas: z.array(libraryText).max(20).optional(),
+  derivations: z.array(z.array(libraryText).min(1).max(30)).max(20).optional(),
+  visualizations: z.array(z.strictObject({
+    url: z.url({ protocol: /^https$/ }).max(2048),
+    description: z.string().trim().max(1000),
+  })).max(20).optional(),
+});
 export const drafts = {
   subject: z.strictObject({ ...common, visible: z.boolean(), avatar: z.string().max(80_000).optional() }),
   topic: z.strictObject({ ...common, subject: z.uuid(), visible: z.boolean(), avatar: z.string().max(80_000).optional() }),
@@ -30,7 +41,7 @@ export const drafts = {
   "journey-item": z.strictObject({ ...common, artwork, production: link.nullable(), trailer: link.nullable(),
     season: z.int().positive().nullable(), episode: z.int().positive().nullable(), movie: z.int().positive().nullable(), releaseAt: datetime }),
   library: z.strictObject({ ...common, ...taxonomy, entryType: z.enum(["definition", "concept", "law", "formula", "term"]),
-    body: z.string().trim().min(1).max(40_000), related: z.array(z.uuid()).max(40) }),
+    body: z.string().trim().min(1).max(40_000), related: z.array(z.uuid()).max(40), content: libraryContent.optional() }),
   edition: z.strictObject({ ...common, journey: z.uuid(), artwork, accent: hex, page: hex, text: hex,
     startsAt: datetime, endsAt: datetime, active: z.boolean(), theme: themeSchema.optional(), environment: link.nullable().optional() }),
   settings: z.strictObject({ ...common, defaultLanguage: z.string().regex(/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/),
@@ -38,6 +49,7 @@ export const drafts = {
     visible: z.boolean(), editionsEnabled: z.boolean() }),
 };
 export type Draft = z.infer<(typeof drafts)[Kind]>;
+export type LibraryDraft = z.infer<typeof drafts.library>;
 export type Entry = { id: string; kind: Kind; slug: string; parent_id: string | null; draft: Draft;
   position: number; version: number; published_id: string | null; archived_at: string | null; updated_at: string };
 

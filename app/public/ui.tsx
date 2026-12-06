@@ -1,26 +1,68 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
 import { Form, Link, useFetcher } from "react-router";
-import { Bookmark, Heart, MessageCircle, Share2 } from "lucide-react";
+import { Bookmark, ChevronRight, Grid2X2, Heart, MessageCircle, Play, Shapes, Share2 } from "lucide-react";
 import type { Publication } from "../catalogue/published.server";
 import { usePlatform } from "../routes/public/layout";
-import { artwork } from "./links";
+import { artwork, contentHref } from "./links";
 
 export function Heading({ label, title, children }: { label?: string; title: string; children?: ReactNode }) {
   return <header className="wp-heading">{label && <span className="wp-kicker">{label}</span>}<h1>{title}</h1>{children}</header>;
 }
 export function Empty({ children }: { children: ReactNode }) { return <p className="wp-empty">{children}</p>; }
 
-export function Cards({ entries, posters = false }: { entries: Publication[]; posters?: boolean }) {
+export function SubjectAvatar({ subject, all = false }: { subject?: Publication; all?: boolean }) {
+  const avatar = subject && "avatar" in subject.metadata ? subject.metadata.avatar : undefined;
+  const colour = avatar?.match(/(?:fill|stroke|stop-color)="(#[\da-f]{6}|#[\da-f]{3})"/i)?.[1];
+  const style = colour ? { "--wp-subject-colour": colour } as CSSProperties : undefined;
+  return <span className="wp-flow-avatar" aria-hidden="true" style={style}>
+    {avatar ? <img src={"data:image/svg+xml," + encodeURIComponent(avatar)} alt=""/>
+      : all ? <Grid2X2 size={18} strokeWidth={1.75}/> : <Shapes size={18} strokeWidth={1.75}/>}
+  </span>;
+}
+
+export function Avatar({ name, image }: { name: string; image?: string | null }) {
+  const [failed, setFailed] = useState<string>();
+  const initials = name.trim().split(/\s+/).slice(0, 2).map(part => Array.from(part)[0]).join("").toUpperCase();
+  return <span className="wp-avatar" aria-hidden="true">
+    {image && /^(?:https:\/\/|http:\/\/(?:127\.0\.0\.1|localhost):\d+\/storage\/v1\/object\/public\/wisnip-profile-avatars\/)/i.test(image) && failed !== image
+      ? <img src={image} alt="" referrerPolicy="no-referrer" onError={() => setFailed(image)}/>
+      : initials || "W"}
+  </span>;
+}
+
+export type PlaybackProgress = { revision_id: string; seconds: number; completed: boolean; updated_at: string };
+
+export function Cards({ entries, posters = false, taxonomy = [], progress = {} }: {
+  entries: Publication[]; posters?: boolean; taxonomy?: Publication[]; progress?: Record<string, PlaybackProgress>;
+}) {
   const { open } = usePlatform();
+  const identities = new Map(taxonomy.map(item => [item.id, item]));
   return <div className={posters ? "wp-grid wp-posters" : "wp-grid"}>{entries.map(entry => {
+    const watched = progress[entry.id];
+    const revision = "summary" in entry.metadata ? entry.metadata.summary?.revisionId
+      : "production" in entry.metadata ? entry.metadata.production?.revisionId : undefined;
+    const seconds = watched && !watched.completed && watched.revision_id === revision ? Math.floor(watched.seconds) : 0;
+    const time = Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+    if (entry.kind === "flow" && "summary" in entry.metadata) {
+      const subject = identities.get(entry.metadata.subject ?? "");
+      const topic = identities.get(entry.metadata.topic ?? "");
+      return <Link className="wp-flow-entry" key={entry.id} to={contentHref(entry, seconds)}>
+        <SubjectAvatar subject={subject}/>
+        <span className="wp-flow-entry-copy"><strong>{entry.metadata.title}</strong>
+          <small>{[subject?.metadata.title ?? "Flow", topic?.metadata.title].filter(Boolean).join(" · ")}</small>
+          {seconds > 0 ? <small className="wp-resume"><Play size={13} aria-hidden="true"/> Resume at {time}</small>
+            : watched?.completed && <small>Completed</small>}
+        </span><ChevronRight size={17} aria-hidden="true"/>
+      </Link>;
+    }
     const image = artwork(entry);
     const body = <>{image ? <img src={image} alt="" loading="lazy"/> : <div className="wp-art-placeholder" aria-hidden="true"/>}
       <div className="wp-card-caption"><span className="wp-kicker">{entry.kind === "library" && "entryType" in entry.metadata ?
-        entry.metadata.entryType : entry.kind}</span><h3>{entry.metadata.title}</h3></div></>;
+        entry.metadata.entryType : entry.kind === "journey-item" ? "Journey episode" : entry.kind}</span><h3>{entry.metadata.title}</h3>
+      {seconds > 0 && <small className="wp-resume">Resume at {time}</small>}</div></>;
     return entry.kind === "library"
       ? <button className="wp-card" key={entry.id} onClick={() => open({ type: "library", id: entry.id })}>{body}</button>
-      : <Link className="wp-card" key={entry.id} to={entry.kind === "flow" ? "/flow?entry=" + entry.id :
-        "/journeys/" + (entry.parentId ?? entry.id) + (entry.parentId ? "?episode=" + entry.id : "")}>{body}</Link>;
+      : <Link className="wp-card" key={entry.id} to={contentHref(entry, seconds)}>{body}</Link>;
   })}</div>;
 }
 

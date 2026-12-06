@@ -8,3 +8,12 @@ export function artwork(entry: Publication, field: "artwork" | "banner" = "artwo
 }
 
 export const productionUrl = (entry: string, revision: string) => `/public-production/${entry}/${revision}`;
+
+export function contentHref(entry: Publication, seconds = 0) {
+  const query = new URLSearchParams();
+  if (entry.kind === "flow") query.set("entry", entry.id);
+  if (entry.kind === "journey-item") query.set("episode", entry.id);
+  if (seconds > 0) query.set("t", String(seconds));
+  const path = entry.kind === "flow" ? "/flow" : "/journeys/" + (entry.parentId ?? entry.id);
+  return path + (query.size ? "?" + query : "") + (entry.kind === "journey-item" ? "#watch" : "");
+}

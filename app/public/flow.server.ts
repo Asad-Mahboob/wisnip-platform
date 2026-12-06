@@ -7,7 +7,7 @@ import { readAuthorizedProduction } from "./production.server";
 
 type OpeningFlow = { entry: string; revision: string; snapshot: Promise<Production | null> };
 
-async function loadTaxonomy(db: Parameters<typeof catalogue>[0]) {
+export async function loadTaxonomy(db: Parameters<typeof catalogue>[0]) {
   const records: Publication[] = [];
   const limit = 100;
   for (let offset = 0; ; offset += limit) {
@@ -23,7 +23,7 @@ export async function loadFlow(request: Request, prepareOpening = false, context
   const filter = filters(url);
   const firstId = uuid.safeParse(url.searchParams.get("entry")).data;
   const offset = prepareOpening ? 0 : Math.min(2_147_483_647, Math.max(0, Number.parseInt(url.searchParams.get("offset") ?? "", 10) || 0));
-  if (!session) return { entries: [] as Publication[], taxonomy: [] as Publication[], reactions: [], more: false, filter, offset, opening: null };
+  if (!session) return { entries: [] as Publication[], taxonomy: [] as Publication[], reactions: [], more: false, filter, offset, opening: null, start: 0 };
   const { supabase, viewer, headers } = session;
   const options = { ...filter, offset, limit: pageSize + 1 };
   const feed = Promise.all([
@@ -49,5 +49,7 @@ export async function loadFlow(request: Request, prepareOpening = false, context
     offset ? [] : loadTaxonomy(supabase),
     viewer.then(user => user ? feed.then(({ entries }) => interactions(supabase, entries.map(entry => entry.id))) : []),
   ]);
-  return data({ ...content, taxonomy, filter, offset, reactions }, { headers });
+  const time = Number(url.searchParams.get("t"));
+  const start = firstId === content.entries[0]?.id && time > 0 && time <= 86400 ? time : 0;
+  return data({ ...content, taxonomy, filter, offset, reactions, start }, { headers });
 }

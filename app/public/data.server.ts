@@ -23,6 +23,17 @@ export async function catalogue(db: PublicDb, kinds: string[], options: {
   return (rows ?? []).map(parsePublication);
 }
 
+export async function catalogueByIds(db: PublicDb, ids: string[], kinds: string[]): Promise<Publication[]> {
+  if (!ids.length) return [];
+  const batchSize = 128;
+  const pages = await Promise.all(Array.from({ length: Math.ceil(ids.length / batchSize) }, (_, index) =>
+    db.rpc("wisnip_catalogue_entries", { p_ids: ids.slice(index * batchSize, (index + 1) * batchSize), p_kinds: kinds })));
+  return pages.flatMap(({ data: rows, error }) => {
+    if (error) throw new Error(error.message);
+    return (rows ?? []).map(parsePublication);
+  });
+}
+
 export function filters(url: URL) {
   const filterId = (key: string) => uuid.safeParse(url.searchParams.get(key)).data;
   return { query: (url.searchParams.get("q") ?? "").trim().slice(0, 160),

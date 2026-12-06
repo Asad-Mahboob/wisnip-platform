@@ -20,9 +20,12 @@ const executablePath = process.env.WISNIP_FLOW_CHROMIUM;
 it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback against local fixtures", async () => {
   const subject = randomUUID();
   const topic = randomUUID();
+  const definitionId = randomUUID();
   const summary = createProduction("Summary fixture", { width: 640, height: 360 });
   summary.scenes[0].code = { language: "jsx", source:
-    "import React from 'react'; export default ({frame}) => <p data-frame={frame}>Summary frame {frame}</p>;" };
+    `import React from 'react'; export default ({frame}) => <><p data-frame={frame}>Summary frame {frame}</p>
+      <button data-library-id="${definitionId}">Motion term</button></>;` };
+  summary.properties.libraryEntryIds = [definitionId];
   const exploration = createProduction("Exploration fixture", { width: 640, height: 360, mode: "interactive" });
   exploration.scenes[0].code = { language: "jsx", source: `
     import React, {useState} from 'react';
@@ -30,9 +33,11 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
       const [count, setCount] = useState(0);
       return <div style={{height: count ? 1800 : 1000}}>
         <button onClick={() => setCount(count + 1)}>Count {count}</button>
+        <button data-library-id="${definitionId}">Exploration term</button>
       </div>;
     }
   ` };
+  exploration.properties.libraryEntryIds = [definitionId];
   const snapshots = new Map();
   function link(production: typeof summary) {
     const revisionId = randomUUID();
@@ -40,7 +45,8 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
     return { productionId: production.id, revisionId };
   }
   const dependencies = { catalogue: [], productions: [], resources: [] };
-  const definitionId = randomUUID();
+  const examplesId = randomUUID();
+  const fullId = randomUUID();
   const journeyId = randomUUID();
   const longJourney = createProduction("Long Journey fixture", { width: 640, height: 360 });
   longJourney.scenes[0].code = summary.scenes[0].code;
@@ -57,6 +63,17 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
     { id: definitionId, kind: "library", slug: "motion-definition", position: 0, parentId: null, dependencies,
       metadata: { title: "Motion definition", description: "", subject: null, topic: null,
         entryType: "definition", body: "A change in position over time.", related: [] } },
+    { id: examplesId, kind: "library", slug: "example-concept", position: 1, parentId: null, dependencies,
+      metadata: { title: "Example concept", description: "", subject: null, topic: null,
+        entryType: "concept", body: "An example definition.", related: [], content: { examples: ["A moving train."],
+          formulas: [], derivations: [], visualizations: [] } } },
+    { id: fullId, kind: "library", slug: "expanded-concept", position: 2, parentId: null, dependencies,
+      metadata: { title: "Expanded concept", description: "", subject: null, topic: null,
+        entryType: "concept", body: "An expanded definition.", related: [definitionId],
+        content: { explanation: "Long explanation.\n".repeat(100), examples: ["A ball rolling."],
+          formulas: ["<math><mfrac><mi>d</mi><mi>t</mi></mfrac></math>"],
+          derivations: [["Start with distance.", "Divide by time."]],
+          visualizations: [{ url: "https://fixture.invalid/diagram.webp", description: "A position graph" }] } } },
     { id: journeyId, kind: "journey", slug: "long-journey", position: 0, parentId: null, dependencies,
       metadata: { title: "Long Journey fixture", description: "", subject: null, topic: null,
         artwork: "", banner: "", presentation: "movie", trailer: null, releaseAt: null } },
@@ -94,6 +111,8 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
       if (args.p_topic) matching = matching.filter(row => "topic" in row.metadata && row.metadata.topic === args.p_topic);
       if (kinds.includes("flow") && !args.p_entry) offsets.push(args.p_offset);
       result = matching.slice(args.p_offset, args.p_offset + args.p_limit);
+    } else if (request.url?.endsWith("/wisnip_library_relations")) {
+      result = args.p_id === fullId ? [{ id: definitionId, kind: "library", title: "Motion definition" }] : [];
     } else if (request.url?.endsWith("/public_production")) {
       result = snapshots.get(args.p_revision);
     } else if (request.url === "/auth/v1/user") {
@@ -126,21 +145,40 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
       for (const desktop of [true, false]) {
         offsets.length = 0;
         const page = await browser.newPage({ viewport: desktop ? { width: 1366, height: 900 } : { width: 390, height: 780 },
-          isMobile: !desktop, hasTouch: !desktop });
+          colorScheme: desktop ? "light" : "dark", isMobile: !desktop, hasTouch: !desktop });
         try {
+          const definitions: string[] = [];
+          page.on("request", request => {
+            if (request.url().includes("/public-definition/")) definitions.push(request.url());
+          });
           await page.goto(url + "/flow");
           const titles = page.locator(".wp-flow-caption h2");
           const summaries = page.locator(".wp-flow-frame");
           const firstFrame = summaries.first().frameLocator("iframe").locator("[data-frame]");
           await firstFrame.waitFor();
+          expect(definitions).toEqual([]);
+          await expect.poll(() => summaries.first().locator(".wp-flow-player-slot").getAttribute("inert")).toBeNull();
+          const motion = summaries.first().frameLocator("iframe").getByRole("button", { name: "Motion term" });
+          await motion.press("Enter");
+          await page.getByRole("heading", { name: "Motion definition" }).waitFor({ timeout: 7000 });
+          await page.getByRole("button", { name: "Close dialog" }).click();
           const firstIframe = await summaries.first().locator("iframe").elementHandle();
           if (desktop) {
             const control = page.locator(".wp-flow-row").first().locator(".wp-exploration")
               .frameLocator("iframe").getByRole("button", { name: "Count 0" });
             await control.click();
+            await page.locator(".wp-flow-row").first().locator(".wp-exploration")
+              .frameLocator("iframe").getByRole("button", { name: "Exploration term" }).press("Enter");
+            await page.getByRole("heading", { name: "Motion definition" }).waitFor({ timeout: 7000 });
+            await page.getByRole("button", { name: "Close dialog" }).click();
           } else {
             await page.getByRole("button", { name: "Explore" }).first().click();
             await page.locator("dialog[open]").frameLocator("iframe").getByRole("button", { name: "Count 0" }).click();
+            await page.locator("dialog[open]").frameLocator("iframe")
+              .getByRole("button", { name: "Exploration term" }).press("Enter");
+            const library = page.getByRole("dialog", { name: "Library" });
+            await library.getByRole("heading", { name: "Motion definition" }).waitFor({ timeout: 7000 });
+            await library.getByRole("button", { name: "Close dialog" }).click();
             await page.getByRole("button", { name: "Close dialog" }).click();
             await page.getByRole("button", { name: "Explore" }).first().click();
             await page.locator("dialog[open]").frameLocator("iframe").getByRole("button", { name: "Count 1" }).waitFor();
@@ -163,6 +201,49 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
           await page.getByText("Topics", { exact: true }).click();
           await page.getByRole("link", { name: "Motion", exact: true }).click();
           await expect.poll(() => titles.count()).toBe(12);
+
+          await page.goto(url + "/library");
+          const dialog = page.getByRole("dialog", { name: "Library" });
+          await page.route("https://fixture.invalid/diagram.webp", route => route.fulfill({
+            contentType: "image/svg+xml",
+            body: '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><path d="M15 150L305 15" stroke="#4285f4" stroke-width="4"/></svg>',
+          }));
+          for (const [title, tabs] of [
+            ["Motion definition", []],
+            ["Example concept", ["Definition", "Examples"]],
+            ["Expanded concept", ["Definition", "Detailed explanation", "Examples", "Formulas", "Derivations", "Visualizations", "Related concepts"]],
+          ] as const) {
+            await page.getByRole("button", { name: new RegExp("^" + title) }).click();
+            await dialog.getByRole("heading", { name: title }).waitFor();
+            expect(await dialog.getByRole("tab").allTextContents()).toEqual(tabs);
+            if (!tabs.length) expect(await dialog.getByRole("tablist").count()).toBe(0);
+            if (tabs.length) expect(await dialog.getByRole("tab", { name: "Definition" }).getAttribute("aria-selected")).toBe("true");
+            if (title !== "Expanded concept") await dialog.getByRole("button", { name: "Close dialog" }).click();
+          }
+          await dialog.getByRole("tab", { name: "Detailed explanation" }).click();
+          expect(await dialog.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
+          await dialog.getByRole("tab", { name: "Formulas" }).click();
+          expect(await dialog.locator("mfrac").evaluate(el => el.namespaceURI)).toBe("http://www.w3.org/1998/Math/MathML");
+          await dialog.getByRole("tab", { name: "Derivations" }).click();
+          expect(await dialog.locator("ol li").allTextContents()).toEqual(["Start with distance.", "Divide by time."]);
+          await dialog.getByRole("tab", { name: "Visualizations" }).click();
+          const diagram = dialog.getByAltText("A position graph");
+          expect(await diagram.getAttribute("loading")).toBe("lazy");
+          await expect.poll(() => diagram.evaluate(el => (el as HTMLImageElement).naturalWidth)).toBe(320);
+          await dialog.getByRole("tab", { name: "Related concepts" }).click();
+          await dialog.getByRole("button", { name: "Motion definition" }).click();
+          await dialog.getByRole("heading", { name: "Motion definition" }).waitFor();
+          const beforeBack = definitions.length;
+          await dialog.getByRole("button", { name: "Back" }).click();
+          await dialog.getByRole("heading", { name: "Expanded concept" }).waitFor();
+          expect(definitions).toHaveLength(beforeBack);
+
+          const secondTheme = desktop ? "dark" : "light";
+          await page.emulateMedia({ colorScheme: secondTheme });
+          await expect.poll(() => page.locator("html").getAttribute("data-theme")).toBe(secondTheme);
+          await dialog.getByRole("tab", { name: "Definition" }).press("End");
+          expect(await dialog.getByRole("tab", { name: "Related concepts" }).getAttribute("aria-selected")).toBe("true");
+          expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
         } finally {
           await page.close();
         }
@@ -177,12 +258,16 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
         await subtitles.selectOption("hiLatn");
         await journey.getByText("Position ka badalna motion hai.", { exact: true }).waitFor();
         await subtitles.selectOption("en");
+        await journey.getByRole("button", { name: "Play", exact: true }).click();
+        await expect.poll(async () => Number(await seek.inputValue())).toBeGreaterThan(2670);
         await journey.getByRole("button", { name: "Motion", exact: true }).click();
         await journey.getByRole("heading", { name: "Motion definition", exact: true }).waitFor();
         await journey.getByText("A change in position over time.", { exact: true }).waitFor();
+        const paused = await seek.inputValue();
+        await journey.waitForTimeout(200);
+        expect(await seek.inputValue()).toBe(paused);
         await journey.getByRole("button", { name: "Close dialog" }).click();
-        await journey.getByRole("button", { name: "Play", exact: true }).click();
-        await expect.poll(async () => Number(await seek.inputValue())).toBeGreaterThan(2670);
+        await expect.poll(async () => Number(await seek.inputValue())).toBeGreaterThan(Number(paused));
         await journey.getByRole("button", { name: "Pause", exact: true }).click();
         await seek.fill("1000");
         await expect.poll(() => journey.locator(".wp-subtitle").count()).toBe(0);

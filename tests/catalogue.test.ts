@@ -46,6 +46,41 @@ describe("Stage 9 catalogue", () => {
     }})).toThrow();
   });
 
+  it("round-trips ordered Library sections while preserving legacy definitions", () => {
+    const form = new FormData();
+    for (const [key, value] of Object.entries({
+      title: "Motion", slug: "motion", body: "A change in position.", entryType: "concept",
+    })) form.set(key, value);
+    const legacy = readForm("library", form).draft;
+    expect(legacy).not.toHaveProperty("content");
+    const related = [crypto.randomUUID(), crypto.randomUUID()];
+    for (const id of ["", ...related]) form.append("related", id);
+    form.append("examples", "Second example");
+    form.append("examples", "   ");
+    form.append("examples", "First example");
+    form.append("formulas", "<math><mi>v</mi></math>");
+    form.append("derivations", "Start here.\r\n\r\nThen simplify.");
+    form.append("visualizationUrl", "https://example.test/diagram.webp");
+    form.append("visualizationDescription", "A position graph");
+    const publication = {
+      id: crypto.randomUUID(), kind: "library", slug: "motion", parentId: null, position: 0,
+      dependencies: { productions: [], resources: [] },
+    };
+    expect(parsePublication({ ...publication, metadata: legacy }).metadata).toEqual(legacy);
+    const { draft } = readForm("library", form);
+    expect(parsePublication({ ...publication, metadata: draft }).metadata).toMatchObject({
+      body: "A change in position.", related,
+      content: {
+        examples: ["Second example", "First example"],
+        formulas: ["<math><mi>v</mi></math>"],
+        derivations: [["Start here.", "Then simplify."]],
+        visualizations: [{ url: "https://example.test/diagram.webp", description: "A position graph" }],
+      },
+    });
+    form.set("visualizationUrl", "http://example.test/diagram.webp");
+    expect(() => readForm("library", form)).toThrow();
+  });
+
   it("activates and expires editions at the configured boundaries", () => {
     const draft = { ...basic, journey: crypto.randomUUID(), active: true, artwork: "", accent: "", page: "", text: "",
       startsAt: "2026-12-03T09:00:00Z", endsAt: "2026-12-03T10:00:00Z" };

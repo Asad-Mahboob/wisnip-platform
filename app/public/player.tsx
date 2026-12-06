@@ -1,6 +1,6 @@
 import { Skeleton } from "./skeleton";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Maximize, Pause, Play, Volume2, VolumeX } from "lucide-react";
+import { Captions, Maximize, Pause, Play, Volume2, VolumeX } from "lucide-react";
 import type { Production } from "../production";
 import { ProductionRuntime, type RuntimeSnapshot } from "../runtime/production-runtime";
 import { AudioBufferCache } from "../runtime/audio/buffer-cache";
@@ -71,7 +71,9 @@ export default function Player({ entry, revision, active, playbackEnabled = true
   const [volume, setVolume] = useState(1);
   const [indicator, setIndicator] = useState("");
   const [controls, setControls] = useState(true);
-  const [captions, setCaptions] = useState(preferences?.subtitles ?? "off");
+  const [captions, setCaptions] = useState(() => preferences?.subtitleVisibility === false ? "off"
+    : preferences?.subtitleVisibility === true ? (preferences.subtitles === "off" ? "" : preferences.subtitles ?? "")
+    : preferences?.subtitles ?? "off");
   const [language, setLanguage] = useState(preferences?.narration ?? "");
   const [motion, setMotion] = useState(false);
   const [hidden, setHidden] = useState(false);
@@ -452,7 +454,8 @@ export default function Player({ entry, revision, active, playbackEnabled = true
     scene.subtitles.map(track => [track.language, track.label] as const))), [productionData]);
   const narration = useMemo(() => [...new Set(productionData?.scenes.flatMap(scene => scene.audio.flatMap(clip =>
     clip.source.type === "narration" ? [clip.source.language] : [])))], [productionData]);
-  const subtitle = snapshot?.subtitles.find(item => item.language === (captions || tracks.keys().next().value));
+  const captionLanguage = captions === "off" ? "off" : tracks.has(captions) ? captions : tracks.keys().next().value ?? "off";
+  const subtitle = captionLanguage === "off" ? undefined : snapshot?.subtitles.find(item => item.language === captionLanguage);
   const subtitleTrack = snapshot?.scene?.scene.subtitles.find(track => track.id === subtitle?.trackId);
   const subtitleCue = subtitle?.cue;
   const subtitleContent = useMemo(() => {
@@ -513,7 +516,9 @@ export default function Player({ entry, revision, active, playbackEnabled = true
         <button aria-label={muted ? "Enable audio" : audioFailed ? "Retry audio" : activationPending ? "Activate audio" : "Mute audio"} onClick={audio}>{muted ? <VolumeX size={18}/> : <Volume2 size={18}/>}</button>
         {mode === "journey" && <>
           <input className="wp-volume" type="range" min="0" max="1" step="0.05" aria-label="Volume" value={volume} onChange={event => setVolume(Number(event.target.value))}/>
-          {tracks.size > 0 && <select aria-label="Subtitles" value={captions || tracks.keys().next().value || "off"} onChange={event => setCaptions(event.target.value)}>
+          {tracks.size === 1 && <button type="button" aria-label="Subtitles" aria-pressed={captionLanguage !== "off"}
+            onClick={() => setCaptions(captionLanguage === "off" ? "" : "off")}><Captions size={18}/></button>}
+          {tracks.size > 1 && <select aria-label="Subtitles" value={captionLanguage} onChange={event => setCaptions(event.target.value)}>
             <option value="off">Subtitles off</option>{[...tracks].map(([code, label]) => <option key={code} value={code}>{label || code}</option>)}</select>}
           {narration.length > 1 && <select aria-label="Narration language" value={language} onChange={event => setLanguage(event.target.value)}>
             <option value="">Default narration</option>{narration.map(code => <option key={code}>{code}</option>)}</select>}

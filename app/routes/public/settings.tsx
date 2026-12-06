@@ -1,63 +1,83 @@
 import { data, Form, Link, useFetcher } from "react-router";
-import { useEffect, useRef } from "react";
+import { ArrowLeft, ExternalLink, LogOut, Monitor, Moon, Sun } from "lucide-react";
 import { privatePage, publicSession } from "../../public/data.server";
 import { Heading } from "../../public/ui";
-import type { Route } from "./+types/settings";
 import { usePlatform } from "./layout";
+import type { Route } from "./+types/settings";
 
 export async function loader({ request, context }: Route.LoaderArgs) {
   const session = await publicSession(request, context);
   if (!session?.user) return privatePage(request);
-  const { supabase, user, headers } = session;
-  const { data: profile, error } = await supabase.from("wisnip_profiles").select("settings").eq("user_id", user.id).maybeSingle();
-  if (error) throw new Response("Settings unavailable", { status: 503, headers });
-  return data({ settings: profile?.settings ?? {}, email: user.email ?? "" }, { headers });
+  return data({ email: session.user.email ?? "" }, { headers: session.headers });
 }
-const languages = [["", "Production default"], ["en", "English"], ["hi", "Hindi"], ["hi-Latn", "Roman Hindi / Hinglish"]];
+
+const themes = [
+  ["light", "Light", Sun], ["dark", "Dark", Moon], ["system", "System", Monitor],
+] as const;
+
 export default function Settings({ loaderData }: Route.ComponentProps) {
-  const { settings, email } = loaderData;
+  const { preferences } = usePlatform();
   const save = useFetcher<{ error?: string; ok?: boolean }>();
-  const { muted, setMuted } = usePlatform();
-  const pendingAudio = useRef<boolean | undefined>(undefined);
-  useEffect(() => {
-    if (save.state === "idle" && save.data && pendingAudio.current !== undefined) {
-      if (save.data.ok) setMuted(!pendingAudio.current);
-      pendingAudio.current = undefined;
-    }
-  }, [save.state, save.data, setMuted]);
-  const appearance = settings.appearance ?? "system";
-  useEffect(() => {
-    const query = matchMedia("(prefers-color-scheme: dark)");
-    const update = () => { document.documentElement.dataset.theme = appearance === "system" ?
-      (query.matches ? "dark" : "light") : appearance; };
-    localStorage.setItem("wisnip-theme", appearance);
-    update(); query.addEventListener("change", update);
-    return () => query.removeEventListener("change", update);
-  }, [appearance]);
-  return <section className="wp-wrap wp-personal">
-    <Heading title="Settings"><Link to="/profile">Profile</Link></Heading>
-    <h2>Account and security</h2><p>{email}</p><p>Manage Google sign-in and account security in your Google account.</p>
-    <a href="https://myaccount.google.com/security" target="_blank" rel="noreferrer">Google Account security</a>
-    <save.Form method="post" action="/public-action" className="wp-form" onSubmit={event => {
-      pendingAudio.current = new FormData(event.currentTarget).has("audio");
-    }}>
-      <input type="hidden" name="intent" value="settings"/>
-      <h2>Appearance</h2>
-      <label>Theme<select name="appearance" defaultValue={appearance}>
-        <option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option>
-      </select></label>
-      <h2>Playback</h2>
-      <label className="wp-check"><input name="audio" type="checkbox" defaultChecked={!muted}/> Enable audio by default</label>
-      <label>Narration language<select name="narration" defaultValue={settings.narration ?? ""}>{languages.map(([code, label]) =>
-        <option key={code} value={code}>{label}</option>)}</select></label>
-      <label>Subtitle language<select name="subtitles" defaultValue={settings.subtitles ?? "off"}><option value="off">Off</option>
-        {languages.map(([code, label]) => <option key={code} value={code}>{label}</option>)}</select></label>
-      <h2>Notifications</h2><label className="wp-check"><input name="notifications" type="checkbox" defaultChecked={settings.notifications === true}/> Store a preference for release notifications</label>
-      <h2>Privacy</h2><p>Your watch history and saved content are visible only to you. Cluster posts are public.</p>
-      <input type="hidden" name="privateActivity" value="on"/>
-      <button type="submit" className="wp-primary" disabled={save.state !== "idle"}>Save settings</button>
-      {save.data?.error && <p role="alert">{save.data.error}</p>}{save.data?.ok && <p role="status">Settings saved.</p>}
-    </save.Form>
-    <Form method="post" action="/auth/logout"><button type="submit">Sign out</button></Form>
+  const pending = save.state !== "idle";
+  const appearance = save.formData?.get("appearance") ?? preferences?.appearance ?? "system";
+  const audio = save.formData?.has("audio") ? save.formData.get("audio") === "on" : preferences?.audio !== false;
+  const subtitles = save.formData?.has("subtitles") ? save.formData.get("subtitles") === "on"
+    : preferences?.subtitleVisibility ?? (preferences?.subtitles !== undefined && preferences.subtitles !== "off");
+  function change(field: string, value: string) {
+    save.submit({ intent: "preference", [field]: value }, { method: "post", action: "/public-action" });
+  }
+
+  return <section className="wp-wrap wp-personal wp-settings-page">
+    <Link className="wp-back-link" to="/profile"><ArrowLeft size={16} aria-hidden="true"/> Profile</Link>
+    <Heading title="Settings"/>
+    <section className="wp-settings-section" aria-labelledby="account-heading">
+      <h2 id="account-heading">Account and security</h2>
+      <div className="wp-setting-row">
+        <div><h3>Email address</h3><p>{loaderData.email || "No email address on file"}</p></div>
+        <a className="wp-button" href="https://myaccount.google.com/security" target="_blank" rel="noreferrer">
+          Google Account security <ExternalLink size={15} aria-hidden="true"/>
+        </a>
+      </div>
+      <div className="wp-setting-row">
+        <div><h3>Sign out</h3><p>End your session on this device.</p></div>
+        <Form method="post" action="/auth/logout"><button type="submit"><LogOut size={16} aria-hidden="true"/> Sign out</button></Form>
+      </div>
+    </section>
+    <section className="wp-settings-section" aria-labelledby="appearance-heading">
+      <h2 id="appearance-heading">Appearance</h2>
+      <div className="wp-setting-row">
+        <div><h3 id="theme-label">Theme</h3><p>System follows your device setting.</p></div>
+        <div className="wp-segmented" role="group" aria-labelledby="theme-label">
+          {themes.map(([value, label, Icon]) => <button type="button" key={value} disabled={pending}
+            aria-pressed={appearance === value} onClick={() => change("appearance", value)}>
+            <Icon size={16} aria-hidden="true"/> {label}
+          </button>)}
+        </div>
+      </div>
+    </section>
+    <section className="wp-settings-section" aria-labelledby="playback-heading">
+      <h2 id="playback-heading">Playback</h2>
+      <div className="wp-setting-row">
+        <div><h3 id="audio-label">Audio enabled by default</h3><p id="audio-description">Start playback with sound.</p></div>
+        <button type="button" role="switch" className="wp-setting-switch" aria-checked={audio}
+          aria-labelledby="audio-label" aria-describedby="audio-description" disabled={pending}
+          onClick={() => change("audio", audio ? "off" : "on")}/>
+      </div>
+      <div className="wp-setting-row">
+        <div><h3 id="subtitles-label">Subtitles</h3><p id="subtitles-description">Show subtitles when a track is available.</p></div>
+        <button type="button" role="switch" className="wp-setting-switch" aria-checked={subtitles}
+          aria-labelledby="subtitles-label" aria-describedby="subtitles-description" disabled={pending}
+          onClick={() => change("subtitles", subtitles ? "off" : "on")}/>
+      </div>
+      <div className="wp-save-feedback">
+        <span role="status">{pending ? "Saving preferences…" : save.data?.ok ? "Preferences saved." : ""}</span>
+        {save.data?.error && !pending && <span role="alert">{save.data.error}</span>}
+      </div>
+    </section>
+    <section className="wp-settings-section" aria-labelledby="privacy-heading">
+      <h2 id="privacy-heading">Privacy</h2>
+      <div className="wp-setting-row"><div><h3>Private to you</h3><p>Your email, watch history, saved items and preferences.</p></div></div>
+      <div className="wp-setting-row"><div><h3>Visible to others</h3><p>Your Cluster posts and replies, along with your display name and avatar.</p></div></div>
+    </section>
   </section>;
 }

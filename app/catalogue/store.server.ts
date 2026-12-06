@@ -82,6 +82,8 @@ const slugSchema = z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "Use lowercase w
 export function readForm(kind: Kind, form: FormData) {
   const value = (name: string) => String(form.get(name) ?? "").trim();
   const nullable = (name: string) => value(name) || null;
+  const values = (name: string) => form.getAll(name).map(item => String(item).trim());
+  const nonempty = (name: string) => values(name).filter(Boolean);
   const number = (name: string) => value(name) ? Number(value(name)) : null;
   const flag = (name: string) => form.get(name) === "on";
   const date = (name: string) => value(name) ? new Date(value(name) + "+05:30").toISOString() : null;
@@ -100,8 +102,22 @@ export function readForm(kind: Kind, form: FormData) {
       trailer: link("trailer"), releaseAt: date("releaseAt"), presentation: value("presentation") }; break;
     case "journey-item": draft = { ...common, artwork: value("artwork"), production: link("production"), trailer: link("trailer"),
       season: number("season"), episode: number("episode"), movie: number("movie"), releaseAt: date("releaseAt") }; break;
-    case "library": draft = { ...common, ...taxonomy, entryType: value("entryType"), body: value("body"),
-      related: [...new Set(form.getAll("related").map(String))] }; break;
+    case "library": {
+      const descriptions = values("visualizationDescription");
+      const visualizations = values("visualizationUrl").flatMap((url, index) =>
+        url || descriptions[index] ? [{ url, description: descriptions[index] ?? "" }] : []);
+      const content = {
+        explanation: value("explanation") || undefined,
+        examples: nonempty("examples"),
+        formulas: nonempty("formulas"),
+        derivations: nonempty("derivations").map(item => item.split(/\r?\n/).map(step => step.trim()).filter(Boolean)),
+        visualizations,
+      };
+      draft = { ...common, ...taxonomy, entryType: value("entryType"), body: value("body"),
+        related: [...new Set(nonempty("related"))],
+        ...(Object.values(content).some(field => field?.length) ? { content } : {}) };
+      break;
+    }
     case "edition": { const palette = (mode: string) => Object.fromEntries(paletteKeys.map(key => [key, value(mode + "-" + key)])); draft = { ...common, journey: value("journey"), artwork: value("artwork"), accent: value("accent"),
       page: value("page"), text: value("text"), startsAt: date("startsAt"), endsAt: date("endsAt"), active: flag("active"), environment: link("environment"),
       theme: { light: palette("light"), dark: palette("dark"), heading: value("heading") || "system", body: value("bodyFont") || "system" } }; break; }
@@ -157,6 +173,7 @@ export function validateRelationships(current: Pick<Entry, "kind" | "draft" | "p
 }
 
 export async function validateArtwork(db: Database, draft: Draft) {
+  if ("summary" in draft) return;
   await Promise.all(artworkFields.map(async field => {
     const value = field in draft ? (draft as Partial<Record<typeof field, string>>)[field] : undefined;
     if (!value?.startsWith("storage:")) return;

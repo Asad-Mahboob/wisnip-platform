@@ -2,6 +2,7 @@ import { validatedMutationOrigin } from "../../lib/request-origin.server";
 import { clusterImages, maxClusterImage } from "../../public/cluster-media";
 import { inspectBinaryAsset } from "../../resources/binary-validation";
 import { readBoundedUpload } from "../../resources/media.server";
+import { avatarImages } from "../../public/avatar-media";
 import { data } from "react-router";
 import { z } from "zod";
 import { requireVisitor, uuid } from "../../public/data.server";
@@ -11,10 +12,16 @@ const text = (max: number) => z.string().trim().max(max);
 const nullableId = z.preprocess(value => value || null, uuid.nullable());
 const image = z.preprocess(value => value || null, z.url({ protocol: /^https$/ }).max(2048).nullable());
 const language = z.string().regex(/^(?:off|[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*|)$/);
-const settings = z.object({
+const legacySettings = z.object({
   appearance: z.enum(["system", "light", "dark"]), audio: z.boolean(), narration: language,
   subtitles: language, notifications: z.boolean(), privateActivity: z.boolean(),
 });
+const settingFlag = z.enum(["on", "off"]).transform(value => value === "on");
+const settingsPatch = z.object({
+  appearance: z.enum(["system", "light", "dark"]).optional(),
+  audio: settingFlag.optional(),
+  subtitleVisibility: settingFlag.optional(),
+}).refine(patch => Object.values(patch).some(value => value !== undefined));
 
 export async function action({ request }: Route.ActionArgs) {
   if (!validatedMutationOrigin(request)) return data({ error: "Invalid request origin." }, { status: 403 });
@@ -96,19 +103,56 @@ export async function action({ request }: Route.ActionArgs) {
         break;
       }
       case "profile": {
-        const { error } = await db.from("wisnip_profiles").upsert({
+        const profile = {
           user_id: user.id, display_name: text(100).parse(value("name")), bio: text(500).parse(value("bio")),
           username: z.preprocess(input => input || null, z.string().regex(/^[a-z0-9_]{3,30}$/).nullable()).parse(value("username")),
-          avatar: image.parse(value("avatar")),
-        });
-        if (error) throw error;
+        };
+        const file = form.get("file");
+        if (!(file instanceof File) || file.size === 0) {
+          const result = await db.from("wisnip_profiles").upsert(profile);
+          if (result.error) throw result.error;
+          break;
+        }
+        if (file.size > maxClusterImage) return data({ error: "Choose an image up to 5 MB." }, { status: 400, headers });
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        let asset;
+        try { asset = inspectBinaryAsset(file.name, file.type, bytes); }
+        catch { return data({ error: "Choose a valid PNG, JPEG or WebP image." }, { status: 400, headers }); }
+        if (!["image/png", "image/jpeg", "image/webp"].includes(asset.mimeType)) {
+          return data({ error: "Choose a valid PNG, JPEG or WebP image." }, { status: 400, headers });
+        }
+        const bucket = db.storage.from(avatarImages);
+        const { data: previous, error: readError } = await db.from("wisnip_profiles")
+          .select("avatar").eq("user_id", user.id).maybeSingle();
+        if (readError) throw readError;
+        const path = user.id + "/" + crypto.randomUUID() + "." + asset.format;
+        const upload = await bucket.upload(path, bytes, { contentType: asset.mimeType });
+        if (upload.error) throw upload.error;
+        const { error } = await db.from("wisnip_profiles").upsert({ ...profile, avatar: "storage:" + path });
+        if (error) {
+          await bucket.remove([path]);
+          throw error;
+        }
+        const prefix = "storage:" + user.id + "/";
+        const oldFile = previous?.avatar?.startsWith(prefix) ? previous.avatar.slice(prefix.length) : "";
+        if (/^[0-9a-f-]{36}[.](png|jpg|jpeg|webp)$/.test(oldFile)) await bucket.remove([user.id + "/" + oldFile]);
         break;
       }
       case "settings": {
-        const { error } = await db.from("wisnip_profiles").upsert({ user_id: user.id, settings: settings.parse({
+        const { error } = await db.from("wisnip_profiles").upsert({ user_id: user.id, settings: legacySettings.parse({
           appearance: value("appearance"), audio: flag("audio"), narration: value("narration"), subtitles: value("subtitles"),
           notifications: flag("notifications"), privateActivity: flag("privateActivity"),
         }) });
+        if (error) throw error;
+        break;
+      }
+      case "preference": {
+        const patch = settingsPatch.parse({
+          appearance: form.get("appearance") ?? undefined,
+          audio: form.get("audio") ?? undefined,
+          subtitleVisibility: form.get("subtitles") ?? undefined,
+        });
+        const { error } = await db.rpc("wisnip_update_preferences", { p_patch: patch });
         if (error) throw error;
         break;
       }

@@ -3,6 +3,7 @@ import { paletteKeys } from "../../public/theme";
 import { CatalogueListing } from "../../components/admin/catalogue-listing";
 import { ManagementDialog, SearchCombobox } from "../../components/admin/management-interactions";
 import { AvatarEditor, ArtworkEditor } from "../../components/admin/catalogue-media";
+import { LibraryContentFields } from "../../components/admin/library-content";
 import { adminButton, adminInput, adminPage, adminPrimary, adminSurface, PageHeading, Status } from "../../components/admin/management-ui";
 import { artworkUrl, slugify } from "../../catalogue/artwork";
 import { data, Form, Link, redirect, useBlocker, useLocation, useNavigate, useNavigation, useSubmit } from "react-router";
@@ -299,7 +300,7 @@ function Editor({ entry, kind, entries, productionOptions, revisionOptions, publ
   close?: () => void; associations?: ReactNode;
 }) {
   const defaults = (entry?.draft ?? {}) as Draft & Record<string, unknown>;
-  const panels = kind === "flow" ? ["Overview", "Artwork", "Productions", "Publication"]
+  const panels = kind === "flow" ? ["Overview", "Productions", "Publication"]
     : kind === "journey" ? ["Overview", "Productions", "Release", "Publishing"]
     : kind === "edition" ? ["Overview", "Artwork", "Schedule and theme", "Publication"] : [];
   const [panel, setPanel] = useState("Overview");
@@ -404,8 +405,9 @@ function Editor({ entry, kind, entries, productionOptions, revisionOptions, publ
       </>}
       </>)}
       {group(kind === "journey" ? "Overview" : "Artwork", <>
-      {["flow", "journey", "journey-item", "edition"].includes(kind) &&
-        <ArtworkEditor label={kind === "journey" ? "Poster" : kind === "flow" ? "Thumbnail" : "Artwork"}
+      {kind === "flow" && <input type="hidden" name="artwork" value={String(defaults.artwork ?? "")}/>}
+      {["journey", "journey-item", "edition"].includes(kind) &&
+        <ArtworkEditor label={kind === "journey" ? "Poster" : "Artwork"}
           name="artwork" ratio={kind === "journey" ? "2 / 3" : "16 / 9"}
           initial={String(defaults.artwork ?? "")} changed={changed} />}
       {kind === "journey" && <>
@@ -424,12 +426,11 @@ function Editor({ entry, kind, entries, productionOptions, revisionOptions, publ
       </>}
       {kind === "library" && <>
         {select("Entry type", "entryType", ["definition", "concept", "law", "formula", "term"].map((value) => [value, value]), "definition", true)}
-        {field("Explanation", "body", { multiline: true, required: true })}
-        <label className="block text-sm">Related entries
-          <select name="related" className={input} multiple defaultValue={(defaults.related as string[]) ?? []}>
-            {choices("library").map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          </select>
+        <label className="block text-sm">Definition
+          <textarea name="body" className={input} rows={4} required maxLength={40_000} defaultValue={String(defaults.body ?? "")} />
         </label>
+        <LibraryContentFields draft={entry?.draft && "body" in entry.draft ? entry.draft : undefined}
+          choices={choices("library")} changed={changed} />
         {entry && <p className="break-all text-xs text-muted">Stable library reference · {entry.id}</p>}
       </>}
       {kind === "edition" && group("Schedule and theme", <>

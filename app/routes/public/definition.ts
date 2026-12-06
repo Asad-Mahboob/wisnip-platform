@@ -5,9 +5,12 @@ import type { Route } from "./+types/definition";
 export async function loader({ params, request }: Route.LoaderArgs) {
   const session = publicRequest(request);
   if (!session || !uuid.safeParse(params.id).success) throw new Response(null, { status: 404 });
-  const [entry] = await catalogue(session.supabase, ["library"], { entry: params.id });
+  const [[entry], relations] = await Promise.all([
+    catalogue(session.supabase, ["library"], { entry: params.id }),
+    session.supabase.rpc("wisnip_library_relations", { p_id: params.id }),
+  ]);
   if (!entry) throw new Response(null, { status: 404 });
-  const body = JSON.stringify(entry);
+  const body = JSON.stringify({ ...entry, connections: relations.data ?? [] });
   const tag = '"' + createHash("sha256").update(body).digest("base64url") + '"';
   const headers = session.headers;
   headers.set("ETag", tag);
