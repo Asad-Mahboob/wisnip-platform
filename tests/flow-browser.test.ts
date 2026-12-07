@@ -9,6 +9,17 @@ import { createAudio, createProduction, createScene, createVisual, type Producti
 import { encodeWav } from "../app/runtime/audio/narration/wav";
 import { narrationKey, narrationSettings } from "../app/runtime/audio/narration/prepared";
 import { pageSize } from "../app/public/pagination";
+import { presentationTokens } from "../app/runtime/visual/presentation-theme";
+
+async function expectDefaultSandbox(iframe: Locator) {
+  expect(await iframe.getAttribute("sandbox")).toBe("allow-scripts");
+  expect(await iframe.contentFrame().locator("html").evaluate(el => ({
+    optedIn: el.hasAttribute("data-wisnip-inherited-theme"),
+    background: getComputedStyle(el).backgroundColor,
+    surface: getComputedStyle(el).getPropertyValue("--wp-surface"),
+  }))).toEqual({ optedIn: false, background: "rgba(0, 0, 0, 0)", surface: "" });
+  expect(await iframe.evaluate(el => getComputedStyle(el.parentElement!.parentElement!).backgroundColor)).toBe("rgb(0, 0, 0)");
+}
 
 async function listen(server: Server) {
   await new Promise<void>((resolve, reject) => {
@@ -88,13 +99,13 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
     libraryEntry(definitionId, 0, "Motion definition", "A change in position over time.",
       "import React from 'react'; export default () => <p>A change in position over time.</p>;"),
     libraryEntry(examplesId, 1, "Example concept", "An example definition.",
-      "import React from 'react'; export default () => <details><summary>Examples</summary><p>A moving train.</p></details>;"),
+      "import React from 'react'; export default () => <details style={{background: '#192a3b', color: '#e1d2c3'}}><summary>Examples</summary><p>A moving train.</p></details>;"),
     libraryEntry(fullId, 2, "Expanded concept", "An expanded definition.", `
       import React, { useState } from 'react';
       export default function Concept() {
         const [position, setPosition] = useState(0);
-        return <article style={{padding: 12, background: 'Canvas', color: 'CanvasText', colorScheme: 'light dark'}}>
-          <p>An expanded definition.</p>
+        return <article style={{padding: 12, background: 'transparent'}}>
+          <p style={{borderColor: 'var(--wp-primary)'}}>An expanded definition.</p>
           <math><mfrac><mi>d</mi><mi>t</mi></mfrac></math>
           <svg width="160" height="60" aria-label="Position graph" role="img">
             <circle cx={20 + position * 20} cy="30" r="10" fill="currentColor"/>
@@ -115,6 +126,17 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
       metadata: { title: "Long Journey video", description: "", artwork: "", production: journeyLink, trailer: null,
         season: null, episode: null, movie: 1, releaseAt: null } },
   ];
+  const libraryLink = libraryAndJourney[2].dependencies.productions[0];
+  const edition = {
+    id: randomUUID(), kind: "edition", slug: "theme-fixture", parentId: null, position: 0, dependencies,
+    metadata: { title: "Theme fixture", description: "", journey: journeyId, artwork: "", active: true,
+      accent: "", page: "", text: "", startsAt: null, endsAt: null,
+      theme: {
+        light: { page: "#f7f4f0", surface: "#f0e4d8", text: "#231e19", primary: "#563191", secondary: "#236846", muted: "#6c6156", border: "#c8b8a8" },
+        dark: { page: "#171b24", surface: "#242937", text: "#f4e8d9", primary: "#bd9cfa", secondary: "#8bdfad", muted: "#b8ad9d", border: "#535969" },
+        heading: "system", body: "system",
+      } },
+  };
   const rows = Array.from({ length: 36 }, (_, position) => {
     const links = { summary: link(summary), exploration: link(exploration) };
     return { id: randomUUID(), kind: "flow", position, slug: "flow-" + position, parentId: null,
@@ -145,6 +167,7 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
   let rejectedHistory = 0;
   const historyBatches: { owner: string; records: { entry: string; completed: boolean }[] }[] = [];
   let savedStudio: Production | undefined;
+  let createdLibraryProductionId: string | undefined;
   let libraryDraft: Entry | undefined;
   const database = createServer(async (request, response) => {
     let body = "";
@@ -153,7 +176,7 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
     let result: unknown;
     if (request.url?.endsWith("/public_catalogue")) {
       const kinds: string[] = args.p_kinds;
-      let matching = [...rows, ...taxonomy, ...libraryAndJourney].filter(row => kinds.includes(row.kind));
+      let matching = [...rows, ...taxonomy, ...libraryAndJourney, edition].filter(row => kinds.includes(row.kind));
       if (args.p_entry) matching = matching.filter(row => row.id === args.p_entry);
       if (args.p_parent) matching = matching.filter(row => row.parentId === args.p_parent);
       if (args.p_topic) matching = matching.filter(row => "topic" in row.metadata && row.metadata.topic === args.p_topic);
@@ -195,6 +218,11 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
       result = request.url.includes(captionViewer.id) ? { settings: { subtitleVisibility: true } } : null;
     } else if (request.url?.startsWith("/rest/v1/admin_roles?")) {
       result = [{ role: "super_admin" }];
+    } else if (request.url?.startsWith("/rest/v1/productions?") && request.url.includes("library_private")) {
+      result = { library_private: request.url.includes(libraryLink.productionId) ||
+        !!createdLibraryProductionId && request.url.includes(createdLibraryProductionId) };
+    } else if (request.url?.startsWith("/rest/v1/production_revisions?") && request.url.includes(libraryLink.revisionId)) {
+      result = { snapshot: snapshots.get(libraryLink.revisionId), label: "Library appearance" };
     } else if (request.url?.startsWith("/rest/v1/catalogue_entries?")) {
       if (request.method === "POST") {
         libraryDraft = { ...args, id: randomUUID(), version: 1, published_id: null, archived_at: null,
@@ -207,9 +235,10 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
       result = [];
     } else if (request.url?.endsWith("/studio_save") || request.url?.endsWith("/studio_create_library_body")) {
       savedStudio = args.p_document;
+      if (request.url.endsWith("/studio_create_library_body")) createdLibraryProductionId = savedStudio?.id;
       result = 2;
     } else if (request.url?.endsWith("/studio_load_working")) {
-      const production = [summary, exploration, savedStudio].find(item => item?.id === args.p_id);
+      const production = [summary, exploration, snapshots.get(libraryLink.revisionId), savedStudio].find(item => item?.id === args.p_id);
       result = production && { production, version: 1, versions: [] };
     }
     response.writeHead(result === undefined ? 404 : 200, { "Content-Type": "application/json" });
@@ -248,6 +277,7 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
           const summaries = page.locator(".wp-flow-frame");
           const firstFrame = summaries.first().frameLocator("iframe").locator("[data-frame]");
           await firstFrame.waitFor();
+          await expectDefaultSandbox(summaries.first().locator("iframe"));
           expect(definitions).toEqual([]);
           await expect.poll(() => summaries.first().locator(".wp-flow-player-slot").getAttribute("inert")).toBeNull();
           const frame = summaries.first();
@@ -302,6 +332,7 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
               .frameLocator("iframe").getByRole("button", { name: "Count 0" });
             await control.click();
             const explorationPage = page.locator(".wp-exploration").first();
+            await expectDefaultSandbox(explorationPage.locator("iframe"));
             expect(await explorationPage.evaluate(el => {
               el.scrollTop = 80;
               return el.scrollTop;
@@ -352,8 +383,21 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
             ["Example concept", "Examples"],
           ] as const) {
             await page.getByRole("button", { name: new RegExp("^" + title) }).click();
-            await dialog.getByRole("heading", { name: title }).waitFor();
+            const entryTitle = dialog.getByRole("heading", { name: title });
+            await expect.poll(() => entryTitle.evaluate(el => ({
+              focused: document.activeElement === el,
+              clipPath: getComputedStyle(el).clipPath,
+            }))).toEqual({ focused: true, clipPath: "inset(50%)" });
+            expect(await dialog.locator(".wp-library-detail .wp-kicker").count()).toBe(0);
+            expect(await dialog.evaluate(el => getComputedStyle(el).scrollbarWidth)).toBe("thin");
+            expect(await dialog.getByRole("heading", { name: "Library", exact: true }).isVisible()).toBe(true);
             await dialog.frameLocator("iframe").getByText(text, { exact: true }).waitFor();
+            if (title === "Example concept") {
+              expect(await dialog.frameLocator("iframe").locator("details").evaluate(el => {
+                const style = getComputedStyle(el);
+                return [style.backgroundColor, style.color];
+              })).toEqual(["rgb(25, 42, 59)", "rgb(225, 210, 195)"]);
+            }
             const instance = await dialog.locator("iframe").elementHandle();
             await dialog.getByRole("button", { name: "Close dialog" }).click();
             expect(await instance!.evaluate(frame => frame.isConnected)).toBe(false);
@@ -372,6 +416,39 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
           }
           await interact(knowledge.getByRole("button", { name: "Move point" }));
           expect(await knowledge.locator("circle").getAttribute("cx")).toBe("40");
+          const themeState = () => knowledge.locator("article").evaluate((el, tokens) => ({
+            scheme: getComputedStyle(document.documentElement).colorScheme,
+            background: getComputedStyle(document.documentElement).backgroundColor,
+            body: getComputedStyle(document.body).backgroundColor,
+            root: getComputedStyle(document.querySelector("#root")!).backgroundColor,
+            authored: getComputedStyle(el).backgroundColor,
+            color: getComputedStyle(el).color,
+            primary: getComputedStyle(el.querySelector("p")!).borderTopColor,
+            tokens: tokens.map(token => getComputedStyle(el).getPropertyValue(token).trim()),
+          }), presentationTokens);
+          const expectedTheme = async (scheme: "light" | "dark") => {
+            const palette = edition.metadata.theme[scheme];
+            const surface = await dialog.evaluate(el => getComputedStyle(el).backgroundColor);
+            const transparent = "rgba(0, 0, 0, 0)";
+            const rgb = (hex: string) => "rgb(" + hex.slice(1).match(/../g)!.map(channel => parseInt(channel, 16)).join(", ") + ")";
+            expect(surface).toBe(rgb(palette.surface));
+            return { scheme, background: surface, body: transparent, root: transparent, authored: transparent,
+              color: rgb(palette.text), primary: rgb(palette.primary),
+              tokens: [palette.page, palette.surface, palette.text, palette.muted, palette.border, palette.primary, palette.secondary, palette.surface] };
+          };
+          expect(await themeState()).toEqual(await expectedTheme(desktop ? "light" : "dark"));
+          expect(await dialog.locator(".wp-modal-body").evaluate(el => getComputedStyle(el).backgroundColor)).toBe("rgba(0, 0, 0, 0)");
+          expect(await dialog.locator("iframe").getAttribute("sandbox")).toBe("allow-scripts");
+          const themedFrame = (await dialog.locator("iframe").elementHandle())!;
+          const secondTheme = desktop ? "dark" : "light";
+          await page.emulateMedia({ colorScheme: secondTheme });
+          await expect.poll(() => dialog.evaluate(el => getComputedStyle(el).colorScheme)).toBe(secondTheme);
+          await expect.poll(themeState).toEqual(await expectedTheme(secondTheme));
+          expect(await themedFrame.evaluate(el => el.isConnected)).toBe(true);
+          expect(await knowledge.locator("circle").getAttribute("cx")).toBe("40");
+          await page.locator(".wp-platform").evaluate((el, scheme) =>
+            (el as HTMLElement).style.setProperty("--edition-" + scheme + "-surface", "#123456"), secondTheme);
+          await expect.poll(async () => (await themeState()).background).toBe("rgb(18, 52, 86)");
           expect(await knowledge.locator("mfrac").evaluate(el => el.namespaceURI)).toBe("http://www.w3.org/1998/Math/MathML");
           await interact(knowledge.getByText("Long explanation", { exact: true }));
           await knowledge.getByText("Step 100", { exact: true }).waitFor();
@@ -387,8 +464,6 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
           expect(definitions).toHaveLength(beforeBack);
           await knowledge.getByRole("button", { name: "Move point" }).waitFor();
           expect(await knowledge.locator("circle").getAttribute("cx")).toBe("20");
-          const secondTheme = desktop ? "dark" : "light";
-          await page.emulateMedia({ colorScheme: secondTheme });
           await expect.poll(() => dialog.evaluate(el => getComputedStyle(el).colorScheme)).toBe(secondTheme);
           expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
         } finally {
@@ -426,6 +501,7 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
       try {
         await journey.goto(url + "/journeys/" + journeyId + "?t=2670#watch");
         await journey.frameLocator("iframe").locator("[data-frame]").waitFor();
+        await expectDefaultSandbox(journey.locator("iframe"));
         const seek = journey.getByRole("slider", { name: "Playback position" });
         expect(Number(await seek.inputValue())).toBeCloseTo(2670);
         const subtitles = journey.getByRole("combobox", { name: "Subtitles" });
@@ -530,6 +606,22 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
         await studio.waitForURL(value => value.pathname === "/admin/studio" && value.searchParams.get("id") === savedStudio?.id);
         expect(savedStudio).toMatchObject({ title: "Library Studio fixture", settings: { mode: "interactive" } });
         const iframe = studio.locator('iframe[title="Wisnip production preview"]');
+        await iframe.contentFrame().locator("html[data-wisnip-inherited-theme]").waitFor();
+        await studio.goto(url + "/admin/studio?id=" + libraryLink.productionId);
+        await studio.getByLabel("Theme", { exact: true }).selectOption("dark");
+        const libraryText = iframe.contentFrame().getByText("An expanded definition.");
+        await libraryText.waitFor();
+        await expect.poll(() => libraryText.evaluate(el => getComputedStyle(el).color)).toBe("rgb(244, 232, 217)");
+        await studio.getByLabel("Theme", { exact: true }).selectOption("light");
+        await expect.poll(() => libraryText.evaluate(el => getComputedStyle(el).color)).toBe("rgb(35, 30, 25)");
+        await studio.goto(url + "/admin/catalogue-preview?production=" + libraryLink.productionId + "&revision=" + libraryLink.revisionId);
+        await libraryText.waitFor();
+        expect(await libraryText.evaluate(el => getComputedStyle(document.documentElement).backgroundColor)).toBe("rgb(240, 228, 216)");
+        await studio.goto(url + "/admin/studio?id=" + exploration.id + "&presentation=library");
+        const sharedStudioContent = iframe.contentFrame().getByRole("button", { name: "Count 0" });
+        await sharedStudioContent.waitFor();
+        await expect.poll(() => sharedStudioContent.evaluate(el =>
+          getComputedStyle(el).getPropertyValue("--wp-surface").trim())).toBe("#f0e4d8");
         const viewport = () => iframe.evaluate(el => {
           const wrapper = el.parentElement!.parentElement!.parentElement!;
           return { overflow: getComputedStyle(wrapper).overflowY, height: wrapper.clientHeight,
@@ -538,6 +630,7 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
         await studio.goto(url + "/admin/studio?id=" + exploration.id);
         const button = iframe.contentFrame().getByRole("button", { name: "Count 0" });
         await button.waitFor();
+        await expectDefaultSandbox(iframe);
         await expect.poll(async () => {
           const size = await viewport();
           return size.overflow === "auto" && size.content > size.height && Math.abs(size.width - size.visual) < 2;

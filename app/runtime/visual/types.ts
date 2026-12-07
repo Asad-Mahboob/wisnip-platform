@@ -1,6 +1,7 @@
 import type { JsonObject } from "../../production/types";
 import type { PreparedVisualModels } from "./model-preparation";
 import type { VisualQuality } from "../performance/quality-controller";
+import type { PresentationTheme } from "./presentation-theme";
 export type VisualContext = {
  frame: number; time: number; globalFrame: number; globalTime: number;
  fps: number; width: number; height: number; durationInFrames: number;
@@ -17,6 +18,7 @@ export type VisualRuntimeMessage =
  | { type: "wisnip:register"; modules: VisualModuleRegistration[] }
  | { type: "wisnip:render"; payload: VisualFrameRequest }
  | { type: "wisnip:studio-selection"; id?: string }
+ | { type: "wisnip:presentation-theme"; theme: PresentationTheme }
  | { type: "wisnip:dispose" };
 export type VisualRuntimeResponse =
  | { type: "wisnip:studio-select"; id: string }

@@ -510,6 +510,7 @@ function ProductionSelect({ name, label, value, options, revisions, published, c
   const original = value ? `${value.productionId}|${value.revisionId ?? ""}` : "";
   const [selected, setSelected] = useState(original);
   const [id, revision] = selected.split("|");
+  const presentation = name === "libraryProduction" ? "&presentation=library" : "";
   const choices: [string, string][] = name === "environment" ? options.flatMap((option) => [
     [option.id + "|", option.title + " · Studio draft"],
     ...revisions.filter((item) => item.production_id === option.id).map((item): [string, string] =>
@@ -525,8 +526,8 @@ function ProductionSelect({ name, label, value, options, revisions, published, c
     <SearchCombobox label={label} name={name} value={selected} options={choices}
       onSelect={(value) => { setSelected(value); changed(); }} />
     {id && (revision || name !== "libraryProduction") && <Link className={button} target="_blank" rel="noopener" to={revision
-      ? `/admin/catalogue-preview?production=${id}&revision=${revision}` : `/admin/studio?id=${id}`}>Preview</Link>}
-    {id && <Link className={button} target="_blank" rel="noopener" to={`/admin/studio?id=${id}`}>Open Studio</Link>}
+      ? `/admin/catalogue-preview?production=${id}&revision=${revision}${presentation}` : `/admin/studio?id=${id}${presentation}`}>Preview</Link>}
+    {id && <Link className={button} target="_blank" rel="noopener" to={`/admin/studio?id=${id}${presentation}`}>Open Studio</Link>}
   </div>;
 }
 

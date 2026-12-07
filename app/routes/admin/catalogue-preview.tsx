@@ -6,6 +6,7 @@ import { lazy, Suspense } from "react";
 import { AdminPlaceholder } from "../../components/admin/admin-loading";
 import { readMix } from "../../studio/studio-mixer";
 import { z } from "zod";
+import { hasLibraryPreview, libraryPreviewTheme } from "../../public/library-theme.server";
 
 export async function loader({ request, context }: Route.LoaderArgs) {
   const { supabase, headers } = await requireAdmin(request, context);
@@ -18,23 +19,26 @@ export async function loader({ request, context }: Route.LoaderArgs) {
   if (error || !row) throw new Response("Production revision unavailable.", { status: 404, headers });
   const parsed = validateProduction(row.snapshot);
   if (!parsed.success) throw new Response("Production revision is invalid.", { status: 422, headers });
-  return data({ production: parsed.production, label: row.label }, { headers });
+  const libraryTheme = parsed.production.settings.mode === "interactive" &&
+    await hasLibraryPreview(supabase, id.data, url.searchParams.get("presentation") === "library")
+    ? await libraryPreviewTheme(supabase) : undefined;
+  return data({ production: parsed.production, label: row.label, libraryTheme }, { headers });
 }
 
 const noop = () => {};
 const LivePreview = lazy(() => import("../../studio/live-preview").then(module => ({ default: module.LivePreview })));
 async function playOnly() { return false; }
 export default function CataloguePreview({ loaderData }: Route.ComponentProps) {
-  const { production, label } = loaderData;
+  const { production, label, libraryTheme } = loaderData;
   return <main className="flex h-full min-h-0 flex-col p-4">
     <div className="mb-3 flex justify-between gap-2">
       <h1 className="text-lg font-semibold">{production.title} · {label ?? "Saved revision"}</h1>
-      <Link className="text-sm text-accent" to={`/admin/studio?id=${production.id}`}>Open Studio draft</Link>
+      <Link className="text-sm text-accent" to={`/admin/studio?id=${production.id}${libraryTheme ? "&presentation=library" : ""}`}>Open Studio draft</Link>
     </div>
     <div className="min-h-0 flex-1">
       <Suspense fallback={<AdminPlaceholder variant="preview" label="Loading saved production preview" />}>
         <LivePreview production={production} selected={production.scenes[0].id} visible onRuntime={noop}
-          mix={readMix(production.properties.audioMixer)} narrationLocked onPrepareNarration={playOnly} />
+          mix={readMix(production.properties.audioMixer)} narrationLocked onPrepareNarration={playOnly} libraryTheme={libraryTheme} />
       </Suspense>
     </div>
   </main>;

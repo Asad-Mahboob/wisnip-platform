@@ -43,9 +43,10 @@ function savedPosition(key: string, value?: string) {
 const publicAudioAssets = new AudioBufferCache(32 * 1024 * 1024);
 let rejectedHistoryViewer: string | undefined;
 
-export default function Player({ entry, revision, active, playbackEnabled = true, mode, opening, start = 0, onPlayingChange, onPlayIntent, onPreparedChange, reveal = true, fitExploration = false, onLibrary }: {
+export default function Player({ entry, revision, active, playbackEnabled = true, mode, opening, start = 0, onPlayingChange, onPlayIntent, onPreparedChange, reveal = true, fitExploration = false, onLibrary, inheritTheme }: {
   entry: string; revision: string; active: boolean; playbackEnabled?: boolean; mode: "flow" | "journey" | "background" | "exploration"; opening?: Promise<Production | null>; start?: number; onPlayingChange?: (playing: boolean) => void; onPlayIntent?: (play: boolean) => void; onPreparedChange?: (ready: boolean) => void; reveal?: boolean; fitExploration?: boolean;
   onLibrary?: (id: string) => void;
+  inheritTheme?: boolean;
 }) {
   const { blocked: platformBlocked, muted, setMuted, open, user, preferences, preview, flowHistory } = usePlatform();
   const inLibrary = !!onLibrary;
@@ -512,13 +513,13 @@ export default function Player({ entry, revision, active, playbackEnabled = true
     return <>{parts}{subtitleCue.text.slice(end)}</>;
   }, [subtitleCue, openLibrary]);
   const clock = snapshot?.clock;
-  return <div ref={surface} className={`wp-player wp-player-${mode}${fitExploration ? " wp-player-fit-exploration" : ""}`} onPointerMove={showControls}
+  return <div ref={surface} className={`wp-player wp-player-${mode}${fitExploration ? " wp-player-fit-exploration" : ""}${inheritTheme ? " wp-player-inherited-theme" : ""}`} onPointerMove={showControls}
     style={mode === "exploration" && !fitExploration && productionData ? { aspectRatio: productionData.settings.width + " / " + productionData.settings.height } : undefined}>
     {runtime && prepared && VisualPreview && <div className={videoActive || !reveal ? "relative invisible h-full" : "relative h-full"}>
       <VisualPreview runtime={runtime} resources={runtime.getPreparedResources() ?? undefined}
         onFrameRendered={frame => { acknowledgedFrame.current = frame; }}
         resolveAssetUrl={signedAsset} onReady={value => { setFirstFrame(value); playbackDiagnostic(value ? "visual-first-frame" : "visual-waiting", { mode, entry }); }}
-        canRender={value => sceneWindow.current?.canRender(value) ?? true} fitWidth={fitExploration} cachePublicAssets={!preview} publicInteractions={!background} onResourceMessage={message} suspendRendering={!active || hidden || blocked || videoActive}/>
+        canRender={value => sceneWindow.current?.canRender(value) ?? true} fitWidth={fitExploration} inheritTheme={inheritTheme} cachePublicAssets={!preview} publicInteractions={!background} onResourceMessage={message} suspendRendering={!active || hidden || blocked || videoActive}/>
     </div>}
     {runtime && productionData && !fitExploration && snapshot?.scene?.scene.prerender?.mode === "video" &&
       <div className={reveal ? undefined : "invisible"}>

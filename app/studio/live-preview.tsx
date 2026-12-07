@@ -19,6 +19,8 @@ import { PerformanceInspector } from "../components/admin/performance-inspector"
 import { AdminPlaceholder } from "../components/admin/admin-loading";
 import { AudioBufferCache } from "../runtime/audio/buffer-cache";
 import { compileVisual } from "../runtime/visual/compiler";
+import type { EditionStyle } from "../public/theme";
+import "../public/platform.css";
 const button =
   "rounded border border-border px-2 py-1 text-xs hover:bg-soft disabled:opacity-40";
 export const LivePreview = memo(function LivePreview({
@@ -32,6 +34,7 @@ export const LivePreview = memo(function LivePreview({
   onAddNarration,
   selectedVisual,
   onSelectVisual,
+  libraryTheme: requestedLibraryTheme,
 }: {
   production: Production;
   selected: string;
@@ -43,6 +46,7 @@ export const LivePreview = memo(function LivePreview({
   onAddNarration?: () => void;
   selectedVisual?: string;
   onSelectVisual?: (scene: string, visual: string) => void;
+  libraryTheme?: EditionStyle;
 }) {
   const [session, setSession] = useState<{
     runtime: ProductionRuntime;
@@ -256,13 +260,15 @@ export const LivePreview = memo(function LivePreview({
     if (mixer) applyMix(mixer, mix);
   }, [runtime, mix, life?.status, busy]);
   const interactive = production.settings.mode === "interactive";
+  const libraryTheme = interactive ? requestedLibraryTheme : undefined;
   const clock = runtime ? snapshot?.clock : undefined,
     ready = !!runtime && life?.status === "ready";
   return (
     <div ref={surface} className="flex h-full min-h-0 flex-col bg-surface text-text fullscreen:w-screen fullscreen:h-dvh">
       <div
-        className="relative min-h-0 flex-1 bg-black"
-        style={{ containerType: "size" }}
+        className={"relative min-h-0 flex-1 " + (libraryTheme ? "wp-library-preview-surface" : "bg-black")}
+        data-wisnip-theme-surface={libraryTheme ? "" : undefined}
+        style={{ ...libraryTheme, containerType: "size" }}
       >
         {runtime && (!production.resources.length || prepared?.runtime === runtime) ? (
           <div className={videoActive ? "invisible h-full" : interactive ? "h-full overflow-y-auto" : "h-full"}><VisualPreview
@@ -273,6 +279,7 @@ export const LivePreview = memo(function LivePreview({
             sharedAssetCache={visualCache}
             suspendRendering={videoActive}
             fitWidth={interactive}
+            inheritTheme={!!libraryTheme}
             selectedVisual={selectedVisual}
             onSelectVisual={onSelectVisual ? id => {
               const current = runtime.getSnapshot().scene?.scene.id;

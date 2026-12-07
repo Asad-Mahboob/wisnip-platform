@@ -1,4 +1,5 @@
-.wp-platform {
+.wp-platform,
+.wp-library-preview-surface {
   --wp-page: var(--edition-light-page, #f5f2e9);
   --wp-text: var(--edition-light-text, #242424);
   --wp-secondary: var(--edition-light-secondary, #8b5cf6);
@@ -8,6 +9,9 @@
   --wp-border: var(--edition-light-border, #e1ddd2);
   --wp-elevated: var(--edition-light-surface, #efebe1);
   --wp-on-primary: #ffffff;
+  color-scheme: light;
+}
+.wp-platform {
   --wp-accent-text: color-mix(in srgb, var(--wp-primary) 72%, var(--wp-text));
   --wp-muted-text: color-mix(in srgb, var(--wp-muted) 96%, var(--wp-text));
   --wp-control-border: color-mix(
@@ -18,7 +22,6 @@
   --wp-radius-control: 0.625rem;
   --wp-radius-surface: 1rem;
   --wp-space-control: 0.625rem;
-  color-scheme: light;
   min-height: 100dvh;
   padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
   background: var(--wp-page);
@@ -26,7 +29,8 @@
   font-family: var(--edition-body, "Inter Variable", system-ui), sans-serif;
 }
 [data-theme="dark"] .wp-platform:not([data-preview-theme="light"]),
-.wp-platform[data-preview-theme="dark"] {
+.wp-platform[data-preview-theme="dark"],
+[data-theme="dark"] .wp-library-preview-surface {
   --wp-page: var(--edition-dark-page, #0a0b10);
   --wp-text: var(--edition-dark-text, #f5f7ff);
   --wp-secondary: var(--edition-dark-secondary, #38bdf8);
@@ -782,6 +786,14 @@
   color: white;
   overflow: hidden;
   border-radius: 0.8rem;
+}
+.wp-player-inherited-theme {
+  background: transparent;
+  color: inherit;
+}
+.wp-library-preview-surface {
+  background: var(--wp-surface);
+  color: var(--wp-text);
 }
 .wp-player-journey {
   aspect-ratio: 16/9;
@@ -2088,11 +2100,8 @@
   padding: 0;
   margin: 0.5rem 0 0;
 }
-.wp-library-detail > header {
-  margin-block: 0.75rem 1rem;
-}
-.wp-library-detail h3 {
-  margin: 0.25rem 0 0;
+.wp-library-back {
+  margin-bottom: 0.375rem;
 }
 .wp-library-modal {
   width: min(48rem, calc(100% - 2rem));
@@ -2100,19 +2109,22 @@
   border: 1px solid var(--wp-border);
   border-radius: 1rem;
   background: var(--wp-surface);
-  scrollbar-color: var(--wp-muted) var(--wp-surface);
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--wp-muted) 55%, var(--wp-surface)) transparent;
   overscroll-behavior: contain;
 }
 .wp-library-modal .wp-modal-body {
   border: 0;
   border-radius: 0;
+  background: transparent;
   padding: 0 clamp(1rem, 3vw, 1.5rem) 1.5rem;
 }
 .wp-library-modal .wp-modal-body > header {
   position: sticky;
   top: 0;
   z-index: 2;
-  padding-block: 0.5rem;
+  padding-block: 0.375rem;
+  margin-bottom: 0.375rem;
   border-bottom: 1px solid var(--wp-border);
   background: var(--wp-surface);
 }

@@ -85,7 +85,8 @@ export function Modal({ title, children, close, sheet = false, library = false, 
       previous?.focus({ preventScroll: true });
     };
   }, [visible]);
-  return <dialog className={sheet ? "wp-modal wp-explore-sheet wp-flow-scrollbar" : library ? "wp-modal wp-library-modal" : "wp-modal"} ref={ref} aria-labelledby={heading} onCancel={(event) => { event.preventDefault(); close(); }}
+  return <dialog className={sheet ? "wp-modal wp-explore-sheet wp-flow-scrollbar" : library ? "wp-modal wp-library-modal" : "wp-modal"} ref={ref} aria-labelledby={heading}
+    data-wisnip-theme-surface={library ? "" : undefined} onCancel={(event) => { event.preventDefault(); close(); }}
     onClick={(event) => { if (event.target === event.currentTarget) close(); }}>
     <div className="wp-modal-body">
       <header><h2 id={heading}>{title}</h2><button aria-label="Close dialog" onClick={close}>×</button></header>

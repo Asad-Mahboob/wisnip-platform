@@ -18,18 +18,20 @@ import type { VisualRuntimeResponse, VisualRuntimeMessage } from "./types";
 
 import { VisualTransport } from "./transport";
 import { visualRuntimeUrl } from "./runtime-url";
+import { presentationTokens, type PresentationTheme } from "./presentation-theme";
 
 import type { TransportMetrics } from "./transport";
 
 const publicVisualAssets = new AssetCache(32 * 1024 * 1024);
 
 type InlineRuntime = { source: string; sha256: string };
-function createSandboxDocument(origin: string, inline?: InlineRuntime, publicInteractions = false, fitWidth = false, studioSelection = false): string {
+function createSandboxDocument(origin: string, inline?: InlineRuntime, publicInteractions = false, fitWidth = false,
+  studioSelection = false, inheritTheme = false): string {
   const scriptUrl = new URL(visualRuntimeUrl, origin).href;
 
   return `
     <!DOCTYPE html>
-    <html>
+    <html${inheritTheme ? ' data-wisnip-inherited-theme' : ''}>
       <head>
         <meta charset="UTF-8" />
 
@@ -65,6 +67,7 @@ function createSandboxDocument(origin: string, inline?: InlineRuntime, publicInt
           body {
             font-family: system-ui, sans-serif;
           }
+          ${inheritTheme ? ":where(html) { background-color: var(--wisnip-runtime-surface, transparent); color: var(--wp-text); color-scheme: var(--wisnip-runtime-scheme); }" : ""}
           ${studioSelection ? "[data-wisnip-visual-selected] > :not([data-wisnip-visual-id]) { outline: 2px solid #4f9cf9 !important; outline-offset: -2px; }" : ""}
           body[data-wisnip-public-interactions] [data-library-id] {
             cursor: pointer;
@@ -103,12 +106,13 @@ type VisualPreviewProps = {
   cachePublicAssets?: boolean;
   sharedAssetCache?: AssetCache;
   fitWidth?: boolean;
+  inheritTheme?: boolean;
   selectedVisual?: string;
   onSelectVisual?: (id: string) => void;
 };
 
 export function VisualPreview(props: VisualPreviewProps) {
-  const { runtime, resources, resolveAssetUrl, onMetrics, onReady, onFrameRendered, fixedQuality, inlineRuntime, onResourceMessage, suspendRendering, publicInteractions, cachePublicAssets, sharedAssetCache, fitWidth } = props;
+  const { runtime, resources, resolveAssetUrl, onMetrics, onReady, onFrameRendered, fixedQuality, inlineRuntime, onResourceMessage, suspendRendering, publicInteractions, cachePublicAssets, sharedAssetCache, fitWidth, inheritTheme } = props;
 
   const iframeRef = useRef<HTMLIFrameElement>(null);
 
@@ -329,6 +333,24 @@ export function VisualPreview(props: VisualPreviewProps) {
       sandboxWindow.postMessage(message, "*", transfer);
     }
 
+    // Observe the host palette independently of the renderer lifecycle.
+    const themeSurface = inheritTheme ? wrapperRef.current?.closest("[data-wisnip-theme-surface]") : null;
+    let themeObserver: MutationObserver | undefined;
+    let previousTheme = "";
+    function syncTheme() {
+      if (!themeSurface || cancelled || failed) return;
+      const style = getComputedStyle(themeSurface);
+      const theme: PresentationTheme = {
+        scheme: style.colorScheme === "dark" ? "dark" : "light",
+        surface: style.backgroundColor,
+        tokens: Object.fromEntries(presentationTokens.map(token => [token, style.getPropertyValue(token).trim()])) as PresentationTheme["tokens"],
+      };
+      const nextTheme = JSON.stringify(theme);
+      if (nextTheme === previousTheme) return;
+      previousTheme = nextTheme;
+      send({ type: "wisnip:presentation-theme", theme });
+    }
+
     function publishMetrics(force = false) {
       if (!transport) return;
 
@@ -497,6 +519,13 @@ export function VisualPreview(props: VisualPreviewProps) {
 
         clearTimeoutTimer();
         if (studioSelection) send({ type: "wisnip:studio-selection", id: selection.current.id });
+        if (themeSurface) {
+          syncTheme();
+          themeObserver = new MutationObserver(syncTheme);
+          for (let element: Element | null = themeSurface; element; element = element.parentElement) {
+            themeObserver.observe(element, { attributes: true, attributeFilter: ["class", "style", "data-theme", "data-preview-theme"] });
+          }
+        }
 
         void prepareModels().catch(fail);
 
@@ -587,7 +616,7 @@ export function VisualPreview(props: VisualPreviewProps) {
     const resetQuality = () => { runtime.quality.resetWindow(); manageDeadline(); };
     document.addEventListener("visibilitychange", resetQuality);
 
-    setDocument(createSandboxDocument(window.location.origin, inlineRuntime, publicInteractions, fitWidth, studioSelection));
+    setDocument(createSandboxDocument(window.location.origin, inlineRuntime, publicInteractions, fitWidth, studioSelection, inheritTheme));
 
     setSandboxVersion((version) => version + 1);
 
@@ -608,6 +637,7 @@ export function VisualPreview(props: VisualPreviewProps) {
       document.removeEventListener("visibilitychange", resetQuality);
 
       window.removeEventListener("message", handleMessage);
+      themeObserver?.disconnect();
 
       transport?.dispose();
 
@@ -627,14 +657,14 @@ export function VisualPreview(props: VisualPreviewProps) {
       readyRef.current = false;
       runtime.setVisualReady(false);
     };
-  }, [runtime, production, compilation, resources, resolveAssetUrl, fixedQuality, inlineRuntime, publicInteractions, cachePublicAssets, sharedAssetCache, fitWidth, height, studioSelection]);
+  }, [runtime, production, compilation, resources, resolveAssetUrl, fixedQuality, inlineRuntime, publicInteractions, cachePublicAssets, sharedAssetCache, fitWidth, height, studioSelection, inheritTheme]);
 
   return (
     <div
       ref={wrapperRef}
-      className={fitWidth
-        ? "relative flex w-full overflow-hidden bg-black"
-        : "relative flex h-full w-full items-center justify-center overflow-hidden bg-black"}
+      className={(fitWidth
+        ? "relative flex w-full overflow-hidden"
+        : "relative flex h-full w-full items-center justify-center overflow-hidden") + (inheritTheme ? "" : " bg-black")}
       style={fitWidth ? { aspectRatio: width + " / " + (expandedHeight ?? height) } : undefined}
     >
       {sandboxDocument && (
@@ -669,12 +699,8 @@ export function VisualPreview(props: VisualPreviewProps) {
 
       {!ready && !error && (
         <div
-          className="
-            absolute inset-0 flex
-            items-center justify-center
-            bg-black/80
-            text-sm text-white/60
-          "
+          className={"absolute inset-0 flex items-center justify-center text-sm " +
+            (inheritTheme ? "bg-transparent text-inherit" : "bg-black/80 text-white/60")}
         >
           {status}
         </div>

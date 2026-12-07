@@ -47,14 +47,11 @@ export default function LibraryDetail({ id, close }: { id: string; close: () => 
   const appearances = entry?.connections?.filter(item => item.kind === "flow" || item.kind === "journey") ?? [];
 
   return <article className="wp-library-detail">
-    {history.length > 1 && <button type="button" onClick={() => setHistory(previous => previous.slice(0, -1))}>← Back</button>}
+    {history.length > 1 && <button type="button" className="wp-library-back" onClick={() => setHistory(previous => previous.slice(0, -1))}>← Back</button>}
     {metadata ? <>
-      <header>
-        <span className="wp-kicker">{metadata.entryType}</span>
-        <h3 ref={title} tabIndex={-1}>{metadata.title}</h3>
-      </header>
+      <h3 className="sr-only" ref={title} tabIndex={-1}>{metadata.title}</h3>
       {revision
-        ? <Player key={current + "-" + revision} entry={current} revision={revision} active mode="exploration" fitExploration onLibrary={open}/>
+        ? <Player key={current + "-" + revision} entry={current} revision={revision} active mode="exploration" fitExploration inheritTheme onLibrary={open}/>
         : <p role="status">The Library production is unavailable.</p>}
       {related.length > 0 && <section className="wp-library-connections">
         <h4>Related entries</h4>

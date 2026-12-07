@@ -1,4 +1,5 @@
 import { registerVisualAssets, getAssetUrl, disposeVisualAssets } from "./binary-api";
+import { presentationTokens } from "./presentation-theme";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
 import React, { useLayoutEffect } from "react";
@@ -302,6 +303,7 @@ if (fitWidth) {
 }
 
 let disposed = false;
+const themeRoot = document.documentElement.hasAttribute("data-wisnip-inherited-theme") ? document.documentElement : null;
 
 let modelStatus: "idle" | "loading" | "ready" | "error" = "idle";
 
@@ -311,6 +313,17 @@ function handleMessage(event: MessageEvent<VisualRuntimeMessage>): void {
   }
 
   const message = event.data;
+
+  if (message?.type === "wisnip:presentation-theme" && themeRoot) {
+    const { scheme, surface, tokens } = message.theme;
+    themeRoot.style.setProperty("--wisnip-runtime-scheme", scheme === "dark" ? "dark" : "light");
+    if (CSS.supports("color", surface)) themeRoot.style.setProperty("--wisnip-runtime-surface", surface);
+    for (const token of presentationTokens) {
+      const value = tokens[token];
+      if (CSS.supports("color", value)) themeRoot.style.setProperty(token, value);
+    }
+    return;
+  }
 
   if (message?.type === "wisnip:studio-selection" && studioSelection) {
     selectedVisual = message.id;
