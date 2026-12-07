@@ -180,9 +180,10 @@ function Handle({
     />
   );
 }
-export function StudioWorkspace({ opening, canEdit = true, canPublish = true, libraryTheme }: {
+export function StudioWorkspace({ opening, canEdit = true, canPublish = true, editionTheme, presentation }: {
   opening?: Promise<StudioOpening>; canEdit?: boolean; canPublish?: boolean;
-  libraryTheme?: import("../public/theme").EditionStyle;
+  editionTheme?: import("../public/theme").EditionStyle;
+  presentation?: import("../public/theme").ProductionPresentation;
 } = {}) {
   // Initialize after hydration: factory IDs are random and must not differ between SSR and client.
   const [doc, setDoc] = useState<StudioDocument | null>(null);
@@ -215,7 +216,7 @@ export function StudioWorkspace({ opening, canEdit = true, canPublish = true, li
   return doc ? (
     <Workspace doc={doc} versions={versions} setVersions={setVersions}
       publishedRevision={publishedRevision} setPublishedRevision={setPublishedRevision} loadedVersion={loadedVersion} canEdit={canEdit} canPublish={canPublish}
-      libraryTheme={libraryTheme} />
+      editionTheme={editionTheme} presentation={presentation} />
   ) : (
     loadError ? <div role="alert" className="p-6 text-muted">{loadError}</div> :
       <AdminPlaceholder variant="studio" label="Opening Unified Studio" />
@@ -230,7 +231,8 @@ function Workspace({
   loadedVersion,
   canEdit,
   canPublish,
-  libraryTheme,
+  editionTheme,
+  presentation,
 }: {
   doc: StudioDocument;
   versions: SavedVersion[];
@@ -240,7 +242,8 @@ function Workspace({
   loadedVersion: number;
   canEdit: boolean;
   canPublish: boolean;
-  libraryTheme?: import("../public/theme").EditionStyle;
+  editionTheme?: import("../public/theme").EditionStyle;
+  presentation?: import("../public/theme").ProductionPresentation;
 }) {
   const expectedVersion = useRef(loadedVersion);
   const [snapshot, setSnapshot] = useState(() => doc.getSnapshot());
@@ -1204,7 +1207,8 @@ function Workspace({
         <div className="relative min-h-0 flex-1">
           <LivePreview
             production={applied}
-            libraryTheme={libraryTheme}
+            editionTheme={editionTheme}
+            presentation={presentation}
             selected={scene.id}
             visible={shown("preview")}
             onRuntime={setRuntime}

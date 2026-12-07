@@ -521,6 +521,7 @@ export function VisualPreview(props: VisualPreviewProps) {
         if (studioSelection) send({ type: "wisnip:studio-selection", id: selection.current.id });
         if (themeSurface) {
           syncTheme();
+          window.addEventListener("resize", syncTheme);
           themeObserver = new MutationObserver(syncTheme);
           for (let element: Element | null = themeSurface; element; element = element.parentElement) {
             themeObserver.observe(element, { attributes: true, attributeFilter: ["class", "style", "data-theme", "data-preview-theme"] });
@@ -637,6 +638,7 @@ export function VisualPreview(props: VisualPreviewProps) {
       document.removeEventListener("visibilitychange", resetQuality);
 
       window.removeEventListener("message", handleMessage);
+      window.removeEventListener("resize", syncTheme);
       themeObserver?.disconnect();
 
       transport?.dispose();

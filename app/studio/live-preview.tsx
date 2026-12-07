@@ -19,7 +19,7 @@ import { PerformanceInspector } from "../components/admin/performance-inspector"
 import { AdminPlaceholder } from "../components/admin/admin-loading";
 import { AudioBufferCache } from "../runtime/audio/buffer-cache";
 import { compileVisual } from "../runtime/visual/compiler";
-import type { EditionStyle } from "../public/theme";
+import type { EditionStyle, ProductionPresentation } from "../public/theme";
 import "../public/platform.css";
 const button =
   "rounded border border-border px-2 py-1 text-xs hover:bg-soft disabled:opacity-40";
@@ -34,7 +34,8 @@ export const LivePreview = memo(function LivePreview({
   onAddNarration,
   selectedVisual,
   onSelectVisual,
-  libraryTheme: requestedLibraryTheme,
+  editionTheme,
+  presentation,
 }: {
   production: Production;
   selected: string;
@@ -46,7 +47,8 @@ export const LivePreview = memo(function LivePreview({
   onAddNarration?: () => void;
   selectedVisual?: string;
   onSelectVisual?: (scene: string, visual: string) => void;
-  libraryTheme?: EditionStyle;
+  editionTheme?: EditionStyle;
+  presentation?: ProductionPresentation;
 }) {
   const [session, setSession] = useState<{
     runtime: ProductionRuntime;
@@ -260,26 +262,28 @@ export const LivePreview = memo(function LivePreview({
     if (mixer) applyMix(mixer, mix);
   }, [runtime, mix, life?.status, busy]);
   const interactive = production.settings.mode === "interactive";
-  const libraryTheme = interactive ? requestedLibraryTheme : undefined;
+  const fitWidth = interactive || (presentation === "exploration" && production.settings.mode === "hybrid");
+  const inheritTheme = fitWidth && !!editionTheme;
   const clock = runtime ? snapshot?.clock : undefined,
     ready = !!runtime && life?.status === "ready";
   return (
     <div ref={surface} className="flex h-full min-h-0 flex-col bg-surface text-text fullscreen:w-screen fullscreen:h-dvh">
       <div
-        className={"relative min-h-0 flex-1 " + (libraryTheme ? "wp-library-preview-surface" : "bg-black")}
-        data-wisnip-theme-surface={libraryTheme ? "" : undefined}
-        style={{ ...libraryTheme, containerType: "size" }}
+        className={"relative min-h-0 flex-1 " + (inheritTheme ? "wp-production-preview-surface" : "bg-black")}
+        data-presentation={inheritTheme ? presentation ?? "exploration" : undefined}
+        data-wisnip-theme-surface={inheritTheme ? "" : undefined}
+        style={{ ...(inheritTheme ? editionTheme : undefined), containerType: "size" }}
       >
         {runtime && (!production.resources.length || prepared?.runtime === runtime) ? (
-          <div className={videoActive ? "invisible h-full" : interactive ? "h-full overflow-y-auto" : "h-full"}><VisualPreview
+          <div className={videoActive ? "invisible h-full" : fitWidth ? "h-full overflow-y-auto" : "h-full"}><VisualPreview
             key={attempt}
             runtime={runtime}
             resources={prepared?.runtime === runtime ? prepared.resources : undefined}
             resolveAssetUrl={resolveLibraryAsset}
             sharedAssetCache={visualCache}
             suspendRendering={videoActive}
-            fitWidth={interactive}
-            inheritTheme={!!libraryTheme}
+            fitWidth={fitWidth}
+            inheritTheme={inheritTheme}
             selectedVisual={selectedVisual}
             onSelectVisual={onSelectVisual ? id => {
               const current = runtime.getSnapshot().scene?.scene.id;
@@ -287,7 +291,7 @@ export const LivePreview = memo(function LivePreview({
             } : undefined}
           /></div>
         ) : <AdminPlaceholder variant="preview" label="Preparing Visual Preview" />}
-        {runtime && snapshot?.scene?.scene.prerender?.mode === "video" &&
+        {runtime && presentation !== "exploration" && snapshot?.scene?.scene.prerender?.mode === "video" &&
           <PrerenderedVideo production={production} runtime={runtime} snapshot={snapshot} onActive={setVideoActive} />}
         {runtime &&
           subtitles &&

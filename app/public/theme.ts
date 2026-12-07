@@ -10,6 +10,7 @@ export const themeSchema = z.object({
 export const paletteKeys = Object.keys(paletteSchema.shape) as (keyof z.infer<typeof paletteSchema>)[];
 const fonts = { system: 'system-ui, sans-serif', serif: 'Georgia, serif', mono: 'ui-monospace, monospace' };
 export type EditionStyle = ReturnType<typeof editionStyle>;
+export type ProductionPresentation = "library" | "exploration";
 
 export function editionStyle(edition?: { accent: string; page: string; text: string; theme?: z.infer<typeof themeSchema> }) {
   if (!edition) return {};

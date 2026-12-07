@@ -510,7 +510,7 @@ function ProductionSelect({ name, label, value, options, revisions, published, c
   const original = value ? `${value.productionId}|${value.revisionId ?? ""}` : "";
   const [selected, setSelected] = useState(original);
   const [id, revision] = selected.split("|");
-  const presentation = name === "libraryProduction" ? "&presentation=library" : "";
+  const presentation = name === "libraryProduction" ? "&presentation=library" : name === "exploration" ? "&presentation=exploration" : "";
   const choices: [string, string][] = name === "environment" ? options.flatMap((option) => [
     [option.id + "|", option.title + " · Studio draft"],
     ...revisions.filter((item) => item.production_id === option.id).map((item): [string, string] =>

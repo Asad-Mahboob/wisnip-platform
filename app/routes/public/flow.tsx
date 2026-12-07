@@ -153,7 +153,7 @@ function Feed({ loaderData }: Route.ComponentProps) {
     const revision = entry && "exploration" in entry.metadata ? entry.metadata.exploration?.revisionId : null;
     if (!entry || !revision) return <p className="wp-flow-explore-empty">No exploration is available for this Flow.</p>;
     return <Suspense fallback={<Skeleton variant="exploration" label="Loading exploration"/>}>
-      <Player key={entry.id + revision} entry={entry.id} revision={revision} mode="exploration" fitExploration active={playbackActive}
+      <Player key={entry.id + revision} entry={entry.id} revision={revision} mode="exploration" fitExploration inheritTheme active={playbackActive}
         playbackEnabled={!desktop || desktopExploring === entry.id}
         onPlayIntent={desktop ? play => setDesktopExploring(current => play ? entry.id : current === entry.id ? undefined : current) : undefined}/>
     </Suspense>;
@@ -335,7 +335,7 @@ function Feed({ loaderData }: Route.ComponentProps) {
                       </div>
                     )}
                   </div>
-                  <div className="wp-flow-right-page">
+                  <div className="wp-flow-right-page" data-wisnip-theme-surface="">
                     <div
                       className="wp-exploration wp-flow-scrollbar"
                       role="region"

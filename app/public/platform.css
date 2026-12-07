@@ -1,5 +1,5 @@
 .wp-platform,
-.wp-library-preview-surface {
+.wp-production-preview-surface {
   --wp-page: var(--edition-light-page, #f5f2e9);
   --wp-text: var(--edition-light-text, #242424);
   --wp-secondary: var(--edition-light-secondary, #8b5cf6);
@@ -30,7 +30,7 @@
 }
 [data-theme="dark"] .wp-platform:not([data-preview-theme="light"]),
 .wp-platform[data-preview-theme="dark"],
-[data-theme="dark"] .wp-library-preview-surface {
+[data-theme="dark"] .wp-production-preview-surface {
   --wp-page: var(--edition-dark-page, #0a0b10);
   --wp-text: var(--edition-dark-text, #f5f7ff);
   --wp-secondary: var(--edition-dark-secondary, #38bdf8);
@@ -791,9 +791,14 @@
   background: transparent;
   color: inherit;
 }
-.wp-library-preview-surface {
+.wp-production-preview-surface {
   background: var(--wp-surface);
   color: var(--wp-text);
+}
+@media (min-width: 760px) {
+  .wp-production-preview-surface[data-presentation="exploration"] {
+    background: var(--wp-page);
+  }
 }
 .wp-player-journey {
   aspect-ratio: 16/9;

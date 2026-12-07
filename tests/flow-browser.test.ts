@@ -11,6 +11,16 @@ import { narrationKey, narrationSettings } from "../app/runtime/audio/narration/
 import { pageSize } from "../app/public/pagination";
 import { presentationTokens } from "../app/runtime/visual/presentation-theme";
 
+function sandboxPalette(iframe: Locator) {
+  return iframe.contentFrame().locator("html").evaluate((el, tokens) => {
+    const style = getComputedStyle(el);
+    return {
+      background: style.backgroundColor, color: style.color, scheme: style.colorScheme,
+      tokens: tokens.map(token => style.getPropertyValue(token).trim()),
+    };
+  }, presentationTokens);
+}
+
 async function expectDefaultSandbox(iframe: Locator) {
   expect(await iframe.getAttribute("sandbox")).toBe("allow-scripts");
   expect(await iframe.contentFrame().locator("html").evaluate(el => ({
@@ -262,6 +272,7 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
       .toBe(200);
     const browser = await chromium.launch({ executablePath });
     try {
+      let desktopExplorationPalette: Awaited<ReturnType<typeof sandboxPalette>> | undefined;
       for (const desktop of [true, false]) {
         offsets.length = 0;
         const page = await browser.newPage({ viewport: desktop ? { width: 1366, height: 900 } : { width: 390, height: 780 },
@@ -332,7 +343,8 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
               .frameLocator("iframe").getByRole("button", { name: "Count 0" });
             await control.click();
             const explorationPage = page.locator(".wp-exploration").first();
-            await expectDefaultSandbox(explorationPage.locator("iframe"));
+            desktopExplorationPalette = await sandboxPalette(explorationPage.locator("iframe"));
+            expect(desktopExplorationPalette).toMatchObject({ background: "rgb(247, 244, 240)", color: "rgb(35, 30, 25)", scheme: "light" });
             expect(await explorationPage.evaluate(el => {
               el.scrollTop = 80;
               return el.scrollTop;
@@ -344,6 +356,9 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
           } else {
             await page.getByRole("button", { name: "Explore" }).first().click();
             await page.locator("dialog[open]").frameLocator("iframe").getByRole("button", { name: "Count 0" }).click();
+            expect(await sandboxPalette(page.locator("dialog[open] iframe"))).toMatchObject({
+              background: "rgb(36, 41, 55)", color: "rgb(244, 232, 217)", scheme: "dark",
+            });
             await page.locator("dialog[open]").frameLocator("iframe")
               .getByRole("button", { name: "Exploration term" }).press("Enter");
             const library = page.getByRole("dialog", { name: "Library" });
@@ -612,6 +627,11 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
         const libraryText = iframe.contentFrame().getByText("An expanded definition.");
         await libraryText.waitFor();
         await expect.poll(() => libraryText.evaluate(el => getComputedStyle(el).color)).toBe("rgb(244, 232, 217)");
+        const libraryPalette = await sandboxPalette(iframe);
+        await studio.getByRole("button", { name: "Fullscreen preview" }).click();
+        await studio.getByRole("button", { name: "Exit fullscreen" }).waitFor();
+        expect(await sandboxPalette(iframe)).toEqual(libraryPalette);
+        await studio.getByRole("button", { name: "Exit fullscreen" }).click();
         await studio.getByLabel("Theme", { exact: true }).selectOption("light");
         await expect.poll(() => libraryText.evaluate(el => getComputedStyle(el).color)).toBe("rgb(35, 30, 25)");
         await studio.goto(url + "/admin/catalogue-preview?production=" + libraryLink.productionId + "&revision=" + libraryLink.revisionId);
@@ -630,7 +650,11 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
         await studio.goto(url + "/admin/studio?id=" + exploration.id);
         const button = iframe.contentFrame().getByRole("button", { name: "Count 0" });
         await button.waitFor();
-        await expectDefaultSandbox(iframe);
+        expect(await sandboxPalette(iframe)).toEqual(desktopExplorationPalette);
+        await studio.getByRole("button", { name: "Fullscreen preview" }).click();
+        await studio.getByRole("button", { name: "Exit fullscreen" }).waitFor();
+        expect(await sandboxPalette(iframe)).toEqual(desktopExplorationPalette);
+        await studio.getByRole("button", { name: "Exit fullscreen" }).click();
         await expect.poll(async () => {
           const size = await viewport();
           return size.overflow === "auto" && size.content > size.height && Math.abs(size.width - size.visual) < 2;
@@ -645,6 +669,7 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
         });
         await studio.goto(url + "/admin/studio?id=" + summary.id);
         await iframe.contentFrame().locator("[data-frame]").waitFor();
+        await expectDefaultSandbox(iframe);
         const timeline = await viewport();
         expect(timeline.overflow).toBe("visible");
         expect(timeline.content).toBeLessThanOrEqual(timeline.height + 1);

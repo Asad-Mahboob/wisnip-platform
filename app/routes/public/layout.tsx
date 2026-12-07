@@ -6,7 +6,8 @@ import type { ShouldRevalidateFunctionArgs } from "react-router";
 import { CircleUserRound, Clapperboard, House, LibraryBig, MessagesSquare, Search, Settings, Waves } from "lucide-react";
 import { createContext, lazy, Suspense, useContext, useEffect, useId, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import type { Route } from "./+types/layout";
-import { catalogue, publicRequest } from "../../public/data.server";
+import { publicRequest } from "../../public/data.server";
+import { activeEdition } from "../../public/library-theme.server";
 import { editionStyle } from "../../public/theme";
 import type { Publication } from "../../catalogue/published.server";
 import "@fontsource-variable/inter";
@@ -31,7 +32,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
   const preview = params.get("editionPreview");
   const previewTheme = preview && params.get("previewTheme") === "dark" ? "dark" : preview ? "light" : undefined;
   const [edition, viewer] = await Promise.all([
-    preview ? editionPreview(request, preview) : catalogue(session.supabase, ["edition"], { limit: 1 }).then(rows => rows[0] ?? null),
+    preview ? editionPreview(request, preview) : activeEdition(session.supabase),
     session.viewer.then(async user => ({
       user,
       profile: user ? await session.supabase.from("wisnip_profiles").select("settings").eq("user_id", user.id).maybeSingle() : null,
@@ -88,7 +89,7 @@ export function Modal({ title, children, close, sheet = false, library = false, 
   return <dialog className={sheet ? "wp-modal wp-explore-sheet wp-flow-scrollbar" : library ? "wp-modal wp-library-modal" : "wp-modal"} ref={ref} aria-labelledby={heading}
     data-wisnip-theme-surface={library ? "" : undefined} onCancel={(event) => { event.preventDefault(); close(); }}
     onClick={(event) => { if (event.target === event.currentTarget) close(); }}>
-    <div className="wp-modal-body">
+    <div className="wp-modal-body" data-wisnip-theme-surface={sheet ? "" : undefined}>
       <header><h2 id={heading}>{title}</h2><button aria-label="Close dialog" onClick={close}>×</button></header>
       {children}
     </div>

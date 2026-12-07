@@ -1,8 +1,12 @@
 import { catalogue, uuid, type PublicDb } from "./data.server";
 import { editionStyle } from "./theme";
 
-export async function libraryPreviewTheme(db: PublicDb) {
-  const [edition] = await catalogue(db, ["edition"], { limit: 1 });
+export async function activeEdition(db: PublicDb) {
+  return (await catalogue(db, ["edition"], { limit: 1 }))[0] ?? null;
+}
+
+export async function previewEditionStyle(db: PublicDb) {
+  const edition = await activeEdition(db);
   return editionStyle(edition && "accent" in edition.metadata ? edition.metadata : undefined);
 }
 
