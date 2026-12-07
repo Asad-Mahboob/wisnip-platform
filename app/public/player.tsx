@@ -525,7 +525,7 @@ export default function Player({ entry, revision, active, playbackEnabled = true
         </Suspense>
       </div>}
     {videoActive && !background && !interactiveExploration && <div className="absolute inset-0" onClick={toggle}/>}
-    {subtitle && <div className="wp-subtitle" style={typeof subtitleTrack?.style?.bottom === "number"
+    {subtitle && <div className="wp-subtitle" style={mode !== "flow" && typeof subtitleTrack?.style?.bottom === "number"
       ? { bottom: Math.max(0, Math.min(90, subtitleTrack.style.bottom)) + "%" } : undefined}>
       <span style={subtitleStyle(subtitleTrack?.style ?? {})}>{subtitleContent}</span>
     </div>}
@@ -540,7 +540,8 @@ export default function Player({ entry, revision, active, playbackEnabled = true
     {error && !background && <div className="wp-player-status" role="alert">{error} <button onClick={() => visualModuleFailed.current ? window.location.reload() : retry(value => value + 1)}>Retry</button></div>}
     {!background && !error && !interactiveExploration && (mode !== "exploration" || productionData) && <div className={`wp-player-controls ${mode === "journey" && playing && !controls ? "wp-controls-faded" : ""}`}>
       <input className="wp-seek" aria-label="Playback position" type="range" min="0" max={clock?.durationInSeconds ?? 1}
-        step="0.05" value={clock?.time ?? 0} style={mode === "flow" && clock ? { backgroundSize: 100 * clock.time / clock.durationInSeconds + "% 2px, 100% 2px" } : undefined} disabled={!ready} onChange={event => {
+        step="0.05" value={clock?.time ?? 0} style={mode === "flow" && clock && clock.durationInSeconds > 0
+          ? { backgroundSize: 100 * clock.time / clock.durationInSeconds + "% 3px, 100% 3px" } : undefined} disabled={!ready} onChange={event => {
           if (!runtime) return;
           flowSample.current = undefined;
           runtime.seek(Number(event.target.value));

@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createServer, request as forwardRequest, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { chromium } from "playwright-core";
+import { chromium, type BrowserContext } from "playwright-core";
 import { expect, it } from "vitest";
 import { createAudio, createProduction, createScene, createVisual, type Production } from "../app/production";
 import { encodeWav } from "../app/runtime/audio/narration/wav";
@@ -25,9 +25,20 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
   const definitionId = randomUUID();
   const summary = createProduction("Summary fixture", { width: 640, height: 360 });
   summary.scenes[0].code = { language: "jsx", source:
-    `import React from 'react'; export default ({frame}) => <><p data-frame={frame}>Summary frame {frame}</p>
+    `import React from 'react'; export default ({frame}) => <><style>{\`
+      body { background: #fafafa; color: #151515; }
+      @media (prefers-color-scheme: dark) { body { background: #151515; color: #fafafa; } }
+      \`}</style><p data-frame={frame}>Summary frame {frame}</p>
       <button data-library-id="${definitionId}">Motion term</button></>;` };
   summary.properties.libraryEntryIds = [definitionId];
+  summary.scenes[0].subtitles = [{
+    id: "en", language: "en", label: "English", style: { bottom: 25, fontWeight: 700 },
+    cues: [
+      { id: "single", text: "Motion", startFrame: 0, durationInFrames: 120,
+        libraryReferences: [{ entryId: definitionId, start: 0, end: 6 }] },
+      { id: "multiple", text: "Motion is a change\nin position.", startFrame: 120, durationInFrames: 180 },
+    ],
+  }];
   const exploration = createProduction("Exploration fixture", { width: 640, height: 360, mode: "interactive" });
   exploration.scenes[0].code = { language: "jsx", source: `
     import React, {useState} from 'react';
@@ -101,6 +112,15 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
   const user = { id: randomUUID(), email: "fixture@example.test", aud: "authenticated", role: "authenticated",
     app_metadata: {}, user_metadata: {}, created_at: new Date(0).toISOString() };
   const other = { ...user, id: randomUUID(), email: "other@example.test" };
+  const captionViewer = { ...user, id: randomUUID(), email: "captions@example.test" };
+  const signInAs = async (context: BrowserContext, account: typeof user, url: string) => {
+    const expires_at = Math.floor(Date.now() / 1000) + 3600;
+    const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+    const access_token = encode({ alg: "HS256", typ: "JWT" }) + "." +
+      encode({ sub: account.id, exp: expires_at, aud: account.aud, role: account.role }) + ".fixture";
+    await context.addCookies([{ url, name: "sb-127-auth-token", value: "base64-" +
+      encode({ access_token, refresh_token: "fixture", expires_at, user: account }) }]);
+  };
   let rejectHistory = false;
   let rejectedHistory = 0;
   const historyBatches: { owner: string; records: { entry: string; completed: boolean }[] }[] = [];
@@ -133,7 +153,7 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
     } else if (request.url === "/auth/v1/user") {
       const payload = request.headers.authorization?.split(".")[1] ?? "";
       const { sub } = JSON.parse(Buffer.from(payload, "base64url").toString());
-      result = sub === other.id ? other : user;
+      result = [other, captionViewer].find(account => account.id === sub) ?? user;
     } else if (request.url?.endsWith("/wisnip_sync_flow_history")) {
       if (rejectHistory) {
         rejectedHistory++;
@@ -147,7 +167,7 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
         request.url?.startsWith("/rest/v1/wisnip_watch_history?")) {
       result = [];
     } else if (request.url?.startsWith("/rest/v1/wisnip_profiles?")) {
-      result = null;
+      result = request.url.includes(captionViewer.id) ? { settings: { subtitleVisibility: true } } : null;
     } else if (request.url?.startsWith("/rest/v1/admin_roles?")) {
       result = [{ role: "super_admin" }];
     } else if (request.url?.endsWith("/studio_save")) {
@@ -188,12 +208,49 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
             if (request.url().includes("/public-definition/")) definitions.push(request.url());
           });
           await page.goto(url + "/flow");
+          await expect.poll(() => page.locator("html").getAttribute("data-theme")).toBe(desktop ? "light" : "dark");
           const titles = page.locator(".wp-flow-caption h2");
           const summaries = page.locator(".wp-flow-frame");
           const firstFrame = summaries.first().frameLocator("iframe").locator("[data-frame]");
           await firstFrame.waitFor();
           expect(definitions).toEqual([]);
           await expect.poll(() => summaries.first().locator(".wp-flow-player-slot").getAttribute("inert")).toBeNull();
+          const frame = summaries.first();
+          const nav = desktop ? page.locator(".wp-nav-inner") : page.getByRole("navigation", { name: "Mobile primary" });
+          expect(await nav.evaluate(el => parseFloat(getComputedStyle(el).borderTopLeftRadius))).toBeGreaterThan(30);
+          const summaryBox = (await frame.boundingBox())!;
+          expect(summaryBox.width / summaryBox.height).toBeCloseTo(4 / 5);
+          if (desktop) {
+            const explorationBox = (await page.locator(".wp-exploration").first().boundingBox())!;
+            expect(explorationBox.width).toBeCloseTo(summaryBox.width);
+            expect(explorationBox.height).toBeCloseTo(summaryBox.height);
+          }
+          const center = { x: summaryBox.x + summaryBox.width / 2, y: summaryBox.y + summaryBox.height / 2 };
+          const playbackGesture = desktop ? page.mouse.click.bind(page.mouse) : page.touchscreen.tap.bind(page.touchscreen);
+          const pause = frame.getByRole("button", { name: "Pause", exact: true });
+          const play = frame.getByRole("button", { name: "Play", exact: true });
+          const slider = frame.getByRole("slider", { name: "Playback position" });
+          await expect.poll(() => slider.isEnabled()).toBe(true);
+          await expect.poll(() => pause.count()).toBe(1);
+          await playbackGesture(center.x, center.y);
+          await expect.poll(() => play.count()).toBe(1);
+          await frame.locator(".wp-play-indicator").waitFor();
+          const seekBox = (await slider.boundingBox())!;
+          expect(seekBox.x).toBeCloseTo(summaryBox.x);
+          expect(seekBox.width).toBeCloseTo(summaryBox.width);
+          expect(seekBox.y + seekBox.height).toBeCloseTo(summaryBox.y + summaryBox.height);
+          expect(seekBox.height).toBeGreaterThanOrEqual(24);
+          await playbackGesture(seekBox.x + seekBox.width / 2, seekBox.y + seekBox.height / 2);
+          const duration = Number(await slider.getAttribute("max"));
+          await expect.poll(async () => Math.abs(Number(await slider.inputValue()) - duration / 2)).toBeLessThan(0.1);
+          expect(await play.count()).toBe(1);
+          await playbackGesture(center.x, center.y);
+          await expect.poll(() => pause.count()).toBe(1);
+          const audio = frame.getByRole("button", { name: /Mute audio|Activate audio/ });
+          if (await audio.getAttribute("aria-label") === "Activate audio") await audio.click();
+          await frame.getByRole("button", { name: "Mute audio" }).click();
+          await frame.getByRole("button", { name: "Enable audio" }).waitFor();
+          expect(await page.evaluate(() => localStorage.getItem("wisnip-muted"))).toBe("true");
           const motion = summaries.first().frameLocator("iframe").getByRole("button", { name: "Motion term" });
           await motion.press("Enter");
           await page.getByRole("heading", { name: "Motion definition" }).waitFor({ timeout: 7000 });
@@ -203,7 +260,12 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
             const control = page.locator(".wp-flow-row").first().locator(".wp-exploration")
               .frameLocator("iframe").getByRole("button", { name: "Count 0" });
             await control.click();
-            await page.locator(".wp-flow-row").first().locator(".wp-exploration")
+            const explorationPage = page.locator(".wp-exploration").first();
+            expect(await explorationPage.evaluate(el => {
+              el.scrollTop = 80;
+              return el.scrollTop;
+            })).toBeGreaterThan(0);
+            await explorationPage
               .frameLocator("iframe").getByRole("button", { name: "Exploration term" }).press("Enter");
             await page.getByRole("heading", { name: "Motion definition" }).waitFor({ timeout: 7000 });
             await page.getByRole("button", { name: "Close dialog" }).click();
@@ -285,6 +347,33 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
           await page.close();
         }
       }
+      const captionsPage = await browser.newPage({ reducedMotion: "reduce", viewport: { width: 390, height: 780 } });
+      try {
+        await signInAs(captionsPage.context(), captionViewer, url);
+        await captionsPage.goto(url + "/flow");
+        const frame = captionsPage.locator(".wp-flow-frame").first();
+        const subtitle = frame.locator(".wp-subtitle");
+        const singleCue = subtitle.getByRole("button", { name: "Motion" });
+        await singleCue.waitFor();
+        await singleCue.click();
+        const library = captionsPage.getByRole("dialog", { name: "Library" });
+        await library.getByRole("heading", { name: "Motion definition" }).waitFor();
+        await library.getByRole("button", { name: "Close dialog" }).click();
+        const single = (await subtitle.boundingBox())!;
+        const slider = frame.getByRole("slider", { name: "Playback position" });
+        await slider.fill("5");
+        await subtitle.getByText("Motion is a change in position.").waitFor();
+        const multiline = (await subtitle.boundingBox())!;
+        const audio = frame.getByRole("button", { name: /Mute audio|Activate audio|Enable audio/ });
+        const audioBox = (await audio.boundingBox())!;
+        const frameBox = (await frame.boundingBox())!;
+        expect(multiline.height).toBeGreaterThan(single.height);
+        expect(multiline.x + multiline.width).toBeLessThanOrEqual(audioBox.x);
+        expect(frameBox.y + frameBox.height - multiline.y - multiline.height).toBeCloseTo(6.4, 0);
+        expect(await subtitle.locator(":scope > span").evaluate(el => getComputedStyle(el).fontWeight)).toBe("700");
+      } finally {
+        await captionsPage.close();
+      }
       const journey = await browser.newPage({ reducedMotion: "reduce" });
       try {
         await journey.goto(url + "/journeys/" + journeyId + "?t=2670#watch");
@@ -322,14 +411,6 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
           await expect.poll(async () => (await historyContext.cookies(url)).some(cookie =>
             cookie.name === "wisnip-flow-local")).toBe(true);
         };
-        const signInAs = async (account: typeof user) => {
-          const expires_at = Math.floor(Date.now() / 1000) + 3600;
-          const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
-          const access_token = encode({ alg: "HS256", typ: "JWT" }) + "." +
-            encode({ sub: account.id, exp: expires_at, aud: account.aud, role: account.role }) + ".fixture";
-          await historyContext.addCookies([{ url, name: "sb-127-auth-token", value: "base64-" +
-            encode({ access_token, refresh_token: "fixture", expires_at, user: account }) }]);
-        };
 
         await page.goto(url + "/flow");
         await firstFlow.waitFor();
@@ -341,7 +422,7 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
         await expect.poll(() => firstFlow.textContent()).toBe("Flow 2");
         expect(historyBatches).toHaveLength(0);
 
-        await signInAs(user);
+        await signInAs(historyContext, user, url);
         await page.reload();
         await expect.poll(() => firstFlow.textContent()).toBe("Flow 2");
         await page.getByRole("link", { name: "Science", exact: true }).first().click();
@@ -354,14 +435,14 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
         await expect.poll(() => rejectedHistory).toBeGreaterThan(0);
         expect(historyBatches).toHaveLength(0);
 
-        await signInAs(other);
+        await signInAs(historyContext, other, url);
         const otherTab = await historyContext.newPage();
         await otherTab.bringToFront();
         await otherTab.goto(url + "/flow");
         await expect.poll(() => otherTab.locator(".wp-flow-caption h2").first().textContent()).toBe("Flow 1");
         expect(historyBatches).toHaveLength(0);
 
-        await signInAs(user);
+        await signInAs(historyContext, user, url);
         rejectHistory = false;
         await page.reload();
         await page.bringToFront();
