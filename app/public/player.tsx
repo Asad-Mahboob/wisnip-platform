@@ -43,10 +43,13 @@ function savedPosition(key: string, value?: string) {
 const publicAudioAssets = new AudioBufferCache(32 * 1024 * 1024);
 let rejectedHistoryViewer: string | undefined;
 
-export default function Player({ entry, revision, active, playbackEnabled = true, mode, opening, start = 0, onPlayingChange, onPlayIntent, onPreparedChange, reveal = true, fitExploration = false }: {
+export default function Player({ entry, revision, active, playbackEnabled = true, mode, opening, start = 0, onPlayingChange, onPlayIntent, onPreparedChange, reveal = true, fitExploration = false, onLibrary }: {
   entry: string; revision: string; active: boolean; playbackEnabled?: boolean; mode: "flow" | "journey" | "background" | "exploration"; opening?: Promise<Production | null>; start?: number; onPlayingChange?: (playing: boolean) => void; onPlayIntent?: (play: boolean) => void; onPreparedChange?: (ready: boolean) => void; reveal?: boolean; fitExploration?: boolean;
+  onLibrary?: (id: string) => void;
 }) {
-  const { blocked, muted, setMuted, open, user, preferences, preview, flowHistory } = usePlatform();
+  const { blocked: platformBlocked, muted, setMuted, open, user, preferences, preview, flowHistory } = usePlatform();
+  const inLibrary = !!onLibrary;
+  const blocked = platformBlocked && !inLibrary;
   const mutedPreference = useRef(muted);
   mutedPreference.current = muted;
   const [VisualPreview, setVisualPreview] = useState<Awaited<ReturnType<typeof loadVisualPreview>>["VisualPreview"]>();
@@ -239,7 +242,7 @@ export default function Player({ entry, revision, active, playbackEnabled = true
         diagnostic("lifecycle-" + value.status, value.error ? playbackError(value.error) : undefined);
         if (value.status === "error") setError("Playback is unavailable.");
       });
-      const saved = start || Number(savedPosition(positionKey) || position.current);
+      const saved = start || (inLibrary ? 0 : Number(savedPosition(positionKey) || position.current));
       r.seek(Number.isFinite(saved) ? saved : 0);
       if (loader) {
         const time = r.clock.getSnapshot().time;
@@ -266,10 +269,10 @@ export default function Player({ entry, revision, active, playbackEnabled = true
       abort.abort(); unsubscribe?.(); lifecycle?.();
       sceneWindow.current = undefined;
       resourceLoader.current = undefined;
-      if (instance) savedPosition(positionKey, String(position.current));
+      if (instance && !inLibrary) savedPosition(positionKey, String(position.current));
       instance?.dispose();
     };
-  }, [entry, revision, attempt, language, background, background && motion, positionKey, start, preview, fitExploration, mode]);
+  }, [entry, revision, attempt, language, background, background && motion, positionKey, start, preview, fitExploration, mode, inLibrary]);
 
   const fetchRevision = useCallback(async (resource: string, revision: string, signal?: AbortSignal) => {
     if (preview && background) return (await read<{ resource: Resource }>(
@@ -393,7 +396,7 @@ export default function Player({ entry, revision, active, playbackEnabled = true
 
   useEffect(() => {
     if (recordedLevel.current >= (mode === "flow" ? 3 : 2)) return;
-    if (preview || (mode !== "flow" && mode !== "exploration") || !ready || (!firstFrame && !videoActive) || !active || hidden || blocked ||
+    if (inLibrary || preview || (mode !== "flow" && mode !== "exploration") || !ready || (!firstFrame && !videoActive) || !active || hidden || blocked ||
         waiting || !playbackEnabled || !snapshot || document.visibilityState !== "visible") {
       if (flowSample.current) flowSample.current.status = "paused";
       return;
@@ -406,10 +409,10 @@ export default function Player({ entry, revision, active, playbackEnabled = true
     recordedLevel.current = level;
     flowHistory.record({ entry, revision, seconds: mode === "exploration" ? 0 : Math.min(86400, Math.max(1, Math.floor(time))),
       completed: mode === "flow" && level === 3 });
-  }, [mode, ready, firstFrame, videoActive, active, hidden, blocked, waiting, playbackEnabled, snapshot, flowHistory, entry, revision, preview]);
+  }, [mode, ready, firstFrame, videoActive, active, hidden, blocked, waiting, playbackEnabled, snapshot, flowHistory, entry, revision, preview, inLibrary]);
 
   function recordExploration() {
-    if (preview || !interactiveExploration || !firstFrame || !active || hidden || blocked || recordedLevel.current ||
+    if (inLibrary || preview || !interactiveExploration || !firstFrame || !active || hidden || blocked || recordedLevel.current ||
         document.visibilityState !== "visible") return;
     recordedLevel.current = 1;
     flowHistory.record({ entry, revision, seconds: 0, completed: false });
@@ -472,8 +475,9 @@ export default function Player({ entry, revision, active, playbackEnabled = true
   const openLibrary = useCallback((id: string) => {
     if (!runtime || !active || blocked || background) return;
     runtime.pause();
-    open({ type: "library", id });
-  }, [runtime, active, blocked, background, open]);
+    if (onLibrary) onLibrary(id);
+    else open({ type: "library", id });
+  }, [runtime, active, blocked, background, open, onLibrary]);
 
   const message = useCallback((event: unknown) => {
     if (!event || typeof event !== "object") return;

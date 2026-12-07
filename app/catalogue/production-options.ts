@@ -1,6 +1,6 @@
 import type { Draft, ProductionLink } from "./model";
 
-export const productionFields = ["summary", "exploration", "production", "trailer", "environment"] as const;
+export const productionFields = ["summary", "exploration", "production", "trailer", "environment", "libraryProduction"] as const;
 export type ProductionField = typeof productionFields[number];
 
 export type ProductionOption = {
@@ -13,6 +13,7 @@ export type ProductionOption = {
 };
 
 export function supportsProductionField(field: ProductionField, mode: string) {
+  if (field === "libraryProduction") return mode === "interactive";
   if (field === "summary") return mode === "timeline";
   if (field === "exploration") return mode === "interactive" || mode === "hybrid";
   if (field === "production" || field === "trailer") return mode === "timeline" || mode === "hybrid";

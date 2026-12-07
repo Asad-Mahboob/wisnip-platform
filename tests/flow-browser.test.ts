@@ -2,8 +2,9 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createServer, request as forwardRequest, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { chromium, type BrowserContext } from "playwright-core";
+import { chromium, type BrowserContext, type Locator } from "playwright-core";
 import { expect, it } from "vitest";
+import type { Entry } from "../app/catalogue/model";
 import { createAudio, createProduction, createScene, createVisual, type Production } from "../app/production";
 import { encodeWav } from "../app/runtime/audio/narration/wav";
 import { narrationKey, narrationSettings } from "../app/runtime/audio/narration/prepared";
@@ -72,21 +73,40 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
       cues: [{ id: "hi-cue", text: "Position ka badalna motion hai.", startFrame: 30 * 2665, durationInFrames: 300 }] },
   ];
   const journeyLink = link(longJourney);
+  function libraryEntry(id: string, position: number, title: string, definition: string, source: string, related: string[] = []) {
+    const production = createProduction(title, { mode: "interactive", width: 640, height: 320 });
+    production.scenes[0].code = { language: "jsx", source };
+    production.properties.libraryEntryIds = related;
+    const libraryProduction = link(production);
+    return {
+      id, kind: "library", slug: title.toLowerCase().replaceAll(" ", "-"), position, parentId: null,
+      dependencies: { ...dependencies, productions: [libraryProduction] },
+      metadata: { title, description: "", entryType: "concept", definition, aliases: ["kinematics"], libraryProduction, related },
+    };
+  }
   const libraryAndJourney = [
-    { id: definitionId, kind: "library", slug: "motion-definition", position: 0, parentId: null, dependencies,
-      metadata: { title: "Motion definition", description: "", subject: null, topic: null,
-        entryType: "definition", body: "A change in position over time.", related: [] } },
-    { id: examplesId, kind: "library", slug: "example-concept", position: 1, parentId: null, dependencies,
-      metadata: { title: "Example concept", description: "", subject: null, topic: null,
-        entryType: "concept", body: "An example definition.", related: [], content: { examples: ["A moving train."],
-          formulas: [], derivations: [], visualizations: [] } } },
-    { id: fullId, kind: "library", slug: "expanded-concept", position: 2, parentId: null, dependencies,
-      metadata: { title: "Expanded concept", description: "", subject: null, topic: null,
-        entryType: "concept", body: "An expanded definition.", related: [definitionId],
-        content: { explanation: "Long explanation.\n".repeat(100), examples: ["A ball rolling."],
-          formulas: ["<math><mfrac><mi>d</mi><mi>t</mi></mfrac></math>"],
-          derivations: [["Start with distance.", "Divide by time."]],
-          visualizations: [{ url: "https://fixture.invalid/diagram.webp", description: "A position graph" }] } } },
+    libraryEntry(definitionId, 0, "Motion definition", "A change in position over time.",
+      "import React from 'react'; export default () => <p>A change in position over time.</p>;"),
+    libraryEntry(examplesId, 1, "Example concept", "An example definition.",
+      "import React from 'react'; export default () => <details><summary>Examples</summary><p>A moving train.</p></details>;"),
+    libraryEntry(fullId, 2, "Expanded concept", "An expanded definition.", `
+      import React, { useState } from 'react';
+      export default function Concept() {
+        const [position, setPosition] = useState(0);
+        return <article style={{padding: 12, background: 'Canvas', color: 'CanvasText', colorScheme: 'light dark'}}>
+          <p>An expanded definition.</p>
+          <math><mfrac><mi>d</mi><mi>t</mi></mfrac></math>
+          <svg width="160" height="60" aria-label="Position graph" role="img">
+            <circle cx={20 + position * 20} cy="30" r="10" fill="currentColor"/>
+          </svg>
+          <button onClick={() => setPosition(position + 1)}>Move point</button>
+          <details><summary>Long explanation</summary>
+            <ol>{Array.from({length: 100}, (_, index) => <li key={index}>Step {index + 1}</li>)}</ol>
+          </details>
+          <button data-library-id="${definitionId}">Read definition</button>
+        </article>;
+      }
+    `, [definitionId]),
     { id: journeyId, kind: "journey", slug: "long-journey", position: 0, parentId: null, dependencies,
       metadata: { title: "Long Journey fixture", description: "", subject: null, topic: null,
         artwork: "", banner: "", presentation: "movie", trailer: null, releaseAt: null } },
@@ -125,6 +145,7 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
   let rejectedHistory = 0;
   const historyBatches: { owner: string; records: { entry: string; completed: boolean }[] }[] = [];
   let savedStudio: Production | undefined;
+  let libraryDraft: Entry | undefined;
   const database = createServer(async (request, response) => {
     let body = "";
     for await (const chunk of request) body += chunk;
@@ -136,6 +157,8 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
       if (args.p_entry) matching = matching.filter(row => row.id === args.p_entry);
       if (args.p_parent) matching = matching.filter(row => row.parentId === args.p_parent);
       if (args.p_topic) matching = matching.filter(row => "topic" in row.metadata && row.metadata.topic === args.p_topic);
+      if (args.p_query) matching = matching.filter(row => "aliases" in row.metadata &&
+        [row.metadata.title, row.metadata.definition, ...row.metadata.aliases].join(" ").includes(args.p_query));
       result = matching.slice(args.p_offset, args.p_offset + args.p_limit);
     } else if (request.url?.endsWith("/wisnip_discover_flows")) {
       const offset = Number(args.p_after?.[1] ?? 0);
@@ -149,7 +172,9 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
     } else if (request.url?.endsWith("/wisnip_library_relations")) {
       result = args.p_id === fullId ? [{ id: definitionId, kind: "library", title: "Motion definition" }] : [];
     } else if (request.url?.endsWith("/public_production")) {
-      result = snapshots.get(args.p_revision);
+      const publication = [...rows, ...libraryAndJourney].find(row => row.id === args.p_entry);
+      if (publication?.dependencies.productions.some(item => item.revisionId === args.p_revision))
+        result = snapshots.get(args.p_revision);
     } else if (request.url === "/auth/v1/user") {
       const payload = request.headers.authorization?.split(".")[1] ?? "";
       const { sub } = JSON.parse(Buffer.from(payload, "base64url").toString());
@@ -170,11 +195,21 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
       result = request.url.includes(captionViewer.id) ? { settings: { subtitleVisibility: true } } : null;
     } else if (request.url?.startsWith("/rest/v1/admin_roles?")) {
       result = [{ role: "super_admin" }];
-    } else if (request.url?.endsWith("/studio_save")) {
+    } else if (request.url?.startsWith("/rest/v1/catalogue_entries?")) {
+      if (request.method === "POST") {
+        libraryDraft = { ...args, id: randomUUID(), version: 1, published_id: null, archived_at: null,
+          updated_at: new Date().toISOString() };
+        result = { id: libraryDraft!.id };
+      } else {
+        result = libraryDraft ? [libraryDraft] : [];
+      }
+    } else if (request.url?.startsWith("/rest/v1/rpc/admin_published_productions")) {
+      result = [];
+    } else if (request.url?.endsWith("/studio_save") || request.url?.endsWith("/studio_create_library_body")) {
       savedStudio = args.p_document;
       result = 2;
     } else if (request.url?.endsWith("/studio_load_working")) {
-      const production = [summary, exploration].find(item => item.id === args.p_id);
+      const production = [summary, exploration, savedStudio].find(item => item?.id === args.p_id);
       result = production && { production, version: 1, versions: [] };
     }
     response.writeHead(result === undefined ? 404 : 200, { "Content-Type": "application/json" });
@@ -254,7 +289,13 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
           const motion = summaries.first().frameLocator("iframe").getByRole("button", { name: "Motion term" });
           await motion.press("Enter");
           await page.getByRole("heading", { name: "Motion definition" }).waitFor({ timeout: 7000 });
+          await page.getByRole("dialog", { name: "Library" }).frameLocator("iframe")
+            .getByText("A change in position over time.").waitFor();
+          const pausedByLibrary = await slider.inputValue();
+          await page.waitForTimeout(150);
+          expect(await slider.inputValue()).toBe(pausedByLibrary);
           await page.getByRole("button", { name: "Close dialog" }).click();
+          await expect.poll(async () => Number(await slider.inputValue())).toBeGreaterThan(Number(pausedByLibrary));
           const firstIframe = await summaries.first().locator("iframe").elementHandle();
           if (desktop) {
             const control = page.locator(".wp-flow-row").first().locator(".wp-exploration")
@@ -303,45 +344,52 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
 
           await page.goto(url + "/library");
           const dialog = page.getByRole("dialog", { name: "Library" });
-          await page.route("https://fixture.invalid/diagram.webp", route => route.fulfill({
-            contentType: "image/svg+xml",
-            body: '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><path d="M15 150L305 15" stroke="#4285f4" stroke-width="4"/></svg>',
-          }));
-          for (const [title, tabs] of [
-            ["Motion definition", []],
-            ["Example concept", ["Definition", "Examples"]],
-            ["Expanded concept", ["Definition", "Detailed explanation", "Examples", "Formulas", "Derivations", "Visualizations", "Related concepts"]],
+          await page.getByRole("searchbox", { name: "Search the Library" }).fill("kinematics");
+          await page.getByRole("button", { name: "Search", exact: true }).click();
+          await page.getByRole("heading", { name: /Results for.*kinematics/ }).waitFor();
+          for (const [title, text] of [
+            ["Motion definition", "A change in position over time."],
+            ["Example concept", "Examples"],
           ] as const) {
             await page.getByRole("button", { name: new RegExp("^" + title) }).click();
             await dialog.getByRole("heading", { name: title }).waitFor();
-            expect(await dialog.getByRole("tab").allTextContents()).toEqual(tabs);
-            if (!tabs.length) expect(await dialog.getByRole("tablist").count()).toBe(0);
-            if (tabs.length) expect(await dialog.getByRole("tab", { name: "Definition" }).getAttribute("aria-selected")).toBe("true");
-            if (title !== "Expanded concept") await dialog.getByRole("button", { name: "Close dialog" }).click();
+            await dialog.frameLocator("iframe").getByText(text, { exact: true }).waitFor();
+            const instance = await dialog.locator("iframe").elementHandle();
+            await dialog.getByRole("button", { name: "Close dialog" }).click();
+            expect(await instance!.evaluate(frame => frame.isConnected)).toBe(false);
           }
-          await dialog.getByRole("tab", { name: "Detailed explanation" }).click();
-          expect(await dialog.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
-          await dialog.getByRole("tab", { name: "Formulas" }).click();
-          expect(await dialog.locator("mfrac").evaluate(el => el.namespaceURI)).toBe("http://www.w3.org/1998/Math/MathML");
-          await dialog.getByRole("tab", { name: "Derivations" }).click();
-          expect(await dialog.locator("ol li").allTextContents()).toEqual(["Start with distance.", "Divide by time."]);
-          await dialog.getByRole("tab", { name: "Visualizations" }).click();
-          const diagram = dialog.getByAltText("A position graph");
-          expect(await diagram.getAttribute("loading")).toBe("lazy");
-          await expect.poll(() => diagram.evaluate(el => (el as HTMLImageElement).naturalWidth)).toBe(320);
-          await dialog.getByRole("tab", { name: "Related concepts" }).click();
-          await dialog.getByRole("button", { name: "Motion definition" }).click();
+          await page.getByRole("button", { name: /^Expanded concept/ }).click();
+          const knowledge = dialog.frameLocator("iframe");
+          async function interact(target: Locator) {
+            // Convert from the authored canvas to the scaled iframe on the page.
+            await target.scrollIntoViewIfNeeded();
+            const local = await target.evaluate(element => {
+              const rect = element.getBoundingClientRect();
+              return { x: (rect.left + rect.width / 2) / innerWidth, y: (rect.top + rect.height / 2) / innerHeight };
+            });
+            const bounds = (await dialog.locator("iframe").boundingBox())!;
+            await playbackGesture(bounds.x + local.x * bounds.width, bounds.y + local.y * bounds.height);
+          }
+          await interact(knowledge.getByRole("button", { name: "Move point" }));
+          expect(await knowledge.locator("circle").getAttribute("cx")).toBe("40");
+          expect(await knowledge.locator("mfrac").evaluate(el => el.namespaceURI)).toBe("http://www.w3.org/1998/Math/MathML");
+          await interact(knowledge.getByText("Long explanation", { exact: true }));
+          await knowledge.getByText("Step 100", { exact: true }).waitFor();
+          await expect.poll(() => dialog.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
+          await knowledge.getByText("Step 100", { exact: true }).scrollIntoViewIfNeeded();
+          expect(await dialog.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+          expect(await dialog.getByRole("button", { name: "Close dialog" }).isVisible()).toBe(true);
+          await interact(knowledge.getByRole("button", { name: "Read definition" }));
           await dialog.getByRole("heading", { name: "Motion definition" }).waitFor();
           const beforeBack = definitions.length;
           await dialog.getByRole("button", { name: "Back" }).click();
           await dialog.getByRole("heading", { name: "Expanded concept" }).waitFor();
           expect(definitions).toHaveLength(beforeBack);
-
+          await knowledge.getByRole("button", { name: "Move point" }).waitFor();
+          expect(await knowledge.locator("circle").getAttribute("cx")).toBe("20");
           const secondTheme = desktop ? "dark" : "light";
           await page.emulateMedia({ colorScheme: secondTheme });
-          await expect.poll(() => page.locator("html").getAttribute("data-theme")).toBe(secondTheme);
-          await dialog.getByRole("tab", { name: "Definition" }).press("End");
-          expect(await dialog.getByRole("tab", { name: "Related concepts" }).getAttribute("aria-selected")).toBe("true");
+          await expect.poll(() => dialog.evaluate(el => getComputedStyle(el).colorScheme)).toBe(secondTheme);
           expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
         } finally {
           await page.close();
@@ -388,7 +436,8 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
         await expect.poll(async () => Number(await seek.inputValue())).toBeGreaterThan(2670);
         await journey.getByRole("button", { name: "Motion", exact: true }).click();
         await journey.getByRole("heading", { name: "Motion definition", exact: true }).waitFor();
-        await journey.getByText("A change in position over time.", { exact: true }).waitFor();
+        await journey.getByRole("dialog", { name: "Library" }).frameLocator("iframe")
+          .getByText("A change in position over time.", { exact: true }).waitFor();
         const paused = await seek.inputValue();
         await journey.waitForTimeout(200);
         expect(await seek.inputValue()).toBe(paused);
@@ -470,13 +519,16 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
       }
       const studio = await browser.newPage({ viewport: { width: 1366, height: 900 } });
       try {
-        const expires_at = Math.floor(Date.now() / 1000) + 3600;
-        const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
-        // The local fixture verifies the auth boundary with its own Auth endpoint.
-        const access_token = encode({ alg: "HS256", typ: "JWT" }) + "." +
-          encode({ sub: user.id, exp: expires_at, aud: user.aud, role: user.role }) + ".fixture";
-        await studio.context().addCookies([{ url, name: "sb-127-auth-token", value: "base64-" +
-          encode({ access_token, refresh_token: "fixture", expires_at, user }) }]);
+        await signInAs(studio.context(), user, url);
+        await studio.goto(url + "/admin/library?id=new");
+        await studio.getByRole("textbox", { name: "Title", exact: true }).fill("Library Studio fixture");
+        await studio.getByLabel("Search definition").fill("A searchable definition.");
+        await studio.getByRole("button", { name: "Save draft", exact: true }).click();
+        await studio.waitForURL(value => value.searchParams.get("id") === libraryDraft?.id);
+        expect(libraryDraft?.draft).toMatchObject({ title: "Library Studio fixture", definition: "A searchable definition." });
+        await studio.getByRole("button", { name: "Create interactive production in Studio" }).click();
+        await studio.waitForURL(value => value.pathname === "/admin/studio" && value.searchParams.get("id") === savedStudio?.id);
+        expect(savedStudio).toMatchObject({ title: "Library Studio fixture", settings: { mode: "interactive" } });
         const iframe = studio.locator('iframe[title="Wisnip production preview"]');
         const viewport = () => iframe.evaluate(el => {
           const wrapper = el.parentElement!.parentElement!.parentElement!;

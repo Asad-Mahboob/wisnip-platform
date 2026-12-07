@@ -17,7 +17,7 @@ export async function readCatalogue(db: Database, section?: Section): Promise<En
   const types: Partial<Record<Section, Kind[]>> = {
     flow: ["flow", "subject", "topic"],
     journeys: ["journey", "journey-item", "subject", "topic"],
-    library: ["library", "subject", "topic"],
+    library: ["library"],
     editions: ["edition", "journey"],
     settings: ["settings"],
   };
@@ -102,22 +102,9 @@ export function readForm(kind: Kind, form: FormData) {
       trailer: link("trailer"), releaseAt: date("releaseAt"), presentation: value("presentation") }; break;
     case "journey-item": draft = { ...common, artwork: value("artwork"), production: link("production"), trailer: link("trailer"),
       season: number("season"), episode: number("episode"), movie: number("movie"), releaseAt: date("releaseAt") }; break;
-    case "library": {
-      const descriptions = values("visualizationDescription");
-      const visualizations = values("visualizationUrl").flatMap((url, index) =>
-        url || descriptions[index] ? [{ url, description: descriptions[index] ?? "" }] : []);
-      const content = {
-        explanation: value("explanation") || undefined,
-        examples: nonempty("examples"),
-        formulas: nonempty("formulas"),
-        derivations: nonempty("derivations").map(item => item.split(/\r?\n/).map(step => step.trim()).filter(Boolean)),
-        visualizations,
-      };
-      draft = { ...common, ...taxonomy, entryType: value("entryType"), body: value("body"),
-        related: [...new Set(nonempty("related"))],
-        ...(Object.values(content).some(field => field?.length) ? { content } : {}) };
-      break;
-    }
+    case "library": draft = { ...common, entryType: value("entryType"), definition: value("definition"),
+      aliases: [...new Set(value("aliases").split(/\r?\n/).map(alias => alias.trim()).filter(Boolean))],
+      libraryProduction: link("libraryProduction"), related: [...new Set(nonempty("related"))] }; break;
     case "edition": { const palette = (mode: string) => Object.fromEntries(paletteKeys.map(key => [key, value(mode + "-" + key)])); draft = { ...common, journey: value("journey"), artwork: value("artwork"), accent: value("accent"),
       page: value("page"), text: value("text"), startsAt: date("startsAt"), endsAt: date("endsAt"), active: flag("active"), environment: link("environment"),
       theme: { light: palette("light"), dark: palette("dark"), heading: value("heading") || "system", body: value("bodyFont") || "system" } }; break; }
@@ -189,6 +176,8 @@ export async function publicationManifest(db: Database, entry: Entry, entries: E
     throw new Error("Attach both the Flow summary and exploration before publishing.");
   if ("production" in entry.draft && !entry.draft.production)
     throw new Error("Attach a production before publishing.");
+  if ("libraryProduction" in entry.draft && !entry.draft.libraryProduction?.revisionId)
+    throw new Error("Choose a published interactive Studio production for the Library body.");
   if (entry.kind === "journey" && !entries.some((row) => row.kind === "journey-item" && row.parent_id === entry.id && row.published_id && !row.archived_at))
     throw new Error("Publish at least one associated production first.");
 
@@ -228,6 +217,8 @@ export async function publicationManifest(db: Database, entry: Entry, entries: E
       if (error || !data) throw new Error("An associated production revision is unavailable.");
       const parsed = validateProduction(data.snapshot);
       if (!parsed.success || parsed.production.id !== link.productionId) throw new Error("An associated production snapshot is invalid.");
+      if (entry.kind === "library" && parsed.production.settings.mode !== "interactive")
+        throw new Error("The Library body requires an interactive production.");
       if ("summary" in entry.draft) {
         const mode = parsed.production.settings.mode;
         if (entry.draft.summary === link && mode !== "timeline") throw new Error("The Flow summary requires a timeline production.");

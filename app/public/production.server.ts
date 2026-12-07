@@ -10,7 +10,7 @@ export async function readAuthorizedProduction(db: PublicDb, entry: string, revi
   const cached = productions.get(revision);
   if (cached) {
     const publication = currentFlow?.id === entry && currentFlow.kind === "flow" ? currentFlow :
-      await catalogue(db, ["flow", "journey", "journey-item", "edition"], { entry, limit: 1 })
+      await catalogue(db, ["flow", "journey", "journey-item", "edition", "library"], { entry, limit: 1 })
         .then(rows => rows[0]).catch(() => { throw new Response(null, { status: 503 }); });
     if (!publication?.dependencies.productions.some(link =>
       link.revisionId === revision && link.productionId === cached.production.id)) {

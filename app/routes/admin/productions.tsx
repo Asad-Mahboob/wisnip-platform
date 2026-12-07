@@ -51,7 +51,8 @@ export async function action({ request }: Route.ActionArgs) {
   const f = await request.formData(),
     intent = f.get("intent"),
     id = String(f.get("id") ?? "");
-  if (intent === "archive" || intent === "restore") {
+  const libraryBody = intent === "create-library-body";
+  if (intent === "archive" || intent === "restore" || libraryBody) {
     if (!superAdmin) throw new Response("Access denied.", { status: 403, headers });
   } else requireStaffCapability(session, "create");
   try {
@@ -67,6 +68,7 @@ export async function action({ request }: Route.ActionArgs) {
     }
     let p = createProduction(
       String(f.get("title") ?? "").trim() || "Untitled production",
+      libraryBody ? { mode: "interactive", width: 720, height: 400 } : undefined,
     );
     if (intent === "duplicate") {
       const { data: archive, error } = await supabase.rpc("studio_load_working", {
@@ -81,12 +83,14 @@ export async function action({ request }: Route.ActionArgs) {
         id: p.id,
         title: result.production.title + " — Copy",
       };
-    } else if (intent !== "create") throw new Error("Unknown operation");
-    const { error } = await supabase.rpc("studio_save", {
-      p_document: p,
-      p_expected: 0,
-      p_label: null,
-    });
+    } else if (intent !== "create" && !libraryBody) throw new Error("Unknown operation");
+    const { error } = libraryBody
+      ? await supabase.rpc("studio_create_library_body", { p_document: p })
+      : await supabase.rpc("studio_save", {
+        p_document: p,
+        p_expected: 0,
+        p_label: null,
+      });
     if (error) throw new Error(error.message);
     return redirect("/admin/studio?id=" + encodeURIComponent(p.id), {
       headers,

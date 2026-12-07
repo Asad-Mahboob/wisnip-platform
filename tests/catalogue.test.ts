@@ -46,39 +46,29 @@ describe("Stage 9 catalogue", () => {
     }})).toThrow();
   });
 
-  it("round-trips ordered Library sections while preserving legacy definitions", () => {
+  it("pins the interactive Library body and parses lean public metadata", () => {
+    const productionId = crypto.randomUUID();
+    const revisionId = crypto.randomUUID();
+    const related = crypto.randomUUID();
     const form = new FormData();
     for (const [key, value] of Object.entries({
-      title: "Motion", slug: "motion", body: "A change in position.", entryType: "concept",
+      title: "Motion", slug: "motion", definition: "A change in position.", entryType: "concept",
+      aliases: "Kinematics\nChange of position\nKinematics", related,
+      libraryProduction: productionId + "|" + revisionId,
     })) form.set(key, value);
-    const legacy = readForm("library", form).draft;
-    expect(legacy).not.toHaveProperty("content");
-    const related = [crypto.randomUUID(), crypto.randomUUID()];
-    for (const id of ["", ...related]) form.append("related", id);
-    form.append("examples", "Second example");
-    form.append("examples", "   ");
-    form.append("examples", "First example");
-    form.append("formulas", "<math><mi>v</mi></math>");
-    form.append("derivations", "Start here.\r\n\r\nThen simplify.");
-    form.append("visualizationUrl", "https://example.test/diagram.webp");
-    form.append("visualizationDescription", "A position graph");
+    const { draft } = readForm("library", form);
     const publication = {
       id: crypto.randomUUID(), kind: "library", slug: "motion", parentId: null, position: 0,
-      dependencies: { productions: [], resources: [] },
+      dependencies: { productions: [{ productionId, revisionId }], resources: [] },
     };
-    expect(parsePublication({ ...publication, metadata: legacy }).metadata).toEqual(legacy);
-    const { draft } = readForm("library", form);
-    expect(parsePublication({ ...publication, metadata: draft }).metadata).toMatchObject({
-      body: "A change in position.", related,
-      content: {
-        examples: ["Second example", "First example"],
-        formulas: ["<math><mi>v</mi></math>"],
-        derivations: [["Start here.", "Then simplify."]],
-        visualizations: [{ url: "https://example.test/diagram.webp", description: "A position graph" }],
-      },
+    expect(draft).toMatchObject({
+      definition: "A change in position.", aliases: ["Kinematics", "Change of position"],
+      related: [related], libraryProduction: { productionId, revisionId },
     });
-    form.set("visualizationUrl", "http://example.test/diagram.webp");
-    expect(() => readForm("library", form)).toThrow();
+    expect(draft).not.toHaveProperty("subject");
+    expect(draft).not.toHaveProperty("topic");
+    expect(parsePublication({ ...publication, metadata: draft }).metadata).toEqual(draft);
+    expect(draft).not.toHaveProperty("body");
   });
 
   it("activates and expires editions at the configured boundaries", () => {

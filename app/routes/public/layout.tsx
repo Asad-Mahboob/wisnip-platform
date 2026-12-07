@@ -64,7 +64,9 @@ const sections = [
   ["/clusters", "Clusters", MessagesSquare], ["/library", "Library", LibraryBig],
 ] as const;
 
-export function Modal({ title, children, close, sheet = false, visible = true }: { title: string; children: ReactNode; close: () => void; sheet?: boolean; visible?: boolean }) {
+export function Modal({ title, children, close, sheet = false, library = false, visible = true }: {
+  title: string; children: ReactNode; close: () => void; sheet?: boolean; library?: boolean; visible?: boolean;
+}) {
   const ref = useRef<HTMLDialogElement>(null);
   const scrollTop = useRef(0);
   const heading = useId();
@@ -83,7 +85,7 @@ export function Modal({ title, children, close, sheet = false, visible = true }:
       previous?.focus({ preventScroll: true });
     };
   }, [visible]);
-  return <dialog className={sheet ? "wp-modal wp-explore-sheet wp-flow-scrollbar" : "wp-modal"} ref={ref} aria-labelledby={heading} onCancel={(event) => { event.preventDefault(); close(); }}
+  return <dialog className={sheet ? "wp-modal wp-explore-sheet wp-flow-scrollbar" : library ? "wp-modal wp-library-modal" : "wp-modal"} ref={ref} aria-labelledby={heading} onCancel={(event) => { event.preventDefault(); close(); }}
     onClick={(event) => { if (event.target === event.currentTarget) close(); }}>
     <div className="wp-modal-body">
       <header><h2 id={heading}>{title}</h2><button aria-label="Close dialog" onClick={close}>×</button></header>
@@ -180,7 +182,7 @@ export default function PlatformLayout({ loaderData }: Route.ComponentProps) {
       <nav aria-label="Mobile primary" className="wp-bottom">{sections.map(([url, label, Icon]) =>
         <NavLink onClick={showNavigationIntent} prefetch={url === "/flow" ? "none" : "intent"} to={url} key={url} end={url === "/"}><Icon size={20} strokeWidth={1.75}/><span>{label}</span></NavLink>)}</nav>
       {overlay && <Modal key={overlay.type} title={overlay.type === "auth" ? "Sign in to Wisnip" : overlay.type === "library" ? "Library" : overlay.title}
-        close={() => setOverlay(null)}>
+        library={overlay.type === "library"} close={() => setOverlay(null)}>
         {overlay.type === "library" && <Suspense fallback={<Skeleton variant="text" label="Loading Library entry"/>}>
           <LibraryDetail key={overlay.id} id={overlay.id} close={() => setOverlay(null)}/>
         </Suspense>}

@@ -28,7 +28,6 @@ export function CatalogueListing({ entries, kind, title, busy }: {
   const query = params.get("q") ?? "";
   const archived = params.has("archived");
   const subject = params.get("subject") ?? "";
-  const topic = params.get("topic") ?? "";
   const type = params.get("type") ?? "";
   const sort = params.get("sort") ?? "";
   const state = params.get("status") ?? "";
@@ -40,10 +39,10 @@ export function CatalogueListing({ entries, kind, title, busy }: {
   const searchable = (entry: Entry) => {
     const draft = entry.draft;
     return (!type || ("entryType" in draft && draft.entryType === type)) &&
-      (!subject || ("subject" in draft && draft.subject === subject)) &&
-      (!topic || ("topic" in draft && draft.topic === topic)) &&
+      (kind !== "topic" || !subject || ("subject" in draft && draft.subject === subject)) &&
       (!state || (state === "published" ? !!entry.published_id : !entry.published_id)) &&
-      [draft.title, entry.slug, draft.description, "body" in draft ? draft.body : ""].join(" ").toLowerCase().includes(query.trim().toLowerCase());
+      [draft.title, entry.slug, draft.description, ...("definition" in draft ? [draft.definition, ...draft.aliases] : [])]
+        .join(" ").toLowerCase().includes(query.trim().toLowerCase());
   };
   const candidates = entries.filter((entry) => entry.kind === kind && Boolean(entry.archived_at) === archived);
   const matches = candidates.filter(searchable);
@@ -93,6 +92,7 @@ export function CatalogueListing({ entries, kind, title, busy }: {
       const id = (draft as { subject?: string; topic?: string })[key as "subject" | "topic"];
       return id ? byId.get(id)?.draft.title ?? [] : [];
     });
+    const description = draft.description || ("definition" in draft ? draft.definition : "");
     const count = kind === "subject" || kind === "topic"
       ? entries.filter((item) => !item.archived_at && (item.parent_id === entry.id ||
         ("subject" in item.draft && item.draft.subject === entry.id) || ("topic" in item.draft && item.draft.topic === entry.id))).length
@@ -113,7 +113,7 @@ export function CatalogueListing({ entries, kind, title, busy }: {
         {!grid && hasArtwork && <div className="w-14 shrink-0 overflow-hidden rounded"><ArtworkTile source={"artwork" in draft ? draft.artwork : undefined} /></div>}
         <div className="min-w-0 flex-1">
           <Link to={path + "?" + edit} className="break-words font-semibold hover:underline">{draft.title}</Link>
-          {(draft.description || "body" in draft) && <p className="mt-1 line-clamp-2 text-sm text-muted">{draft.description || ("body" in draft && draft.body)}</p>}
+          {description && <p className="mt-1 line-clamp-2 text-sm text-muted">{description}</p>}
           <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
             <Status tone={entry.published_id ? "positive" : "neutral"}>{entryStatus(entry)}</Status>
             {taxonomy.map((name, index) => <span key={index}>{name}</span>)}
@@ -161,13 +161,10 @@ export function CatalogueListing({ entries, kind, title, busy }: {
           <input type="search" className={adminInput + " pl-9"} value={query} onChange={(event) => filter("q", event.target.value)} placeholder="Search by title or description" />
         </span>
       </label>
-      {(kind === "topic" || kind === "library") && <SearchCombobox label="Subject" value={subject} empty="All subjects" onSelect={(value) => filter("subject", value)}
+      {kind === "topic" && <SearchCombobox label="Subject" value={subject} empty="All subjects" onSelect={(value) => filter("subject", value)}
         options={entries.filter((item) => item.kind === "subject").map((item) => [item.id, item.draft.title])} />}
-      {kind === "library" && <>
-        <SearchCombobox label="Topic" value={topic} empty="All topics" onSelect={(value) => filter("topic", value)}
-          options={entries.filter((item) => item.kind === "topic" && (!subject || ("subject" in item.draft && item.draft.subject === subject))).map((item) => [item.id, item.draft.title])} />
-        <SearchCombobox label="Category" value={type} empty="All categories" onSelect={(value) => filter("type", value)} options={entryTypes.map((value) => [value, value])} />
-      </>}
+      {kind === "library" && <SearchCombobox label="Category" value={type} empty="All categories"
+        onSelect={(value) => filter("type", value)} options={entryTypes.map((value) => [value, value])} />}
       <label className="text-sm font-medium">Status
         <select className={adminInput} value={archived ? "archived" : state} onChange={(event) => {
           const next = new URLSearchParams(params);
@@ -193,7 +190,7 @@ export function CatalogueListing({ entries, kind, title, busy }: {
     {current.length ? <ul className={grid ? "grid grid-cols-[repeat(auto-fill,minmax(min(100%,16rem),1fr))] gap-4" : adminSurface}>
       {current.map((entry) => row(entry))}
     </ul> : <EmptyState title={archived ? "No archived entries found" : "No entries found"} to={archived ? undefined : path + "?" + create} action="Create entry">
-      {filtering || subject || topic || type ? "Try changing the search or filters." : archived ? "Archived entries appear here." : "Create the first entry in this catalogue."}
+      {filtering || (kind === "topic" && subject) || type ? "Try changing the search or filters." : archived ? "Archived entries appear here." : "Create the first entry in this catalogue."}
     </EmptyState>}
     {pages > 1 && <nav aria-label="Catalogue pages" className="mt-4 flex items-center justify-end gap-3 text-sm">
       <button type="button" className={adminButton} disabled={page === 1} onClick={() => filter("page", String(page - 1))}>Previous</button>

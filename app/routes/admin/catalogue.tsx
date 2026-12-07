@@ -3,7 +3,7 @@ import { paletteKeys } from "../../public/theme";
 import { CatalogueListing } from "../../components/admin/catalogue-listing";
 import { ManagementDialog, SearchCombobox } from "../../components/admin/management-interactions";
 import { AvatarEditor, ArtworkEditor } from "../../components/admin/catalogue-media";
-import { LibraryContentFields } from "../../components/admin/library-content";
+import { LibraryRelatedFields } from "../../components/admin/library-content";
 import { adminButton, adminInput, adminPage, adminPrimary, adminSurface, PageHeading, Status } from "../../components/admin/management-ui";
 import { artworkUrl, slugify } from "../../catalogue/artwork";
 import { data, Form, Link, redirect, useBlocker, useLocation, useNavigate, useNavigation, useSubmit } from "react-router";
@@ -40,7 +40,7 @@ export async function loader({ request, params, context }: Route.LoaderArgs) {
     const [entries, choices, publishedChoices, published] = await Promise.all([
       entriesRequest,
       editId && section === "editions" ? productionChoices(supabase) : { productions: [], revisions: [] },
-      editId && (section === "flow" || section === "journeys") ? publishedProductionChoices(supabase) : [],
+      editId && (section === "flow" || section === "journeys" || section === "library") ? publishedProductionChoices(supabase) : [],
       editRequest.then(edit => edit?.published_id ? supabase.from("catalogue_publications").select("draft_version")
         .eq("id", edit.published_id).eq("entry_id", edit.id).maybeSingle() : null),
     ]);
@@ -304,6 +304,7 @@ function Editor({ entry, kind, entries, productionOptions, revisionOptions, publ
     : kind === "journey" ? ["Overview", "Productions", "Release", "Publishing"]
     : kind === "edition" ? ["Overview", "Artwork", "Schedule and theme", "Publication"] : [];
   const [panel, setPanel] = useState("Overview");
+  const submit = useSubmit();
   const edition = entry?.draft && "accent" in entry.draft ? entry.draft : undefined;
   const group = (name: string, children: ReactNode) => <section hidden={panels.length > 0 && panel !== name}
     data-editor-section={name} className="space-y-4">{children}</section>;
@@ -330,7 +331,7 @@ function Editor({ entry, kind, entries, productionOptions, revisionOptions, publ
     accent: String(defaults.accent ?? ""), page: String(defaults.page ?? ""), text: String(defaults.text ?? ""),
   });
   const live = (type: Kind) => entries.filter((item) => item.kind === type && !item.archived_at && item.id !== entry?.id);
-  const taxonomy = ["flow", "journey", "library"].includes(kind);
+  const taxonomy = ["flow", "journey"].includes(kind);
   const field = (label: string, name: string, options: { required?: boolean; type?: string; fallback?: string; multiline?: boolean } = {}) =>
     <label className="block text-sm">{label}{options.multiline
       ? <textarea className={input} name={name} rows={4} required={options.required} defaultValue={String(defaults[name] ?? options.fallback ?? "")} />
@@ -426,10 +427,20 @@ function Editor({ entry, kind, entries, productionOptions, revisionOptions, publ
       </>}
       {kind === "library" && <>
         {select("Entry type", "entryType", ["definition", "concept", "law", "formula", "term"].map((value) => [value, value]), "definition", true)}
-        <label className="block text-sm">Definition
-          <textarea name="body" className={input} rows={4} required maxLength={40_000} defaultValue={String(defaults.body ?? "")} />
+        <label className="block text-sm">Search definition
+          <textarea name="definition" className={input} rows={3} maxLength={40_000} defaultValue={String(defaults.definition ?? "")} />
         </label>
-        <LibraryContentFields draft={entry?.draft && "body" in entry.draft ? entry.draft : undefined}
+        <label className="block text-sm">Aliases (one per line)
+          <textarea name="aliases" className={input} rows={3} defaultValue={(defaults.aliases as string[] | undefined)?.join("\n")} />
+        </label>
+        {production("Library body", "libraryProduction")}
+        <button type="button" className={button} disabled={!entry || dirty} onClick={() =>
+          submit({ intent: "create-library-body", title: String(defaults.title ?? "") },
+            { method: "post", action: "/admin/productions" })}>
+          Create interactive production in Studio
+        </button>
+        <p className="text-sm text-muted">Save entry metadata before leaving. Publish a saved revision in Studio, then select it here and publish the Library entry.</p>
+        <LibraryRelatedFields draft={entry?.draft && "libraryProduction" in entry.draft ? entry.draft : undefined}
           choices={choices("library")} changed={changed} />
         {entry && <p className="break-all text-xs text-muted">Stable library reference · {entry.id}</p>}
       </>}
@@ -509,11 +520,11 @@ function ProductionSelect({ name, label, value, options, revisions, published, c
   ]);
   const previous = published.find(option => option.id === id);
   if (original && selected === original && !choices.some(([key]) => key === original))
-    choices.push([original, (previous?.title ? previous.title + " · " : "") + "Previously linked revision"]);
+    choices.push([original, (previous?.title ? previous.title + " · " : "") + (revision ? "Previously linked revision" : "Studio draft")]);
   return <div className="grid gap-2 rounded-lg border border-border p-3 sm:grid-cols-[1fr_auto_auto] sm:items-end">
     <SearchCombobox label={label} name={name} value={selected} options={choices}
       onSelect={(value) => { setSelected(value); changed(); }} />
-    {id && <Link className={button} target="_blank" rel="noopener" to={revision
+    {id && (revision || name !== "libraryProduction") && <Link className={button} target="_blank" rel="noopener" to={revision
       ? `/admin/catalogue-preview?production=${id}&revision=${revision}` : `/admin/studio?id=${id}`}>Preview</Link>}
     {id && <Link className={button} target="_blank" rel="noopener" to={`/admin/studio?id=${id}`}>Open Studio</Link>}
   </div>;
