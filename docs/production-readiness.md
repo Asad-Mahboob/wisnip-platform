@@ -114,3 +114,97 @@ Interpretation: CLS meets the ≤ 0.02 target on every measured page. Unthrottle
 6. **Search Console / Bing:** verify `wisnip.in` as a Domain property (DNS TXT), submit `https://wisnip.in/sitemap.xml`, inspect `/`, `/flow/matter-a-world-within-a-drop` and `/library/atom`, then validate structured data with the Rich Results Test and the Schema Markup Validator. Repeat in Bing Webmaster Tools (it can import from Search Console). Of the types used, only BreadcrumbList and DiscussionForumPosting are Google rich-result features; the rest are valid schema for understanding, not rich-result eligibility.
 7. **Library descriptions are empty in the catalogue.** Text equivalents come from the productions; filling the Library `description`/`definition` fields would give authors direct control of search snippets.
 8. No Journeys are currently published, so Journey slug pages were verified by type checking and shared code paths, not live data.
+
+---
+
+# Round 2: startup performance, navigation shell, database audit
+
+Commits after `b724805` on `refine/production-readiness`. Nothing pushed, merged or deployed.
+
+## Confirmed root causes (from Chrome traces of the production build)
+
+| Report | Root cause | Evidence |
+|---|---|---|
+| Bottom navbar disappears while Flow loads | The Flow loading skeleton's subject strip is a flex item without `min-width: 0`; it grew to 491 px on a 375 px phone. Wider content enlarges the mobile layout viewport (innerHeight 667 → 872), so the `position: fixed` bar was placed below the visible screen until the real page replaced the skeleton. | Sampled every 150 ms during navigation: `scrollWidth 491`, bar top 808 > viewport 667; overflowing element `header.wp-flow-discovery > div.wp-skeleton > div.wp-skeleton-subject-strip`. |
+| LCP 8.2 s at 4x CPU | The LCP element was the visual preview's technical status text (“Initializing Visual Runtime…”/“Waiting for first rendered frame…”), which is painted late, behind the designed skeleton. | Baseline trace: LCP 8,472 ms, element `div.absolute.inset-0` (the status overlay). |
+| Slow client-side navigation to Flow | A strict request waterfall: route data → render → player chunk → effect → visual-preview chunk → production → resources → sandbox runtime. Player JS was requested 6.1 s and the visual module 8.5 s after the click (4x CPU). | Click-anchored trace timeline. |
+| Main thread saturated while loading | The skeleton shimmer animated `background-position`, repainting every skeleton block every frame; ~45 inline SVG avatars (including the closed topic menu) decoded synchronously. | ~1 s busy per second for 5 s after the click; CPU profile 3 s of native `(program)` time, paint/style dominant. |
+| Several productions start at once | The visible Flow and both neighbours (and their explorations on desktop) mounted and initialised simultaneously: up to six runtimes, iframes and WebGL contexts. | Code inspection and request timeline. |
+| Shader compilation blocks the sandbox | three.js compiles on first `render()` and blocks on `LINK_STATUS`; for the full-screen ray-marching scenes this was ~1 s of the sandbox thread at 4x CPU (software GL). On Android the sandbox usually shares the page's main thread. | CPU profile: three.js program check `T` 981 ms. |
+| Intermittent FFmpeg test failure | The test launches FFmpeg twice; ~0.1 s warm, ~1.1 s cold, > 5 s under full-suite CPU contention on Windows. The encoder's own budget is 45 s per process; the test used the 5 s default. Not a logic failure. | Timed alone three times; two consecutive full-suite runs pass after the change. |
+
+## Changes
+
+- **Navigation shell**: skeleton strip clipped; `main` clips horizontal overflow (`overflow-x: clip`, keeps sticky and focus scrolling). Header and bottom bar stay mounted (they were never unmounted; they were displaced). Verified for Home ↔ Flow, Journeys, Clusters, Library at 4x CPU: bar stays at the same position throughout.
+- **Loading cost**: skeletons pulse with composited opacity (no per-frame repaint; reduced motion still disables it). Avatars: `loading="lazy"`, `decoding="async"`, explicit size.
+- **Waterfall**: the Flow route starts loading the player, and the player starts loading the visual runtime module, when the modules evaluate, in parallel with data.
+- **Startup priority**: the visible Flow initialises alone; neighbours and explorations mount after its first frame (an already prepared neighbour stays mounted, so scrolling remains seamless). Explorations show their skeleton meanwhile.
+- **LCP correctness**: public players no longer render the technical status text; their skeleton is the loading state. This removes a late text paint; it does not hide content.
+- **Non-blocking shader compilation**: the sandbox governor compiles a renderer's first on-screen frame with `compileAsync` when `KHR_parallel_shader_compile` exists, then draws the latest frame. Output and quality are unchanged; without the extension behaviour is unchanged.
+- **Carousel**: scrollbar hidden (`scrollbar-width: none` and WebKit equivalent) while touch, wheel, trackpad and keyboard scrolling keep working; labels never wrap (`Mathematics` stays on one line); avatar size fixed at 44 px.
+- **Revision caching**: immutable production/resource revision bodies are `private, max-age=300` (were `private, no-cache`): repeat loads within a session skip the round trip; never shared-cached; authorization is re-checked at least every five minutes. Responses that contain signed URLs stay `no-cache`.
+
+## Database and API audit (static: no live database access)
+
+Live Supabase access, statistics and query plans were still unavailable, and the local Docker daemon was not running, so these findings come from the migrations, RPC definitions and application queries. No indexes were added. Exact SQL for the recommendations is in `docs/sql/recommended-query-optimizations.sql` (not a migration).
+
+| # | Finding | Impact | Status |
+|---|---|---|---|
+| D1 | `wisnip_internal.published()` is a non-inlinable SQL function (CTEs, `ORDER BY … LIMIT`): each call materialises every current publication. | Every catalogue RPC scans the whole catalogue. Acceptable at today's ~60 entries; grows linearly. | Recommendation (R1, R2) |
+| D2 | `wisnip_public_target()` calls `published()` and is evaluated **per row** by the `read_posts` RLS policy and inside `wisnip_discussions`. | Listing Clusters costs O(posts × catalogue): the most severe scaling risk found. | Recommendation R1 (primary-key lookup with identical rules) |
+| D3 | Library search runs a correlated `published()` subquery per candidate row to match subject/topic titles. | O(catalogue²) per search. | Recommendation R2 |
+| D4 | `wisnip_discussions` filters with `case when p_id … then p.id = p_id …`, hiding the primary-key predicate; `wisnip_discussions_by_id` calls it once per id. | Single-post pages and profile activity may scan posts. | Recommendation R3 |
+| D5 | Likes are counted per post with a correlated `count(*)`; trending sorts on it. | Covered by `wisnip_reactions_target_action`; fine at 24 rows per page. | No change |
+| D6 | N+1 catalogue reads in Journeys featured, Home watching and Clusters references. | Up to 40 / 8 / 25 RPCs per request. | **Fixed in round 1** (batched `wisnip_catalogue_entries`) |
+| D7 | Publication dependency lists and filter avatars in loader payloads. | ~90 KB per Journeys/Clusters document. | **Fixed in round 1** |
+| D8 | `publicRequest` validates the viewer with `auth.getUser()`, a network call to Supabase Auth per signed-in document/data request. | One extra round trip per navigation for signed-in users. | Recommendation: switch to `auth.getClaims()` after enabling asymmetric JWT signing keys in the Supabase dashboard (local verification); requires external access. |
+| D9 | RLS policies use the `(select auth.uid())` initplan pattern; reactions, history and follows are keyed by their primary keys. | Good. | No change |
+| D10 | Production revisions were revalidated on every request (`no-cache`). | One round trip per scene window / replay. | **Fixed**: `private, max-age=300` |
+
+Caching and invalidation: production and resource bodies are cached per immutable revision on the server (bounded LRU) and authorization is re-checked against the current publication on every request; the catalogue index refreshes every 5 minutes and on a slug miss; the sitemap is publicly cacheable for 15 minutes. Publishing a new revision changes the revision id, so no stale body can be served; unpublishing takes effect immediately on the server and within 5 minutes in a browser that already holds the body.
+
+## Measurements (round 2)
+
+Method: production build (`npm start`) of this branch versus the branch at `b724805` (start of round 2), served side by side on one machine, headless Chrome. Scenarios run in alternation between the two builds. Each cell shows the median for each of two rounds of 3 runs (`round 1 / round 2`); single runs varied by up to 2x on this machine, so medians from separate rounds are shown rather than the best run. “First frame” is the first rendered visual frame of the visible Flow, which is also when playback is ready. Network throttling is off unless stated. Software GL (SwiftShader) is used, so GPU timings are not representative of phones.
+
+| Scenario (`/flow` unless noted) | Metric | Before | After |
+|---|---|---|---|
+| iPhone SE, 4x CPU, cold, hard load | LCP | 2,588 / 2,584 ms | **688 / 736 ms** |
+| | First frame | 3,570 / 2,927 ms | **2,596 / 2,343 ms** |
+| | TBT | 539 / 479 ms | 519 / 230 ms |
+| | Requests | 97 | **57** |
+| iPhone SE, 4x CPU, client navigation from Home | First frame (after click) | 8,598 / 6,662 ms | **3,287 / 2,535 ms** |
+| | TBT | 1,610 / 1,532 ms | **702 / 467 ms** |
+| | Requests | 71–73 | **33** |
+| iPhone SE, 4x CPU, warm cache (5 alternating runs) | LCP | 2,208 ms | **436 ms** |
+| | First frame | 2,651 ms | **2,053 ms** |
+| Mobile, 4x CPU + Fast 4G, cold (5 alternating runs) | LCP | 1,960 ms | 1,692 ms |
+| | First frame | 5,402 ms | 5,429 ms (no change) |
+| Mobile, no throttling, cold | LCP | 696 / 372 ms | 576 / 388 ms |
+| | First frame | 1,994 / 926 ms | 1,346 / 826 ms |
+| Desktop, no throttling, cold | LCP | 1,304 / 1,352 ms | **464 / 408 ms** |
+| | First frame | 1,514 / 2,095 ms | **982 / 1,079 ms** |
+| Home, iPhone SE 4x, cold | LCP | 2,176 / 984 ms | 1,116 / 1,016 ms |
+| Library, iPhone SE 4x, cold | LCP | 820 / 1,608 ms | 1,076 / 1,352 ms (within noise) |
+
+CLS was 0 on every run in both builds. Across all Flow runs, narration drift stayed within 1–11 ms with exactly one audio synchronisation per playback (the initial anchor), and sustained frame rate was 28–30 fps once playing. Note on LCP: part of the hard-load LCP improvement comes from removing the late technical status text, which had been the LCP element. The first-frame and blocking-time columns measure the real startup work independently of that.
+
+Other verification:
+- Bottom navigation stays visible and in place during client navigation from Home to Flow, Journeys, Clusters and Library, and back, at 4x CPU (sampled every 150 ms; layout viewport stays 375 × 667). Profile and Settings redirect guests to sign-in, so their loading state was not exercised with an account.
+- Subject carousel (iPhone SE, tablet, desktop): scrollbar 0 px; scrolls by wheel (full 66 px overflow on SE), touch and keyboard focus; no label wraps; avatars all 44 px.
+- Library modal opened and closed 12 times: JS heap after GC settles at 5.5–5.8 MB, no sandbox iframes remain after closing, opening takes ~110 ms after the first time.
+- `npm run typecheck`, `npm test` (327 passed, 3 skipped; two consecutive full runs), `npm run build`: pass.
+
+## Remaining limitations (round 2)
+
+- **No real devices.** All numbers are desktop Chrome emulation with software GL. Real GPU shader-compile times, the benefit of non-blocking compilation, and Samsung Internet / Safari behaviour need manual checks on a budget Android phone and an iPhone.
+- **Network-bound first frame.** With Fast 4G and 4x CPU the first frame is still ~5.4 s: the production, its audio and the ~1 MB (uncompressed) sandbox runtime must download before a frame can render. Next candidates (not done): start the sandbox iframe while resources prepare instead of after, and split rarely used parts (model loaders) out of the sandbox runtime.
+- **Database recommendations are unverified.** R1–R3 need EXPLAIN ANALYZE on a production copy (steps in `docs/sql/recommended-query-optimizations.sql`).
+- **No Vercel or Supabase dashboard access.** Not inspected: region, function logs, CDN behaviour. Not changed: JWT signing keys (needed for D8).
+
+## Actions requiring external access
+
+1. Supabase: apply `supabase/migrations/20261208120000_public_catalogue_index.sql`. On a production copy, run the EXPLAIN and result-comparison queries in `docs/sql/recommended-query-optimizations.sql`, then promote R1–R3 to migrations if results are identical and plans improve. Enable `pg_stat_statements` if it is not enabled, to find the next hot queries.
+2. Supabase Auth: enable asymmetric JWT signing keys, then switch `publicRequest` to `auth.getClaims()` (D8).
+3. Hosting: set `APP_ORIGIN=https://wisnip.in`. Confirm that the function region is close to the Supabase region. Confirm that the CDN honours `Vary: Cookie` and never caches `private` responses; HTML is already `private`, and only `/sitemap.xml`, `/robots.txt` and hashed `/assets/*` are publicly cacheable.
+4. Search Console and Bing: as described in round 1.

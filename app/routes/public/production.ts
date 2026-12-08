@@ -200,7 +200,11 @@ function revisionResponse(request: Request, headers: Headers, kind: string, revi
       cachedBytes += bytes;
     }
   }
-  headers.set("Cache-Control", "private, no-cache");
+  // Revision bodies are immutable. The browser may reuse them for five
+  // minutes (scene windows, replays, scrolling back) without a round trip;
+  // after that the publication's authorization is checked again. Never
+  // stored by shared caches.
+  headers.set("Cache-Control", "private, max-age=300");
   headers.set("ETag", etag);
   headers.set("Content-Type", "application/json");
   const validators = request.headers.get("If-None-Match")?.split(",").map(value => value.trim().replace(/^W\//, ""));
