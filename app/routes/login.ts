@@ -2,7 +2,7 @@ import { validatedMutationOrigin } from "../lib/request-origin.server";
 import { redirect } from "react-router";
 import { serialize } from "cookie";
 import { publicConfig, serverSupabase } from "../lib/supabase.server";
-import { returnPath } from "../public/return-path";
+import { returnPath, withAuthError } from "../public/return-path";
 
 export async function loader({ request }: { request: Request }) {
   return redirect("/sign-in?" + new URLSearchParams({ next: returnPath(new URL(request.url).searchParams.get("next")) }));
@@ -12,7 +12,7 @@ export async function action({ request }: { request: Request }) {
   const origin = validatedMutationOrigin(request);
   if (!origin) throw new Response("Invalid request origin.", { status: 403 });
   const next = returnPath((await request.formData()).get("next"));
-  const errorPage = "/sign-in?" + new URLSearchParams({ next, authError: "login" });
+  const errorPage = withAuthError(next, "login");
   if (!publicConfig().configured) return redirect(errorPage);
   const { supabase, headers } = serverSupabase(request);
   const { data, error } = await supabase.auth.signInWithOAuth({

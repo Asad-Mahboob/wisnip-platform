@@ -4,6 +4,7 @@ import { Bookmark, ChevronRight, Grid2X2, Heart, MessageCircle, Play, Shapes, Sh
 import type { Publication } from "../catalogue/published.server";
 import { usePlatform } from "../routes/public/layout";
 import { artwork, contentHref } from "./links";
+import { useInteraction } from "./interactions";
 
 export function Heading({ label, title, children }: { label?: string; title: string; children?: ReactNode }) {
   return <header className="wp-heading">{label && <span className="wp-kicker">{label}</span>}<h1>{title}</h1>{children}</header>;
@@ -89,13 +90,20 @@ export function Social({ id, reactions, url, discussion, likes }: {
   id: string; reactions: Reaction[]; url: string; discussion?: string; likes?: number;
 }) {
   const { user, open } = usePlatform();
-  const submit = useFetcher<{ error?: string }>();
   const [share, setShare] = useState("");
-  const active = (action: Reaction["action"]) => reactions.some(item => item.target === id && item.action === action);
+  const server = (action: Reaction["action"]) => !!user && reactions.some(item => item.target === id && item.action === action);
+  const like = useInteraction(id, "like", server("like"));
+  const save = useInteraction(id, "save", server("save"));
+  // Counts from loader data include the viewer's server-side state; adjust
+  // them by the difference between optimistic and server state.
+  const likeCount = likes === undefined ? undefined
+    : Math.max(0, likes + (like.active ? 1 : 0) - (server("like") ? 1 : 0));
   function change(intent: Reaction["action"]) {
-    if (!user) return open({ type: "auth", reason: intent === "like" ? "Sign in to like this content." : "Sign in to save this to your profile." });
-    submit.submit({ intent, target: id, remove: active(intent) ? "on" : "" }, { method: "post", action: "/public-action" });
+    if (!user) return open({ type: "auth", intent: { action: intent, target: id },
+      reason: intent === "like" ? "Sign in to like this content." : "Sign in to save this to your profile." });
+    (intent === "like" ? like : save).toggle();
   }
+  const failure = like.failure ?? save.failure;
   async function shareLink() {
     const link = new URL(url, window.location.origin).href;
     try {
@@ -106,11 +114,14 @@ export function Social({ id, reactions, url, discussion, likes }: {
     }
   }
   return <div className="wp-social">
-    <button type="button" aria-pressed={active("like")} onClick={() => change("like")} disabled={submit.state !== "idle"} aria-label="Like"><Heart size={18} strokeWidth={1.75}/>{likes !== undefined && <span>{likes}</span>}</button>
-    <button type="button" aria-pressed={active("save")} onClick={() => change("save")} disabled={submit.state !== "idle"} aria-label="Save"><Bookmark size={18} strokeWidth={1.75}/></button>
+    <button type="button" aria-pressed={like.active} onClick={() => change("like")} aria-label={like.active ? "Unlike" : "Like"}>
+      <Heart size={18} strokeWidth={1.75} fill={like.active ? "currentColor" : "none"}/>{likeCount !== undefined && <span>{likeCount}</span>}</button>
+    <button type="button" aria-pressed={save.active} onClick={() => change("save")} aria-label={save.active ? "Remove from saved" : "Save"}>
+      <Bookmark size={18} strokeWidth={1.75} fill={save.active ? "currentColor" : "none"}/></button>
     {discussion && <Link aria-label="Discuss" to={discussion}><MessageCircle size={18} strokeWidth={1.75}/></Link>}
     <button type="button" aria-label="Share" onClick={() => void shareLink()}><Share2 size={18} strokeWidth={1.75}/></button>
-    {share && <span role="status">{share}</span>}{submit.data?.error && <span role="alert">{submit.data.error}</span>}
+    {share && <span role="status">{share}</span>}
+    {failure && failure !== "auth" && <span role="alert">{failure === "network" ? "Couldn’t sync. Check your connection." : "That change wasn’t saved."}</span>}
   </div>;
 }
 

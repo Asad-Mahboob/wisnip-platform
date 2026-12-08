@@ -26,7 +26,7 @@
   padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
   background: var(--wp-page);
   color: var(--wp-text);
-  font-family: var(--edition-body, "Inter Variable", system-ui), sans-serif;
+  font-family: var(--edition-body, "Inter Variable", "Inter Fallback", system-ui), sans-serif;
 }
 [data-theme="dark"] .wp-platform:not([data-preview-theme="light"]),
 .wp-platform[data-preview-theme="dark"],
@@ -45,7 +45,7 @@
 .wp-platform h1,
 .wp-platform h2,
 .wp-platform h3 {
-  font-family: var(--edition-heading, "Inter Variable", system-ui), sans-serif;
+  font-family: var(--edition-heading, "Inter Variable", "Inter Fallback", system-ui), sans-serif;
   font-weight: 700;
   line-height: 1.1;
   overflow-wrap: anywhere;
@@ -3081,4 +3081,42 @@
   .wp-platform .wp-modal:is(.wp-modal-auth, .wp-modal-confirm) .wp-modal-body {
     padding: 24px;
   }
+}
+
+/* Metric-matched fallback for Inter: if the web font arrives late, the swap
+   keeps line lengths and heights, so text does not re-wrap or move. */
+@font-face {
+  font-family: "Inter Fallback";
+  src: local("Arial"), local("Helvetica"), local("Roboto");
+  size-adjust: 107.4%;
+  ascent-override: 90.2%;
+  descent-override: 22.48%;
+  line-gap-override: 0%;
+}
+
+/* ---------------------------------------------------------------------------
+   Layout stability (CLS)
+   The Library dialog keeps fixed dimensions from its first frame. Loading,
+   authored content growth and supporting sections scroll inside the dialog
+   instead of resizing and re-centring it (measured CLS 0.91 on mobile).
+   --------------------------------------------------------------------------- */
+html {
+  scrollbar-gutter: stable;
+}
+.wp-platform .wp-library-modal {
+  height: min(52rem, calc(100dvh - 2rem));
+  max-height: min(52rem, calc(100dvh - 2rem));
+}
+.wp-platform .wp-library-modal .wp-modal-body {
+  min-height: 100%;
+  box-sizing: border-box;
+}
+@media (max-width: 759px) {
+  .wp-platform .wp-library-modal {
+    height: calc(100dvh - max(1rem, env(safe-area-inset-top)));
+    max-height: calc(100dvh - max(1rem, env(safe-area-inset-top)));
+  }
+}
+.wp-library-detail > .wp-player-exploration:has(> .wp-skeleton-exploration:only-child) {
+  aspect-ratio: 4 / 5;
 }

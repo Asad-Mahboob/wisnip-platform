@@ -1,7 +1,7 @@
 import { pageSize } from "../../public/pagination";
 import { Suspense } from "react";
 import { Await, data, Link, useSearchParams } from "react-router";
-import { catalogue, filters, publicSession } from "../../public/data.server";
+import { catalogue, catalogueByIds, filters, publicSession } from "../../public/data.server";
 import { Cards, Filters } from "../../public/ui";
 import { artwork } from "../../public/links";
 import { ShelfSkeleton } from "../../public/skeleton";
@@ -47,23 +47,20 @@ export async function loader({ request, context }: Route.LoaderArgs) {
             .order("updated_at", { ascending: false })
             .limit(12),
         ]).then(async ([savedRows, history]) => {
-          const [saved, watching] = await Promise.all([
-            Promise.all(
-              (savedRows.data ?? []).map((row) =>
-                catalogue(supabase, ["journey"], {
-                  entry: row.target,
-                  limit: 1,
-                }),
-              ),
-            ),
-            Promise.all(
-              [...new Set((history.data ?? []).map((row) => row.entry_id))].map(
-                (entry) =>
-                  catalogue(supabase, ["journey-item"], { entry, limit: 1 }),
-              ),
-            ),
+          // One batched catalogue read per list instead of one RPC per row.
+          const savedIds = (savedRows.data ?? []).map((row) => row.target);
+          const watchingIds = [...new Set((history.data ?? []).map((row) => row.entry_id))];
+          const [savedEntries, watchingEntries] = await Promise.all([
+            catalogueByIds(supabase, savedIds, ["journey"]),
+            catalogueByIds(supabase, watchingIds, ["journey-item"]),
           ]);
-          return { saved: saved.flat(), watching: watching.flat() };
+          const order = <T extends { id: string }>(ids: string[], rows: T[]) => {
+            const byId = new Map(rows.map((row) => [row.id, row]));
+            return ids.flatMap((id) => byId.get(id) ?? []);
+          };
+          const saved = order(savedIds, savedEntries);
+          const watching = order(watchingIds, watchingEntries);
+          return { saved, watching };
         })
       : { saved: [], watching: [] };
   if (featured instanceof Promise) void featured.catch(() => {});
