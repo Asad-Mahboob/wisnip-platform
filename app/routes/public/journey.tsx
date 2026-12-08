@@ -9,6 +9,7 @@ import { seoMeta } from "../../public/seo";
 import { Cards, Composer, Empty, Social } from "../../public/ui";
 import { artwork } from "../../public/links";
 import type { Route } from "./+types/journey";
+import { PublicErrorPage } from "../../public/error-page";
 
 const Player = lazy(() => import("../../public/player"));
 export async function loader({ request, params, context }: Route.LoaderArgs) {
@@ -113,3 +114,6 @@ export default function Journey({ loaderData }: Route.ComponentProps) {
     {related.length > 0 && <section className="wp-journeys-shelf"><h2>Related Flows</h2><Cards entries={related}/></section>}
   </article>;
 }
+
+// Errors render inside the public layout, keeping navigation available.
+export const ErrorBoundary = PublicErrorPage;

@@ -11,6 +11,7 @@ import { usePlatform } from "./public/layout";
 import { CardsSkeleton } from "../public/skeleton";
 import type { Publication } from "../catalogue/published.server";
 import type { Route } from "./+types/home";
+import { PublicErrorPage } from "../public/error-page";
 
 const Player = lazy(() => import("../public/player"));
 const homeDescription = "Wisnip explains science and mathematics through narrated interactive Flows, guided Journeys and a Library of explorable concepts.";
@@ -170,12 +171,17 @@ export default function Home({ loaderData }: Route.ComponentProps) {
                 featured?.metadata.description ||
                 "Discover science through interactive stories, cinematic journeys, and conversations."}
             </p>
-            <Link
-              className="wp-button wp-primary"
-              to={featured ? "/journeys/" + featured.id : "/library"}
-            >
-              {featured ? "Explore Journey" : "Explore the Library"}
-            </Link>
+            <div className="wp-hero-actions">
+              <Link
+                className="wp-button wp-primary"
+                to={featured ? "/journeys/" + featured.slug : "/flow"}
+              >
+                {featured ? "Explore Journey" : "Start exploring"}
+              </Link>
+              <Link className="wp-hero-secondary" to={featured ? "/flow" : "/library"}>
+                {featured ? "Watch a Flow" : "Browse the Library"}
+              </Link>
+            </div>
           </div>
         </section>
         {watching.length > 0 && (
@@ -202,7 +208,9 @@ export default function Home({ loaderData }: Route.ComponentProps) {
         {(
           [
             [flows, "Featured Flows", "/flow"],
-            [journeys, "Journeys", "/journeys"],
+            // Journeys are resolved during server rendering, so an empty shelf
+            // is omitted rather than announcing that nothing exists yet.
+            ...(journeys.length ? [[journeys, "Journeys", "/journeys"] as const] : []),
           ] as const
         ).map(([entries, label, path]) => (
           <section className="wp-shelf" key={path}>
@@ -242,7 +250,18 @@ export default function Home({ loaderData }: Route.ComponentProps) {
             <h2>From the Library</h2>
             <Link to="/library">Browse</Link>
           </header>
-          <Suspense fallback={<p role="status">Loading Library…</p>}>
+          <Suspense
+            fallback={
+              <ul className="wp-home-library-grid" role="status" aria-label="Loading Library">
+                {[0, 1, 2, 3].map((item) => (
+                  <li key={item} className="wp-home-library-card wp-home-library-placeholder" aria-hidden="true">
+                    <i className="wp-skeleton-block" />
+                    <i className="wp-skeleton-block" />
+                  </li>
+                ))}
+              </ul>
+            }
+          >
             <Await
               resolve={library}
               errorElement={<p role="alert">The Library is unavailable.</p>}
@@ -264,9 +283,11 @@ export default function Home({ loaderData }: Route.ComponentProps) {
                             {entry.title}
                             <span aria-hidden="true">↗</span>
                           </span>
-                          <span className="wp-home-library-description">
-                            {entry.description}
-                          </span>
+                          {entry.description && (
+                            <span className="wp-home-library-description">
+                              {entry.description}
+                            </span>
+                          )}
                         </LibraryLink>
                       </li>
                     ))}
@@ -282,3 +303,6 @@ export default function Home({ loaderData }: Route.ComponentProps) {
     </div>
   );
 }
+
+// Errors render inside the public layout, keeping navigation available.
+export const ErrorBoundary = PublicErrorPage;

@@ -187,3 +187,15 @@ export function Composer({ parent, content, taxonomy = [], timestamp = false }: 
     <button className="wp-primary" type="submit" disabled={submit.state !== "idle"}>{parent ? "Reply" : "Post"}</button>
   </submit.Form>;
 }
+
+/**
+ * Renders extracted production text as a readable document: short lines
+ * without closing punctuation are the production's own section headings.
+ */
+export function TextBlocks({ blocks, level = 4 }: { blocks: string[]; level?: 2 | 3 | 4 }) {
+  const Heading = `h${level}` as const;
+  return <>{blocks.map((block, index) => {
+    const heading = block.split(/\s+/).length <= 8 && !/[.!:;,]$/.test(block);
+    return heading ? <Heading key={index} className="wp-text-heading">{block}</Heading> : <p key={index}>{block}</p>;
+  })}</>;
+}

@@ -19,6 +19,7 @@ import {
   House,
   LibraryBig,
   LogOut,
+  X,
   MessagesSquare,
   Search,
   Settings,
@@ -248,8 +249,8 @@ export function Modal({
       >
         <header>
           <h2 id={heading}>{title}</h2>
-          <button aria-label="Close dialog" onClick={close}>
-            ×
+          <button type="button" className="wp-dialog-close" aria-label="Close dialog" onClick={close}>
+            <X size={20} strokeWidth={1.75} aria-hidden="true" />
           </button>
         </header>
         {children}
@@ -258,7 +259,7 @@ export function Modal({
   );
 }
 
-function GoogleMark() {
+export function GoogleMark() {
   return (
     <svg aria-hidden="true" width="18" height="18" viewBox="0 0 48 48">
       <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
@@ -698,17 +699,31 @@ export default function PlatformLayout({ loaderData }: Route.ComponentProps) {
 }
 
 export function ErrorBoundary() {
+  // Only reached when the shell itself cannot load; route errors render
+  // inside the layout through PublicErrorPage.
   const error = useRouteError();
   const status =
     typeof error === "object" && error && "status" in error
       ? error.status
       : 500;
   return (
-    <main className="wp-platform wp-wrap">
-      <h1>
-        {status === 404 ? "Page unavailable" : "Wisnip couldn’t load this page"}
-      </h1>
-      <Link to="/">Return home</Link>
-    </main>
+    <div className="wp-platform">
+      <header className="wp-top">
+        <div className="wp-nav-inner">
+          <a href="/" className="wp-brand">
+            <img src={logo} alt="" width={44} height={44} />
+            <span>Wisnip</span>
+          </a>
+        </div>
+      </header>
+      <main id="main" className="wp-wrap wp-error-page">
+        <p className="wp-kicker">{status === 404 ? "Not found" : "Something went wrong"}</p>
+        <h1>{status === 404 ? "This page isn’t here" : "Wisnip couldn’t load this page"}</h1>
+        <p className="wp-error-copy">Reload the page, or return home to keep exploring.</p>
+        <div className="wp-error-actions">
+          <a className="wp-button wp-primary" href="/">Return home</a>
+        </div>
+      </main>
+    </div>
   );
 }

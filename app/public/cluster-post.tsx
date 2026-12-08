@@ -20,6 +20,9 @@ export type Discussion = {
   likes: number;
 };
 
+// UTC keeps server and client output identical (no hydration mismatch).
+const postDate = new Intl.DateTimeFormat("en", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+
 export function ClusterPost({
   post,
   reactions,
@@ -61,8 +64,8 @@ export function ClusterPost({
             <span className="wp-date">{post.parent_id ? "Reply" : "Post"}</span>
           )}
           <Link className="wp-date" to={url}>
-            <time dateTime={post.created_at}>
-              {post.created_at.slice(0, 10)}
+            <time dateTime={post.created_at} title={new Date(post.created_at).toUTCString()}>
+              {postDate.format(new Date(post.created_at))}
             </time>
           </Link>
           {authorAction}

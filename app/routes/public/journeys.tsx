@@ -8,6 +8,7 @@ import { ShelfSkeleton } from "../../public/skeleton";
 import type { Route } from "./+types/journeys";
 import { siteOrigin } from "../../public/seo.server";
 import { seoMeta } from "../../public/seo";
+import { PublicErrorPage } from "../../public/error-page";
 
 const tabs = [
   ["featured", "Featured"],
@@ -193,7 +194,7 @@ export default function Journeys({ loaderData }: Route.ComponentProps) {
             <p>
               {filter.subject || filter.topic
                 ? "Try changing your filters."
-                : "New Journeys will appear here as they are released."}
+                : "Journeys are longer guided series that build understanding step by step. None are published yet, so explore short Flows in the meantime."}
             </p>
             <Link to="/flow">Explore Flows</Link>
           </div>
@@ -210,3 +211,6 @@ export default function Journeys({ loaderData }: Route.ComponentProps) {
     </section>
   );
 }
+
+// Errors render inside the public layout, keeping navigation available.
+export const ErrorBoundary = PublicErrorPage;

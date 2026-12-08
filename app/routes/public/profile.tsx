@@ -8,6 +8,7 @@ import { avatarUrl } from "../../public/avatar-media";
 import { Modal } from "./layout";
 import { privateSeo, seoMeta } from "../../public/seo";
 import type { Route } from "./+types/profile";
+import { PublicErrorPage } from "../../public/error-page";
 
 export async function loader({ request, context }: Route.LoaderArgs) {
   const session = await publicSession(request, context);
@@ -186,3 +187,6 @@ export default function Profile({ loaderData }: Route.ComponentProps) {
 
 // Account pages are never indexed.
 export const meta: Route.MetaFunction = () => seoMeta(privateSeo("Profile"));
+
+// Errors render inside the public layout, keeping navigation available.
+export const ErrorBoundary = PublicErrorPage;

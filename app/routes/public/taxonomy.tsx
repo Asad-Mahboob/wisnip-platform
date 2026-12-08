@@ -1,4 +1,5 @@
 import { data, Link } from "react-router";
+import { ChevronLeft } from "lucide-react";
 import type { Route } from "./+types/taxonomy";
 import { catalogue, forClient, publicRequest } from "../../public/data.server";
 import { resolveSlug } from "../../public/catalogue-index.server";
@@ -6,6 +7,7 @@ import { loadTaxonomy } from "../../public/flow.server";
 import { breadcrumbs, siteOrigin, summarize } from "../../public/seo.server";
 import { seoMeta } from "../../public/seo";
 import { Cards, Empty, Heading, SubjectAvatar } from "../../public/ui";
+import { PublicErrorPage } from "../../public/error-page";
 
 /**
  * Subject and topic hubs: crawlable entry points that list the published
@@ -64,7 +66,7 @@ export default function TaxonomyHub({ loaderData }: Route.ComponentProps) {
   const { kind, entry, parent, topics, flows, journeys, taxonomy } = loaderData;
   return <section className="wp-wrap wp-hub">
     <nav className="wp-breadcrumbs" aria-label="Breadcrumb">
-      <Link to="/flow">Flow</Link>
+      <Link to="/flow"><ChevronLeft size={16} aria-hidden="true"/> Flow</Link>
       {parent && <><span aria-hidden="true">/</span><Link to={"/subjects/" + parent.slug}>{parent.metadata.title}</Link></>}
     </nav>
     <header className="wp-hub-header">
@@ -87,3 +89,6 @@ export default function TaxonomyHub({ loaderData }: Route.ComponentProps) {
     </section>}
   </section>;
 }
+
+// Errors render inside the public layout, keeping navigation available.
+export const ErrorBoundary = PublicErrorPage;

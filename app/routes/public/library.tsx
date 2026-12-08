@@ -10,6 +10,7 @@ import { Empty, Heading } from "../../public/ui";
 import { LibraryRowsSkeleton } from "../../public/skeleton";
 import { usePlatform } from "./layout";
 import type { Route } from "./+types/library";
+import { PublicErrorPage } from "../../public/error-page";
 
 const editionParams = ["editionPreview", "previewTheme"];
 
@@ -110,3 +111,6 @@ export default function Library({ loaderData }: Route.ComponentProps) {
     </nav>}
   </section>;
 }
+
+// Errors render inside the public layout, keeping navigation available.
+export const ErrorBoundary = PublicErrorPage;

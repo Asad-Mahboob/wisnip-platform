@@ -1,4 +1,5 @@
 import { data, Link, useSearchParams } from "react-router";
+import { ChevronLeft } from "lucide-react";
 import {
   catalogue,
   catalogueByIds,
@@ -14,6 +15,7 @@ import { seoMeta, type Seo } from "../../public/seo";
 import { Composer, Empty, Filters, Heading } from "../../public/ui";
 import { ClusterPost, type Discussion } from "../../public/cluster-post";
 import type { Route } from "./+types/clusters";
+import { PublicErrorPage } from "../../public/error-page";
 
 export async function loader({ request, params, context }: Route.LoaderArgs) {
   const session = await publicSession(request, context);
@@ -146,14 +148,20 @@ export default function Clusters({ loaderData }: Route.ComponentProps) {
   }
   return (
     <section className="wp-wrap wp-discussions">
-      <Heading title={root ? "Discussion" : "Clusters"} />
       {root ? (
         <>
-          <Link to="/clusters">All discussions</Link>
+          <nav className="wp-breadcrumbs" aria-label="Breadcrumb">
+            <Link to="/clusters"><ChevronLeft size={16} aria-hidden="true" /> All discussions</Link>
+          </nav>
+          <h1 className="sr-only">Discussion</h1>
           {postCard(root)}
+          <h2 className="wp-replies-heading">{posts.length ? posts.length + (posts.length === 1 ? " reply" : " replies") : "Replies"}</h2>
         </>
       ) : (
         <>
+          <Heading title="Clusters">
+            <p className="wp-heading-lead">Ask questions and talk through ideas from Flows and Journeys with other learners.</p>
+          </Heading>
           <Filters
             key={filter.subject + "/" + filter.topic}
             taxonomy={taxonomy}
@@ -191,3 +199,6 @@ export default function Clusters({ loaderData }: Route.ComponentProps) {
     </section>
   );
 }
+
+// Errors render inside the public layout, keeping navigation available.
+export const ErrorBoundary = PublicErrorPage;

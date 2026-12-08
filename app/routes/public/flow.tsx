@@ -6,9 +6,10 @@ import { Compass } from "lucide-react";
 import type { Route } from "./+types/flow";
 import { loadFlow, type FlowAbout } from "../../public/flow.server";
 import type { Publication } from "../../catalogue/published.server";
-import { Empty, Social, SubjectAvatar } from "../../public/ui";
+import { Empty, Social, SubjectAvatar, TextBlocks } from "../../public/ui";
 import { Modal, usePlatform } from "./layout";
 import { seoMeta } from "../../public/seo";
+import { PublicErrorPage } from "../../public/error-page";
 
 export function loader({ request, context, params }: Route.LoaderArgs) {
   return loadFlow(request, true, context, undefined, (params as { slug?: string }).slug);
@@ -57,7 +58,7 @@ function Feed({ loaderData }: Route.ComponentProps) {
   const first = pages[0];
   const entries = pages.flatMap(page => page.entries);
   const reactions = pages.flatMap(page => page.reactions);
-  const { taxonomy, filter, about } = initial;
+  const { taxonomy, filter, about, pinned } = initial;
 
   function loadNext() {
     if (request.current || (next && !next.cursor)) return;
@@ -220,6 +221,7 @@ function Feed({ loaderData }: Route.ComponentProps) {
 
   return (
     <section className="wp-wrap wp-flow" aria-label="Flow">
+      <h1 className="sr-only">{(pinned && entries.find(entry => entry.id === pinned)?.metadata.title) || "Flow"}</h1>
       <header className="wp-flow-discovery">
         <nav
           className="wp-flow-subjects wp-flow-scrollbar"
@@ -442,7 +444,7 @@ function FlowNotes({ about }: { about: FlowAbout }) {
       </section>}
       {about.notes.length > 0 && <section aria-label="Exploration notes">
         <h3>Explore further</h3>
-        <ul>{about.notes.map((line, index) => <li key={index}>{line}</li>)}</ul>
+        <TextBlocks blocks={about.notes}/>
       </section>}
       {about.concepts.length > 0 && <nav aria-label="Key concepts">
         <h3>Key concepts</h3>
@@ -452,3 +454,6 @@ function FlowNotes({ about }: { about: FlowAbout }) {
     </div>
   </details>;
 }
+
+// Errors render inside the public layout, keeping navigation available.
+export const ErrorBoundary = PublicErrorPage;

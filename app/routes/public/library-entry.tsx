@@ -8,7 +8,8 @@ import { readAuthorizedText } from "../../public/production.server";
 import { breadcrumbs, definedTerm, definitionLead, siteOrigin, summarize } from "../../public/seo.server";
 import { seoMeta } from "../../public/seo";
 import { Skeleton } from "../../public/skeleton";
-import { LibraryLink } from "../../public/ui";
+import { LibraryLink, TextBlocks } from "../../public/ui";
+import { PublicErrorPage } from "../../public/error-page";
 
 const Player = lazy(() => import("../../public/player"));
 
@@ -90,7 +91,7 @@ export default function LibraryEntry({ loaderData }: Route.ComponentProps) {
       : <p role="status">The interactive entry is unavailable.</p>}
     {prose.length > 0 && <details className="wp-flow-notes wp-library-text">
       <summary>Read as text</summary>
-      <div className="wp-flow-notes-body">{prose.map((line, index) => <p key={index}>{line}</p>)}</div>
+      <div className="wp-flow-notes-body"><TextBlocks blocks={prose} level={2}/></div>
     </details>}
     {related.length > 0 && <section className="wp-library-connections" aria-labelledby="related-heading">
       <h2 id="related-heading">Related entries</h2>
@@ -104,3 +105,6 @@ export default function LibraryEntry({ loaderData }: Route.ComponentProps) {
     </section>}
   </article>;
 }
+
+// Errors render inside the public layout, keeping navigation available.
+export const ErrorBoundary = PublicErrorPage;

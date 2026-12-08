@@ -32,4 +32,18 @@ describe("text equivalents", () => {
     expect(isoDuration(3424 / 30)).toBe("PT1M54S");
     expect(isoDuration(0)).toBeUndefined();
   });
+
+  it("keeps sentences whole around inline elements and drops interface labels", () => {
+    const text = codeText({ language: "jsx", source: `
+      export default function Explore() {
+        return <section><span>CHEMISTRY / EXPLORE</span><span>06 investigations</span>
+          <h2>What counts as matter?</h2>
+          <p><Term id="a">Matter</Term> has <Term id="b">mass</Term> and occupies space (has <Term id="c">volume</Term>).
+            Air is matter even though you cannot normally see it.</p></section>;
+      }` });
+    expect(text).toEqual([
+      "What counts as matter?",
+      "Matter has mass and occupies space (has volume). Air is matter even though you cannot normally see it.",
+    ]);
+  });
 });
