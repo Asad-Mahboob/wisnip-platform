@@ -1,11 +1,13 @@
 import { pageSize } from "../../public/pagination";
 import { Suspense } from "react";
 import { Await, data, Link, useSearchParams } from "react-router";
-import { catalogue, catalogueByIds, filters, publicSession } from "../../public/data.server";
+import { catalogue, catalogueByIds, filters, forClient, publicSession, taxonomyLabel } from "../../public/data.server";
 import { Cards, Filters } from "../../public/ui";
 import { artwork } from "../../public/links";
 import { ShelfSkeleton } from "../../public/skeleton";
 import type { Route } from "./+types/journeys";
+import { siteOrigin } from "../../public/seo.server";
+import { seoMeta } from "../../public/seo";
 
 const tabs = [
   ["featured", "Featured"],
@@ -75,8 +77,16 @@ export async function loader({ request, context }: Route.LoaderArgs) {
     }),
     catalogue(supabase, ["subject", "topic"], { limit: 100 }),
   ]);
-  return data({ entries, taxonomy, tab, filter, page, featured }, { headers });
+  const origin = siteOrigin(request);
+  const seo = {
+    title: "Journeys", url: origin + "/journeys" + (page > 0 ? "?page=" + page : ""),
+    description: "Longer guided series and films that build understanding step by step, with narration and interactive scenes.",
+    robots: tab !== "featured" || filter.subject || filter.topic || filter.query ? "noindex, follow" : undefined,
+  };
+  return data({ entries: entries.map(forClient), taxonomy: taxonomy.map(taxonomyLabel), tab, filter, page, featured, seo }, { headers });
 }
+
+export const meta: Route.MetaFunction = ({ data }) => seoMeta(data && "seo" in data ? data.seo : null);
 
 export default function Journeys({ loaderData }: Route.ComponentProps) {
   const { entries, taxonomy, tab, filter, page } = loaderData;

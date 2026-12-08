@@ -31,6 +31,20 @@ export function Avatar({ name, image }: { name: string; image?: string | null })
   </span>;
 }
 
+/**
+ * A crawlable link to a Library entry's own page. A plain click opens the
+ * entry in the Library dialog so the current Flow or Journey keeps its place;
+ * modified clicks, new tabs and crawlers follow the URL.
+ */
+export function LibraryLink({ id, slug, className, children }: { id: string; slug: string; className?: string; children: ReactNode }) {
+  const { open } = usePlatform();
+  return <Link className={className} to={"/library/" + slug} onClick={event => {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    open({ type: "library", id });
+  }}>{children}</Link>;
+}
+
 export type PlaybackProgress = { revision_id: string; seconds: number; completed: boolean; updated_at: string };
 
 export function Cards({ entries, posters = false, taxonomy = [], progress = {} }: {

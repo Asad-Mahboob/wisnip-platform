@@ -3,6 +3,7 @@ import { ArrowLeft, ExternalLink, LogOut, Monitor, Moon, Sun } from "lucide-reac
 import { privatePage, publicSession } from "../../public/data.server";
 import { Heading } from "../../public/ui";
 import { usePlatform, useSignOut } from "./layout";
+import { privateSeo, seoMeta } from "../../public/seo";
 import type { Route } from "./+types/settings";
 
 export async function loader({ request, context }: Route.LoaderArgs) {
@@ -89,3 +90,6 @@ function SignOutButton() {
     <button type="submit"><LogOut size={16} aria-hidden="true"/> Sign out</button>
   </Form>;
 }
+
+// Account pages are never indexed.
+export const meta: Route.MetaFunction = () => seoMeta(privateSeo("Settings"));

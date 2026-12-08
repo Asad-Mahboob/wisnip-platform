@@ -7,12 +7,19 @@ import { transpileVisual } from "./typescript-transpiler";
 // server lets public players skip the multi-megabyte TypeScript compiler.
 function attach(module: CodeModule | undefined): void {
   if (!module) return;
-  const hash = sourceDigest(module);
-  if (module.compiled?.hash === hash) return;
+  if (module.compiled?.hash === sourceDigest(module)) return;
   const result = transpileVisual(module);
   // Failed compilation is left to the client so authors still see diagnostics.
-  if (result.success) module.compiled = { hash, code: result.code };
-  else delete module.compiled;
+  if (!result.success) {
+    delete module.compiled;
+    return;
+  }
+  // Publish the executable form as the module source. `compiled.code` is the
+  // same string, so serialisers that deduplicate strings (turbo-stream) and
+  // gzip send it once instead of shipping both authored and compiled code.
+  module.language = "javascript";
+  module.source = result.code;
+  module.compiled = { hash: sourceDigest(module), code: result.code };
 }
 
 function visit(visuals: VisualElement[]): void {

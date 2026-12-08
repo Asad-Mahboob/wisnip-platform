@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Form, Link, useNavigation } from "react-router";
 import { publicConfig } from "../../lib/supabase.server";
 import { returnPath } from "../../public/return-path";
+import { privateSeo, seoMeta } from "../../public/seo";
 import type { Route } from "./+types/sign-in";
 
 export function loader({ request }: Route.LoaderArgs) {
@@ -25,3 +26,6 @@ export default function SignIn({ loaderData }: Route.ComponentProps) {
     </div>
   </section>;
 }
+
+// Account pages are never indexed.
+export const meta: Route.MetaFunction = () => seoMeta(privateSeo("Sign in"));

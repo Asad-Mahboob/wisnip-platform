@@ -4,12 +4,16 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigation } from "react-router";
 import { Compass } from "lucide-react";
 import type { Route } from "./+types/flow";
-import { loadFlow } from "../../public/flow.server";
+import { loadFlow, type FlowAbout } from "../../public/flow.server";
 import type { Publication } from "../../catalogue/published.server";
 import { Empty, Social, SubjectAvatar } from "../../public/ui";
 import { Modal, usePlatform } from "./layout";
+import { seoMeta } from "../../public/seo";
 
-export function loader({ request, context }: Route.LoaderArgs) { return loadFlow(request, true, context); }
+export function loader({ request, context, params }: Route.LoaderArgs) {
+  return loadFlow(request, true, context, undefined, (params as { slug?: string }).slug);
+}
+export const meta: Route.MetaFunction = ({ data }) => seoMeta(data?.seo);
 const loadPlayer = () => import("../../public/player");
 const Player = lazy(loadPlayer);
 
@@ -22,7 +26,7 @@ export default function Flow(props: Route.ComponentProps) {
   const { subject, topic, query } = props.loaderData.filter;
   const { user } = usePlatform();
   const search = new URLSearchParams(location.search);
-  return <Feed key={JSON.stringify([user?.id, subject, topic, query, search.get("entry"), search.get("t")])} {...props}/>;
+  return <Feed key={JSON.stringify([user?.id, subject, topic, query, props.loaderData.pinned, search.get("t")])} {...props}/>;
 }
 
 function Feed({ loaderData }: Route.ComponentProps) {
@@ -49,7 +53,7 @@ function Feed({ loaderData }: Route.ComponentProps) {
   const first = pages[0];
   const entries = pages.flatMap(page => page.entries);
   const reactions = pages.flatMap(page => page.reactions);
-  const { taxonomy, filter } = initial;
+  const { taxonomy, filter, about } = initial;
 
   function loadNext() {
     if (request.current || (next && !next.cursor)) return;
@@ -352,12 +356,12 @@ function Feed({ loaderData }: Route.ComponentProps) {
                   </div>
                 </div>
                 <footer className="wp-flow-caption">
-                  <h2>{entry.metadata.title}</h2>
+                  <h2><Link className="wp-flow-title-link" to={"/flow/" + entry.slug}>{entry.metadata.title}</Link></h2>
                   <div className="wp-flow-actions">
                     <Social
                       id={entry.id}
                       reactions={reactions}
-                      url={"/flow?entry=" + entry.id}
+                      url={"/flow/" + entry.slug}
                       discussion={"/clusters?content=" + entry.id}
                     />
                     {associatedExploration && (
@@ -371,6 +375,7 @@ function Feed({ loaderData }: Route.ComponentProps) {
                     )}
                   </div>
                 </footer>
+                {about?.id === entry.id && <FlowNotes about={about}/>}
                 {!desktop && (isExploring || mounted && lastExploration === entry.id) && (
                   <Modal
                     title={entry.metadata.title}
@@ -398,4 +403,32 @@ function Feed({ loaderData }: Route.ComponentProps) {
       </div>
     </section>
   );
+}
+
+/**
+ * Text equivalent of the narrated Summary and the explorable model, rendered
+ * on the server so the explanation is accessible without audio or WebGL and
+ * discoverable by search engines. It is collapsed by default to keep the
+ * content-first layout.
+ */
+function FlowNotes({ about }: { about: FlowAbout }) {
+  if (!about.transcript.length && !about.notes.length && !about.concepts.length) return null;
+  return <details className="wp-flow-notes">
+    <summary>Transcript and key ideas</summary>
+    <div className="wp-flow-notes-body">
+      {about.transcript.length > 0 && <section aria-label="Narration transcript">
+        <h3>Narration</h3>
+        {about.transcript.map((line, index) => <p key={index}>{line}</p>)}
+      </section>}
+      {about.notes.length > 0 && <section aria-label="Exploration notes">
+        <h3>Explore further</h3>
+        <ul>{about.notes.map((line, index) => <li key={index}>{line}</li>)}</ul>
+      </section>}
+      {about.concepts.length > 0 && <nav aria-label="Key concepts">
+        <h3>Key concepts</h3>
+        <ul className="wp-concept-links">{about.concepts.map(concept =>
+          <li key={concept.slug}><Link to={"/library/" + concept.slug}>{concept.title}</Link></li>)}</ul>
+      </nav>}
+    </div>
+  </details>;
 }

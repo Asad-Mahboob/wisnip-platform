@@ -1,11 +1,16 @@
 import { data, Link, useSearchParams } from "react-router";
 import {
   catalogue,
+  catalogueByIds,
   filters,
+  forClient,
   interactions,
+  taxonomyLabel,
   publicSession,
   uuid,
 } from "../../public/data.server";
+import { breadcrumbs, siteOrigin, summarize } from "../../public/seo.server";
+import { seoMeta, type Seo } from "../../public/seo";
 import { Composer, Empty, Filters, Heading } from "../../public/ui";
 import { ClusterPost, type Discussion } from "../../public/cluster-post";
 import type { Route } from "./+types/clusters";
@@ -61,25 +66,55 @@ export async function loader({ request, params, context }: Route.LoaderArgs) {
         displayed.map((post) => post.id),
       )
     : [];
-  const references = Promise.all(
+  // One batched read for every referenced Flow or Journey on the page.
+  const references = catalogueByIds(
+    supabase,
     [
       ...new Set(
         [content, ...displayed.map((post) => post.content_id)].filter(
           (entry): entry is string => !!entry,
         ),
       ),
-    ].map((entry) =>
-      catalogue(supabase, ["flow", "journey", "journey-item"], {
-        entry,
-        limit: 1,
-      }),
-    ),
-  ).then((pages) => pages.flat());
+    ],
+    ["flow", "journey", "journey-item"],
+  ).then((entries) => entries.map(forClient));
+  const origin = siteOrigin(request);
+  let seo: Seo;
+  if (root) {
+    // Discussions with little substance are reachable but kept out of the
+    // index so thin or low-value threads do not dilute search results.
+    const substantial = root.body.trim().length >= 140 || posts.length >= 2;
+    const path = "/clusters/" + root.id;
+    const description = summarize(root.body);
+    seo = {
+      title: summarize(root.body, 70), description, url: origin + path, type: "article",
+      robots: substantial ? undefined : "noindex, follow",
+      jsonLd: [
+        {
+          "@context": "https://schema.org", "@type": "DiscussionForumPosting", headline: summarize(root.body, 110),
+          text: root.body, url: origin + path, datePublished: root.created_at,
+          author: { "@type": "Person", name: root.author }, commentCount: posts.length,
+          interactionStatistic: { "@type": "InteractionCounter", interactionType: "https://schema.org/LikeAction", userInteractionCount: root.likes },
+          comment: posts.slice(0, 10).map((reply) => ({ "@type": "Comment", text: reply.body, datePublished: reply.created_at,
+            author: { "@type": "Person", name: reply.author } })),
+        },
+        breadcrumbs(origin, [{ name: "Clusters", path: "/clusters" }, { name: summarize(root.body, 60), path }]),
+      ],
+    };
+  } else {
+    seo = {
+      title: "Clusters", url: origin + "/clusters",
+      description: "Questions and discussions about Wisnip Flows and Journeys, organised by subject and topic.",
+      robots: content || filter.subject || filter.topic || filter.query || page > 0 ? "noindex, follow" : undefined,
+    };
+  }
   return data(
-    { root, posts, taxonomy, reactions, references, content, filter, page },
+    { root, posts, taxonomy: taxonomy.map(taxonomyLabel), reactions, references, content, filter, page, seo },
     { headers },
   );
 }
+
+export const meta: Route.MetaFunction = ({ data }) => seoMeta(data && "seo" in data ? data.seo : null);
 
 export default function Clusters({ loaderData }: Route.ComponentProps) {
   const {

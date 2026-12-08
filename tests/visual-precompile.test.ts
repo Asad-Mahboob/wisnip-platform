@@ -12,7 +12,10 @@ describe("published visual precompilation", () => {
     // Server side: attach compiled output (imports the transpiler there).
     const { precompileProduction } = await import("../app/runtime/visual/precompile.server");
     const published = JSON.parse(JSON.stringify(precompileProduction(structuredClone(production))));
-    expect(published.scenes[0].code.compiled.hash).toBe(sourceDigest(scene.code));
+    const publishedCode = published.scenes[0].code;
+    expect(publishedCode.language).toBe("javascript");
+    expect(publishedCode.compiled.code).toBe(publishedCode.source);
+    expect(publishedCode.compiled.hash).toBe(sourceDigest(publishedCode));
 
     // The published document still validates and carries the compiled code.
     const result = validateProduction(published);

@@ -31,6 +31,7 @@ import {
   useContext,
   useEffect,
   useId,
+  memo,
   useCallback,
   useDeferredValue,
   useMemo,
@@ -65,7 +66,13 @@ export function meta() {
 }
 export function headers({ loaderHeaders }: { loaderHeaders: Headers }) {
   const headers = new Headers(loaderHeaders);
-  headers.set("Cache-Control", "private, no-store");
+  // Signed-in pages are personal and never stored. Anonymous pages are still
+  // never shared-cached, but may be kept by the browser and revalidated, which
+  // makes them eligible for the back/forward cache on mobile.
+  const anonymous = headers.get("X-Wisnip-Viewer") === "anonymous";
+  headers.delete("X-Wisnip-Viewer");
+  headers.set("Cache-Control", anonymous ? "private, no-cache" : "private, no-store");
+  headers.append("Vary", "Cookie");
   return headers;
 }
 
@@ -103,6 +110,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
     })),
   ]);
   const { user, profile } = viewer;
+  if (!user && !session.headers.has("Set-Cookie")) session.headers.set("X-Wisnip-Viewer", "anonymous");
   return data(
     {
       edition,
@@ -353,6 +361,118 @@ function browserPreference(key: string, value?: string) {
   return null;
 }
 
+// Navigation does not depend on dialogs; memoising it keeps opening a dialog
+// from re-rendering every navigation link (interaction latency).
+const SiteHeader = memo(function SiteHeader({ user, onNavigate, openOverlay }: {
+  user: Platform["user"];
+  onNavigate: (event: MouseEvent<HTMLAnchorElement>) => void;
+  openOverlay: (value: Overlay) => void;
+}) {
+  const showNavigationIntent = onNavigate;
+  return (
+    <header className="wp-top">
+      <div className="wp-nav-inner">
+        <Link to="/" className="wp-brand">
+          <img src={logo} alt="" width={44} height={44} />
+          <span>Wisnip</span>
+        </Link>
+        <nav aria-label="Primary" className="wp-desktop">
+          {sections.map(([url, label]) => (
+            <NavLink
+              onClick={showNavigationIntent}
+              prefetch={url === "/flow" ? "none" : "intent"}
+              to={url}
+              key={url}
+              end={url === "/"}
+            >
+              {label}
+            </NavLink>
+          ))}
+        </nav>
+        <div className="wp-account">
+          <Link
+            to="/library?search=1"
+            prefetch="intent"
+            aria-label="Search"
+          >
+            <Search size={21} strokeWidth={1.75} />
+          </Link>
+          {user ? (
+            <details className="wp-account-menu">
+              <summary aria-label="Account">
+                <CircleUserRound size={23} strokeWidth={1.75} />
+              </summary>
+              <div
+                onClick={(event) => {
+                  if ((event.target as HTMLElement).closest("a"))
+                    event.currentTarget.parentElement?.removeAttribute(
+                      "open",
+                    );
+                }}
+              >
+                <Link to="/profile" prefetch="intent">
+                  <CircleUserRound size={18} strokeWidth={1.75} />
+                  Profile
+                </Link>
+                <Link to="/settings" prefetch="intent">
+                  <Settings size={18} strokeWidth={1.75} />
+                  Settings
+                </Link>
+                <button
+                  type="button"
+                  onClick={(event) => {
+                    event.currentTarget.closest("details")?.removeAttribute("open");
+                    openOverlay({ type: "sign-out" });
+                  }}
+                >
+                  <LogOut size={18} strokeWidth={1.75} />
+                  Sign out
+                </button>
+              </div>
+            </details>
+          ) : (
+            <button
+              type="button"
+              className="wp-guest-account"
+              onClick={() =>
+                openOverlay({
+                  type: "auth",
+                  reason:
+                    "Sign in to access your profile, save discoveries and join the conversation.",
+                })
+              }
+              aria-label="Sign in to your profile"
+            >
+              <CircleUserRound size={23} strokeWidth={1.75} />
+              <span className="wp-signin-label">Sign in</span>
+            </button>
+          )}
+        </div>
+      </div>
+    </header>
+  );
+});
+
+const MobileNav = memo(function MobileNav({ onNavigate }: { onNavigate: (event: MouseEvent<HTMLAnchorElement>) => void }) {
+  const showNavigationIntent = onNavigate;
+  return (
+    <nav aria-label="Mobile primary" className="wp-bottom">
+      {sections.map(([url, label, Icon]) => (
+        <NavLink
+          onClick={showNavigationIntent}
+          prefetch={url === "/flow" ? "none" : "intent"}
+          to={url}
+          key={url}
+          end={url === "/"}
+        >
+          <Icon size={20} strokeWidth={1.75} />
+          <span>{label}</span>
+        </NavLink>
+      ))}
+    </nav>
+  );
+});
+
 export default function PlatformLayout({ loaderData }: Route.ComponentProps) {
   const { edition, user, preferences, preview, previewTheme } = loaderData;
   const flowHistory = useMemo(
@@ -454,7 +574,9 @@ export default function PlatformLayout({ loaderData }: Route.ComponentProps) {
     requestedLink.current?.removeAttribute("data-requested");
     requestedLink.current = null;
   }, [navigation.state, location.key]);
-  function showNavigationIntent(event: MouseEvent<HTMLAnchorElement>) {
+  const pathnameRef = useRef(location.pathname);
+  pathnameRef.current = location.pathname;
+  const showNavigationIntent = useCallback((event: MouseEvent<HTMLAnchorElement>) => {
     const link = event.currentTarget;
     if (
       event.defaultPrevented ||
@@ -463,13 +585,13 @@ export default function PlatformLayout({ loaderData }: Route.ComponentProps) {
       event.ctrlKey ||
       event.altKey ||
       event.shiftKey ||
-      link.pathname === location.pathname
+      link.pathname === pathnameRef.current
     )
       return;
     requestedLink.current?.removeAttribute("data-requested");
     requestedLink.current = link;
     link.setAttribute("data-requested", "");
-  }
+  }, []);
   const nextParams = new URLSearchParams(location.search);
   nextParams.delete("oauth-return");
   nextParams.delete("authError");
@@ -509,86 +631,7 @@ export default function PlatformLayout({ loaderData }: Route.ComponentProps) {
         <a className="wp-skip" href="#main">
           Skip to content
         </a>
-        <header className="wp-top">
-          <div className="wp-nav-inner">
-            <Link to="/" className="wp-brand">
-              <img src={logo} alt="" width={44} height={44} />
-              <span>Wisnip</span>
-            </Link>
-            <nav aria-label="Primary" className="wp-desktop">
-              {sections.map(([url, label]) => (
-                <NavLink
-                  onClick={showNavigationIntent}
-                  prefetch={url === "/flow" ? "none" : "intent"}
-                  to={url}
-                  key={url}
-                  end={url === "/"}
-                >
-                  {label}
-                </NavLink>
-              ))}
-            </nav>
-            <div className="wp-account">
-              <Link
-                to="/library?search=1"
-                prefetch="intent"
-                aria-label="Search"
-              >
-                <Search size={21} strokeWidth={1.75} />
-              </Link>
-              {user ? (
-                <details className="wp-account-menu">
-                  <summary aria-label="Account">
-                    <CircleUserRound size={23} strokeWidth={1.75} />
-                  </summary>
-                  <div
-                    onClick={(event) => {
-                      if ((event.target as HTMLElement).closest("a"))
-                        event.currentTarget.parentElement?.removeAttribute(
-                          "open",
-                        );
-                    }}
-                  >
-                    <Link to="/profile" prefetch="intent">
-                      <CircleUserRound size={18} strokeWidth={1.75} />
-                      Profile
-                    </Link>
-                    <Link to="/settings" prefetch="intent">
-                      <Settings size={18} strokeWidth={1.75} />
-                      Settings
-                    </Link>
-                    <button
-                      type="button"
-                      onClick={(event) => {
-                        event.currentTarget.closest("details")?.removeAttribute("open");
-                        setOverlay({ type: "sign-out" });
-                      }}
-                    >
-                      <LogOut size={18} strokeWidth={1.75} />
-                      Sign out
-                    </button>
-                  </div>
-                </details>
-              ) : (
-                <button
-                  type="button"
-                  className="wp-guest-account"
-                  onClick={() =>
-                    setOverlay({
-                      type: "auth",
-                      reason:
-                        "Sign in to access your profile, save discoveries and join the conversation.",
-                    })
-                  }
-                  aria-label="Sign in to your profile"
-                >
-                  <CircleUserRound size={23} strokeWidth={1.75} />
-                  <span className="wp-signin-label">Sign in</span>
-                </button>
-              )}
-            </div>
-          </div>
-        </header>
+        <SiteHeader user={user} onNavigate={showNavigationIntent} openOverlay={setOverlay} />
         <main id="main" aria-busy={!!destination}>
           <div hidden={!!destination}>
             <Outlet />
@@ -600,20 +643,7 @@ export default function PlatformLayout({ loaderData }: Route.ComponentProps) {
             />
           )}
         </main>
-        <nav aria-label="Mobile primary" className="wp-bottom">
-          {sections.map(([url, label, Icon]) => (
-            <NavLink
-              onClick={showNavigationIntent}
-              prefetch={url === "/flow" ? "none" : "intent"}
-              to={url}
-              key={url}
-              end={url === "/"}
-            >
-              <Icon size={20} strokeWidth={1.75} />
-              <span>{label}</span>
-            </NavLink>
-          ))}
-        </nav>
+        <MobileNav onNavigate={showNavigationIntent} />
         {overlay && (
           <Modal
             key={overlay.type}
