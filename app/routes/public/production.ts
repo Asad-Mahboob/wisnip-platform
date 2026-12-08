@@ -7,6 +7,7 @@ import { publicConfig, serverSupabase } from "../../lib/supabase.server";
 import { catalogue, uuid, type PublicDb } from "../../public/data.server";
 import type { Route } from "./+types/production";
 import { readAuthorizedProduction } from "../../public/production.server";
+import { precompileResource } from "../../runtime/visual/precompile.server";
 
 export async function loader({ request, params }: Route.LoaderArgs) {
   const { entry, revision } = params;
@@ -34,7 +35,7 @@ export async function loader({ request, params }: Route.LoaderArgs) {
     if (error) throw new Response(null, { status: 503 });
     const result = validateResource(document);
     if (!result.success || result.resource.id !== resource || result.resource.revisionId !== revision) throw new Response(null, { status: 404 });
-    if (!query.has("asset")) return revisionResponse(request, headers, "resource", revision, () => result.resource);
+    if (!query.has("asset")) return revisionResponse(request, headers, "resource", revision, () => precompileResource(result.resource));
     const source = result.resource.source;
     if (source.type !== "asset") throw new Response(null, { status: 404 });
     const signed = await supabase.storage.from(source.bucket).createSignedUrl(source.path, 300);
@@ -121,7 +122,7 @@ async function resolveResources(db: PublicDb, headers: Headers, entry: string, q
           results[key] = { status: 404 };
           return;
         }
-        resource = validated.resource;
+        resource = precompileResource(validated.resource);
         const bytes = Buffer.byteLength(JSON.stringify(resource));
         if (bytes <= resourceBudget && !resourceDocuments.has(key)) {
           while (resourceBytes + bytes > resourceBudget || resourceDocuments.size >= 96) {

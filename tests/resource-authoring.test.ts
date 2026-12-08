@@ -1,3 +1,4 @@
+import "../app/runtime/visual/typescript-transpiler";
 import { expect, it } from "vitest";
 import { componentSubtree, createComponent, duplicateComponentSubtree } from "../app/resources/authoring";
 import { createResource, createResourceRevision, validateResource, PreparedResources } from "../app/resources";

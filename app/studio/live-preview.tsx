@@ -19,6 +19,7 @@ import { PerformanceInspector } from "../components/admin/performance-inspector"
 import { AdminPlaceholder } from "../components/admin/admin-loading";
 import { AudioBufferCache } from "../runtime/audio/buffer-cache";
 import { compileVisual } from "../runtime/visual/compiler";
+import "../runtime/visual/typescript-transpiler";
 import type { EditionStyle, ProductionPresentation } from "../public/theme";
 import "../public/platform.css";
 const button =

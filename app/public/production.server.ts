@@ -1,6 +1,7 @@
 import { validateProduction, type Production } from "../production";
 import { catalogue, type PublicDb } from "./data.server";
 import type { Publication } from "../catalogue/published.server";
+import { precompileProduction } from "../runtime/visual/precompile.server";
 
 const productions = new Map<string, { production: Production; bytes: number }>();
 const productionBudget = 12 * 1024 * 1024;
@@ -27,6 +28,8 @@ export async function readAuthorizedProduction(db: PublicDb, entry: string, revi
   if (error) throw new Response(null, { status: 503 });
   const result = validateProduction(snapshot);
   if (!result.success) throw new Response(null, { status: 404 });
+  // Cached per revision, so each published revision is transpiled once per instance.
+  precompileProduction(result.production);
   const bytes = Buffer.byteLength(JSON.stringify(result.production));
   if (bytes <= productionBudget && !productions.has(revision)) {
     while (productionBytes + bytes > productionBudget || productions.size >= 24) {

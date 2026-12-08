@@ -11,8 +11,8 @@ export type VisualContext = {
 export type VisualModuleRegistration = { id: string; code: string; imports?: Record<string,string> };
 export type CompiledVisual = { id: string; code: string; resourceModuleId?: string; entryPoint?: string; context: VisualContext; children: CompiledVisual[] };
 export type RegisteredVisual = { id: string; moduleId: string | null; entryPoint?: string; context: VisualContext; children: RegisteredVisual[] };
-export type VisualRenderRequest = { width: number; height: number; visuals: CompiledVisual[]; modules?: VisualModuleRegistration[]; imports?: Record<string,string> };
-export type VisualFrameRequest = { sequence: number; width: number; height: number; visuals: RegisteredVisual[] };
+export type VisualRenderRequest = { width: number; height: number; visuals: CompiledVisual[]; modules?: VisualModuleRegistration[]; imports?: Record<string,string>; displayScale?: number };
+export type VisualFrameRequest = { sequence: number; width: number; height: number; visuals: RegisteredVisual[]; displayScale?: number };
 export type VisualRuntimeMessage =
  | { type: "wisnip:register-models"; payload: PreparedVisualModels }
  | { type: "wisnip:register"; modules: VisualModuleRegistration[] }

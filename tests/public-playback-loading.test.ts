@@ -1,3 +1,4 @@
+import "../app/runtime/visual/typescript-transpiler";
 import { afterEach, expect, it, vi } from "vitest";
 import { createProduction, createScene, createVisual } from "../app/production";
 import { playbackResources } from "../app/public/playback-resources";

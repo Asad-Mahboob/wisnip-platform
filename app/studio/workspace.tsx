@@ -459,6 +459,7 @@ function Workspace({
         }
       }
       if (sources.length) {
+        await import("../runtime/visual/typescript-transpiler");
         const { compileVisual } = await import("../runtime/visual/compiler");
         for (const item of sources) {
           const result = compileVisual(item.code);

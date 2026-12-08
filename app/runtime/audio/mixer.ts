@@ -35,6 +35,8 @@ export class AudioMixer<Context extends BaseAudioContext = AudioContext> {
 
   private disposed = false;
 
+  private outputConnected = true;
+
   constructor(context?: Context) {
     this.ownsContext = !context;
 
@@ -217,6 +219,21 @@ export class AudioMixer<Context extends BaseAudioContext = AudioContext> {
     }
 
     this.applySettings();
+  }
+
+  /**
+   * Detaches this mixer from the shared destination while it is silent so a
+   * page with several mounted players only renders the audible graph on the
+   * audio thread. Budget devices otherwise spend audio-thread time on idle
+   * compressors and analysers, which can cause buffer underruns.
+   */
+  setOutputConnected(connected: boolean): void {
+    if (this.disposed || this.outputConnected === connected) return;
+    this.outputConnected = connected;
+    const master = this.buses.get("master");
+    if (!master) return;
+    if (connected) master.analyser.connect(this.context.destination);
+    else master.analyser.disconnect();
   }
 
   async resume(): Promise<void> {

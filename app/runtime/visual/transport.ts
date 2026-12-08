@@ -263,6 +263,8 @@ export class VisualTransport {
           height: request.height,
 
           visuals,
+
+          displayScale: request.displayScale,
         },
       });
     } catch (error) {

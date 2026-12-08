@@ -1,3 +1,4 @@
+import "../app/runtime/visual/typescript-transpiler";
 import { describe, expect, it } from "vitest";
 
 import {

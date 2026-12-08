@@ -2,7 +2,7 @@ import { registerVisualAssets, getAssetUrl, disposeVisualAssets } from "./binary
 import { presentationTokens } from "./presentation-theme";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
-import React, { useLayoutEffect } from "react";
+import React, { useEffect } from "react";
 
 import * as JSXRuntime from "react/jsx-runtime";
 import * as JSXDevRuntime from "react/jsx-dev-runtime";
@@ -27,11 +27,103 @@ import type {
   VisualModuleRegistration,
 } from "./types";
 
+// ---------------------------------------------------------------------------
+// Rendering governor
+//
+// Authored productions create their own three.js renderers and frequently
+// ignore the quality context. The governor applies the platform's adaptive
+// quality to every renderer an authored module creates, without changing the
+// authored scene: the drawing buffer follows the quality render scale and the
+// displayed size, multisampling is disabled on the low profile, and WebGL
+// contexts are released when a scene is disposed (mobile browsers limit the
+// number of live contexts and silently lose the oldest ones). High and ultra
+// profiles on a full-size display keep the authored output unchanged.
+// Authors can opt out per renderer with `{ wisnipQuality: false }`.
+// ---------------------------------------------------------------------------
+type GovernorQuality = { renderScale: number; effects: boolean };
+let governorQuality: GovernorQuality | undefined;
+let displayScale = 1;
+let governorFactor = 1;
+type GovernedEntry = { renderer: THREE.WebGLRenderer; apply: () => void; detachedAt: number | null; connected: boolean };
+const governedRenderers = new Set<GovernedEntry>();
+
+function computeGovernorFactor(): number {
+  const display = Math.min(1, Math.max(0.25, displayScale * (window.devicePixelRatio || 1)));
+  const scale = governorQuality?.renderScale ?? 1;
+  return Math.round(Math.min(2, Math.max(0.35, scale * display)) * 100) / 100;
+}
+
+function updateGovernor(quality: GovernorQuality | undefined, scale: number | undefined): void {
+  if (quality) governorQuality = quality;
+  if (typeof scale === "number" && Number.isFinite(scale) && scale > 0) displayScale = scale;
+  const next = computeGovernorFactor();
+  const now = performance.now();
+  for (const entry of governedRenderers) {
+    const canvas = entry.renderer.domElement;
+    if (canvas.isConnected) {
+      entry.connected = true;
+      entry.detachedAt = null;
+    } else if (entry.connected) {
+      // A scene unmounted without disposing its renderer; release the
+      // context once it has stayed detached for a few seconds.
+      entry.detachedAt ??= now;
+      if (now - entry.detachedAt > 3000) entry.renderer.dispose();
+    }
+  }
+  if (next === governorFactor) return;
+  governorFactor = next;
+  for (const entry of governedRenderers) entry.apply();
+}
+
+type GovernedParameters = THREE.WebGLRendererParameters & { wisnipQuality?: boolean };
+
+class GovernedWebGLRenderer extends THREE.WebGLRenderer {
+  constructor(parameters: GovernedParameters = {}) {
+    const { wisnipQuality, ...options } = parameters;
+    const governed = wisnipQuality !== false;
+    super({
+      ...options,
+      antialias: !!options.antialias && !(governed && governorQuality && !governorQuality.effects),
+    });
+    if (!governed) return;
+    const setPixelRatio = this.setPixelRatio;
+    const dispose = this.dispose;
+    let requested = this.getPixelRatio();
+    const entry: GovernedEntry = {
+      renderer: this,
+      apply: () => setPixelRatio.call(this, requested * governorFactor),
+      detachedAt: null,
+      connected: false,
+    };
+    this.setPixelRatio = (value: number) => {
+      if (value === undefined) return;
+      requested = value;
+      entry.apply();
+    };
+    this.dispose = () => {
+      governedRenderers.delete(entry);
+      dispose.call(this);
+      // Release the GPU context immediately when the canvas is gone, rather
+      // than waiting for garbage collection.
+      setTimeout(() => {
+        if (this.domElement.isConnected) return;
+        try { this.forceContextLoss(); } catch { /* Context may already be lost. */ }
+      }, 0);
+    };
+    governedRenderers.add(entry);
+    entry.apply();
+  }
+}
+
+const GovernedTHREE = Object.freeze(Object.assign(Object.create(null) as Record<string, unknown>, THREE, {
+  WebGLRenderer: GovernedWebGLRenderer,
+}));
+
 const allowedModules: Record<string, unknown> = {
   react: React,
   "react/jsx-runtime": JSXRuntime,
   "react/jsx-dev-runtime": JSXDevRuntime,
-  three: THREE,
+  three: GovernedTHREE,
   "@wisnip/assets": Object.freeze({ getAssetUrl }),
   "@wisnip/authoring": Object.freeze({ OrbitControls, TransformControls }),
 
@@ -205,7 +297,10 @@ function RenderAcknowledgement({
   sequence: number;
   startedAt: number;
 }) {
-  useLayoutEffect(() => {
+  // A passive effect: it runs after the visuals' own effects, which is where
+  // authored scenes issue their WebGL draws, so the round trip includes the
+  // real rendering cost that adaptive quality needs to observe.
+  useEffect(() => {
     send({
       type: "wisnip:rendered",
       sequence,
@@ -407,6 +502,7 @@ function handleMessage(event: MessageEvent<VisualRuntimeMessage>): void {
   const startedAt = performance.now();
 
   const { sequence, width, height, visuals } = message.payload;
+  updateGovernor(visuals[0]?.context.quality, message.payload.displayScale);
 
   try {
     if (modelStatus === "loading" || modelStatus === "error") {

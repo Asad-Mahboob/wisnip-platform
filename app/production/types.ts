@@ -22,6 +22,13 @@ export type ProductionSettings = {
 export type CodeModule = {
   language: "javascript" | "typescript" | "jsx" | "tsx";
   source: string;
+  /**
+   * Server-side transpilation of `source` attached to published documents so
+   * public players do not need to download the TypeScript compiler. `hash` is
+   * the source digest; a mismatch means the output is stale and is ignored.
+   * Never persisted by Studio.
+   */
+  compiled?: { hash: string; code: string };
 };
 
 export type ResourceReference = {
