@@ -19,8 +19,13 @@ export async function loader({ request }: { request: Request }) {
     { path: "/" }, { path: "/flow" }, { path: "/journeys" }, { path: "/library" }, { path: "/clusters" },
   ];
   const prefix: Record<string, string> = { flow: "/flow/", journey: "/journeys/", library: "/library/", subject: "/subjects/", topic: "/topics/" };
+  // Hubs without published Flows or Journeys are noindex, so they are not listed.
+  const populated = new Set(entries.filter(entry => entry.kind === "flow" || entry.kind === "journey")
+    .flatMap(entry => [entry.subject, entry.topic]).filter((id): id is string => !!id));
   for (const entry of entries) {
-    if (prefix[entry.kind]) urls.push({ path: prefix[entry.kind] + entry.slug, lastmod: entry.publishedAt });
+    if (!prefix[entry.kind]) continue;
+    if ((entry.kind === "subject" || entry.kind === "topic") && !populated.has(entry.id)) continue;
+    urls.push({ path: prefix[entry.kind] + entry.slug, lastmod: entry.publishedAt });
   }
   // The protocol allows 50,000 URLs per file; split into an index before then.
   const body = '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +

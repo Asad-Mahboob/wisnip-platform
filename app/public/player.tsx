@@ -300,6 +300,17 @@ export default function Player({ entry, revision, active, playbackEnabled = true
     mixer.setVolume("master", volume * mix.master.volume);
   }, [runtime, muted, volume, productionData, active, hidden, blocked]);
 
+  useEffect(() => {
+    if (!runtime) return;
+    let seen = runtime.quality.getTransitions().length;
+    return runtime.quality.subscribe(() => {
+      const transitions = runtime.quality.getTransitions();
+      for (const change of transitions.slice(seen)) {
+        playbackDiagnostic("quality-change", { mode, entry, from: change.from, to: change.to, reason: change.reason });
+      }
+      seen = transitions.length;
+    });
+  }, [runtime, mode, entry]);
   const waiting = buffering || sceneBuffering;
   const activationPending = !muted && !!audioContextState && audioContextState !== "running" && audioContextState !== "closed";
   const audioFailed = audioError || audioContextState === "closed";
@@ -335,6 +346,8 @@ export default function Player({ entry, revision, active, playbackEnabled = true
         visualAckLagMs: videoActive || acknowledgedFrame.current === undefined ? undefined :
           (clock.time - acknowledgedFrame.current / clock.fps) * 1000,
         driftMs: scheduler?.driftMs, nodes: scheduler?.activeNodes, resynchronizations: scheduler?.resynchronizations,
+        clockCorrections: scheduler?.clockCorrections, audioStalled: scheduler?.stalled,
+        quality: runtime.quality.getQuality().level, qualityMode: runtime.quality.getMode(),
         audioCacheBytes: cache?.usedBytes, audioCacheHits: cache?.hits, audioCacheMisses: cache?.misses,
         audioCacheEvictions: cache?.evictions, outputLatencyMs: audio ? audio.mixer.context.outputLatency * 1000 : undefined,
       });

@@ -76,7 +76,7 @@ export async function loadFlow(request: Request, prepareOpening = false, context
     robots: filtered || url.searchParams.has("after") ? "noindex, follow" : undefined };
   const empty = { entries: [] as Publication[], taxonomy: [] as Publication[],
     reactions: [] as Awaited<ReturnType<typeof interactions>>, cursor: null as DiscoveryCursor | null,
-    needsLocal: false, filter, opening: null as OpeningFlow | null, start: 0, about: null as FlowAbout | null,
+    needsLocal: false, localHints: false, filter, opening: null as OpeningFlow | null, start: 0, about: null as FlowAbout | null,
     seo: feedSeo, pinned: firstId ?? null };
   if (!session) return data(empty);
   const { supabase, viewer, headers } = session;
@@ -147,6 +147,8 @@ export async function loadFlow(request: Request, prepareOpening = false, context
       ],
     };
   }
-  return data({ ...rest, taxonomy: taxonomy.map(forClient), filter, needsLocal: false, about: described?.about ?? null, seo,
+  // A pinned Flow is server-rendered even for visitors with local history;
+  // their following pages still use that history (localHints).
+  return data({ ...rest, taxonomy: taxonomy.map(forClient), filter, needsLocal: false, localHints: !!needsLocal, about: described?.about ?? null, seo,
     pinned: firstId ?? null }, { headers });
 }

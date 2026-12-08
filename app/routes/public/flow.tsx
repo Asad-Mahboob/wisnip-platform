@@ -65,7 +65,7 @@ function Feed({ loaderData }: Route.ComponentProps) {
     params.delete("after");
     if (next?.cursor) params.set("after", JSON.stringify(next.cursor));
     void (async () => {
-      const local = initial.needsLocal
+      const local = initial.needsLocal || initial.localHints
         ? await (hints.current ??= preview ? Promise.resolve(emptyHints) : flowHistory.hints())
         : emptyHints;
       const response = await fetch("/flow-page?" + params, {
