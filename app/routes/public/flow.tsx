@@ -1,6 +1,6 @@
 import { Skeleton } from "../../public/skeleton";
 import { emptyHints, type DiscoveryHints } from "../../public/flow-history.browser";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigation } from "react-router";
 import { Compass } from "lucide-react";
 import type { Route } from "./+types/flow";
@@ -16,6 +16,10 @@ export function loader({ request, context, params }: Route.LoaderArgs) {
 export const meta: Route.MetaFunction = ({ data }) => seoMeta(data?.seo);
 const loadPlayer = () => import("../../public/player");
 const Player = lazy(loadPlayer);
+// Start fetching the player (which in turn starts the visual runtime chunks)
+// as soon as the Flow route module loads, in parallel with the route's data,
+// instead of after the feed has rendered.
+if (typeof window !== "undefined") void loadPlayer().catch(() => {});
 
 function subjectFor(topic?: Publication) {
   return topic && "subject" in topic.metadata ? topic.metadata.subject : null;
@@ -118,6 +122,19 @@ function Feed({ loaderData }: Route.ComponentProps) {
   }, [entries.length]);
 
   const anchorIndex = entries.findIndex(entry => entry.id === (active ?? lastFocused));
+  // Startup priority: the visible Flow prepares alone. Its neighbours (for
+  // seamless scrolling) and its exploration start once its first frame is
+  // shown, so several productions never compete for the CPU, GPU and network
+  // during the initial load.
+  const [settled, setSettled] = useState<ReadonlySet<string>>(() => new Set());
+  const markSettled = useCallback((id: string, ready: boolean) => setSettled(previous => {
+    if (previous.has(id) === ready) return previous;
+    const next = new Set(previous);
+    if (ready) next.add(id);
+    else next.delete(id);
+    return next;
+  }), []);
+  const anchorReady = anchorIndex >= 0 && settled.has(entries[anchorIndex].id);
 
   const entryIds = entries.map(entry => entry.id).join(",");
   useEffect(() => {
@@ -301,7 +318,9 @@ function Feed({ loaderData }: Route.ComponentProps) {
             );
             const isExploring = exploring?.id === entry.id;
             const isActive = active === entry.id;
-            const mounted = anchorIndex >= 0 && Math.abs(index - anchorIndex) <= 1;
+            const mounted = anchorIndex >= 0 && Math.abs(index - anchorIndex) <= 1 &&
+              (index === anchorIndex || anchorReady || settled.has(entry.id));
+            const explorationReady = settled.has(entry.id) || !summary?.revisionId;
             return (
               <article className="wp-flow-row" key={entry.id}>
                 <header className="wp-flow-book-header">
@@ -333,6 +352,7 @@ function Feed({ loaderData }: Route.ComponentProps) {
                             first.opening.revision === summary.revisionId ? first.opening.snapshot : undefined}
                           start={entry === entries[0] ? first?.start ?? 0 : 0}
                           mode="flow"
+                          onPreparedChange={ready => markSettled(entry.id, ready)}
                           active={isActive && !changingFeed && !exploring && desktopExploring !== entry.id}
                         />
                       </Suspense>
@@ -347,11 +367,11 @@ function Feed({ loaderData }: Route.ComponentProps) {
                       tabIndex={0}
                     >
                       {desktop &&
-                        (mounted || !associatedExploration ? (
+                        ((mounted && explorationReady) || !associatedExploration ? (
                           <div inert={!isActive && !!associatedExploration}>
                             {exploration(entry, isActive && !changingFeed)}
                           </div>
-                        ) : null)}
+                        ) : mounted ? <Skeleton variant="exploration" label="Loading exploration"/> : null)}
                     </div>
                   </div>
                 </div>

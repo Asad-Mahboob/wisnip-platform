@@ -46,6 +46,7 @@ let displayScale = 1;
 let governorFactor = 1;
 type GovernedEntry = { renderer: THREE.WebGLRenderer; apply: () => void; detachedAt: number | null; connected: boolean };
 const governedRenderers = new Set<GovernedEntry>();
+const disposedRenderers = new WeakSet<THREE.WebGLRenderer>();
 
 function computeGovernorFactor(): number {
   const display = Math.min(1, Math.max(0.25, displayScale * (window.devicePixelRatio || 1)));
@@ -102,6 +103,7 @@ class GovernedWebGLRenderer extends THREE.WebGLRenderer {
     };
     this.dispose = () => {
       governedRenderers.delete(entry);
+      disposedRenderers.add(this);
       dispose.call(this);
       // Release the GPU context immediately when the canvas is gone, rather
       // than waiting for garbage collection.
@@ -112,6 +114,33 @@ class GovernedWebGLRenderer extends THREE.WebGLRenderer {
     };
     governedRenderers.add(entry);
     entry.apply();
+
+    // Non-blocking first compilation. three.js compiles a scene's shaders on
+    // the first render() and then blocks on LINK_STATUS until the GPU is done;
+    // full-screen ray-marching shaders can take hundreds of milliseconds, and
+    // on mobile the sandbox usually shares the page's main thread. Where the
+    // GPU supports parallel compilation, the first on-screen render compiles
+    // asynchronously and draws the latest frame as soon as it is ready.
+    // Output is identical; without the extension behaviour is unchanged.
+    if (this.extensions.has("KHR_parallel_shader_compile")) {
+      const render = this.render;
+      let state: "initial" | "compiling" | "ready" = "initial";
+      let latest: [THREE.Object3D, THREE.Camera] | null = null;
+      this.render = (scene: THREE.Object3D, camera: THREE.Camera) => {
+        if (state === "ready" || this.getRenderTarget() !== null) {
+          render.call(this, scene, camera);
+          return;
+        }
+        latest = [scene, camera];
+        if (state === "compiling") return;
+        state = "compiling";
+        this.compileAsync(scene, camera).catch(() => undefined).then(() => {
+          state = "ready";
+          if (latest && !disposedRenderers.has(this)) render.call(this, ...latest);
+          latest = null;
+        });
+      };
+    }
   }
 }
 

@@ -16,7 +16,8 @@ export function SubjectAvatar({ subject, all = false }: { subject?: Publication;
   const colour = avatar?.match(/(?:fill|stroke|stop-color)="(#[\da-f]{6}|#[\da-f]{3})"/i)?.[1];
   const style = colour ? { "--wp-subject-colour": colour } as CSSProperties : undefined;
   return <span className="wp-flow-avatar" aria-hidden="true" style={style}>
-    {avatar ? <img src={"data:image/svg+xml," + encodeURIComponent(avatar)} alt=""/>
+    {avatar ? <img src={"data:image/svg+xml," + encodeURIComponent(avatar)} alt="" width={44} height={44}
+      loading="lazy" decoding="async"/>
       : all ? <Grid2X2 size={18} strokeWidth={1.75}/> : <Shapes size={18} strokeWidth={1.75}/>}
   </span>;
 }

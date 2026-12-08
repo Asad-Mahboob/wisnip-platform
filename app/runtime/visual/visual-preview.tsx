@@ -120,6 +120,8 @@ type VisualPreviewProps = {
   inheritTheme?: boolean;
   selectedVisual?: string;
   onSelectVisual?: (id: string) => void;
+  /** Public players show their own skeleton; hide the technical status text. */
+  quietStatus?: boolean;
 };
 
 export function VisualPreview(props: VisualPreviewProps) {
@@ -768,7 +770,7 @@ export function VisualPreview(props: VisualPreviewProps) {
         </div>
       )}
 
-      {!ready && !error && (
+      {!ready && !error && !props.quietStatus && (
         <div
           className={"absolute inset-0 flex items-center justify-center text-sm " +
             (inheritTheme ? "bg-transparent text-inherit" : "bg-black/80 text-white/60")}

@@ -18,6 +18,9 @@ import { playbackResources } from "./playback-resources";
 import { playbackDiagnostic, playbackError } from "./playback-diagnostics";
 
 const loadVisualPreview = () => import("../runtime/visual/visual-preview");
+// Fetch the visual runtime module with the player instead of after the
+// production has been fetched and validated (removes a request waterfall).
+if (typeof window !== "undefined") void loadVisualPreview().catch(() => {});
 const PrerenderedVideo = lazy(() => import("../studio/prerendered-video")
   .then(module => ({ default: module.PrerenderedVideo }))
   .catch(error => {
@@ -532,7 +535,7 @@ export default function Player({ entry, revision, active, playbackEnabled = true
       <VisualPreview runtime={runtime} resources={runtime.getPreparedResources() ?? undefined}
         onFrameRendered={frame => { acknowledgedFrame.current = frame; }}
         resolveAssetUrl={signedAsset} onReady={value => { setFirstFrame(value); playbackDiagnostic(value ? "visual-first-frame" : "visual-waiting", { mode, entry }); }}
-        canRender={value => sceneWindow.current?.canRender(value) ?? true} fitWidth={fitExploration} inheritTheme={inheritTheme} cachePublicAssets={!preview} publicInteractions={!background} onResourceMessage={message} suspendRendering={!active || hidden || blocked || videoActive}/>
+        canRender={value => sceneWindow.current?.canRender(value) ?? true} fitWidth={fitExploration} quietStatus inheritTheme={inheritTheme} cachePublicAssets={!preview} publicInteractions={!background} onResourceMessage={message} suspendRendering={!active || hidden || blocked || videoActive}/>
     </div>}
     {runtime && productionData && !fitExploration && snapshot?.scene?.scene.prerender?.mode === "video" &&
       <div className={reveal ? undefined : "invisible"}>
