@@ -14,6 +14,10 @@ export function contentHref(entry: Publication, seconds = 0) {
   if (entry.kind === "flow") query.set("entry", entry.id);
   if (entry.kind === "journey-item") query.set("episode", entry.id);
   if (seconds > 0) query.set("t", String(seconds));
-  const path = entry.kind === "flow" ? "/flow" : "/journeys/" + (entry.parentId ?? entry.id);
+  // Flows and Journeys link to their readable canonical URLs. Episodes keep
+  // the parent identifier, which the Journey route also accepts.
+  if (entry.kind === "flow") query.delete("entry");
+  const path = entry.kind === "flow" ? "/flow/" + entry.slug
+    : entry.kind === "journey" ? "/journeys/" + entry.slug : "/journeys/" + (entry.parentId ?? entry.id);
   return path + (query.size ? "?" + query : "") + (entry.kind === "journey-item" ? "#watch" : "");
 }

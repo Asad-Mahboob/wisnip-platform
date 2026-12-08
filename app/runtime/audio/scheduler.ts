@@ -16,8 +16,12 @@ export type AudioSchedulerMetrics = {
   scheduledNodes: number;
   missingBuffers: number;
   resynchronizations: number;
+  /** Smooth visual-clock corrections applied instead of restarting audio. */
+  clockCorrections: number;
   driftMs: number;
   playing: boolean;
+  /** True while the audio clock has stopped advancing (device output stall). */
+  stalled: boolean;
 };
 
 export class AudioScheduler {
@@ -34,9 +38,24 @@ export class AudioScheduler {
 
   private readonly fps: number;
 
-  private readonly lookAhead = 0.25;
+  // Scheduling further ahead keeps clip starts sample-accurate when slow
+  // visual rendering delays the next clock tick.
+  private readonly lookAhead = 0.5;
 
-  private readonly driftTolerance = 0.05;
+  // Audio is authoritative during audible playback. Small differences between
+  // the production clock (performance.now) and AudioContext.currentTime are
+  // normal: the audio clock advances in hardware-buffer sized steps and can
+  // stall briefly while an Android output stream starts. Those differences are
+  // absorbed by slewing the production clock instead of restarting nodes.
+  private readonly deadband = 0.012;
+
+  // Seeks, pauses and rate changes reset the scheduler explicitly. A drift
+  // beyond this limit without such a reset means audio and production
+  // genuinely diverged (for example after a long device stall), and only then
+  // are audio nodes rebuilt.
+  private readonly discontinuity = 1;
+
+  private readonly stallThreshold = 0.75;
 
   private anchorAudioTime = 0;
   private anchorProductionTime = 0;
@@ -51,6 +70,11 @@ export class AudioScheduler {
   private resynchronizations = 0;
 
   private driftMs = 0;
+  private clockCorrections = 0;
+  private lastAudioTime = -1;
+  private clockAtAudioAdvance = 0;
+  private lastClockTime = 0;
+  private stalled = false;
 
   constructor(mixer: AudioMixer<BaseAudioContext>, timeline: ScheduledAudio[], fps: number) {
     this.mixer = mixer;
@@ -276,10 +300,21 @@ export class AudioScheduler {
 
     this.driftMs = 0;
     this.resynchronizations++;
+    this.lastAudioTime = this.context.currentTime;
+    this.clockAtAudioAdvance = snapshot.time;
+    this.lastClockTime = snapshot.time;
+    this.stalled = false;
   }
 
-  update(snapshot: ClockSnapshot): void {
-    if (this.disposed) return;
+  /**
+   * Advances audio scheduling for a production clock snapshot.
+   *
+   * Returns a correction, in production seconds, that the caller should apply
+   * to the production clock so visuals follow the audible narration. The value
+   * is zero when no correction is needed.
+   */
+  update(snapshot: ClockSnapshot): number {
+    if (this.disposed) return 0;
 
     if (snapshot.status !== "playing" || this.context.state !== "running") {
       if (this.playing) {
@@ -289,22 +324,39 @@ export class AudioScheduler {
       this.playing = false;
       this.driftMs = 0;
 
-      return;
+      return 0;
     }
 
-    const drift = this.playing
-      ? snapshot.time - this.expectedProductionTime()
-      : 0;
+    let correction = 0;
 
-    this.driftMs = drift * 1000;
-
-    const needsSync =
-      !this.playing ||
-      snapshot.playbackRate !== this.playbackRate ||
-      Math.abs(drift) > this.driftTolerance;
-
-    if (needsSync) {
+    if (!this.playing || snapshot.playbackRate !== this.playbackRate) {
       this.synchronize(snapshot);
+    } else {
+      const audioTime = this.context.currentTime;
+      if (audioTime > this.lastAudioTime) {
+        this.lastAudioTime = audioTime;
+        this.clockAtAudioAdvance = snapshot.time;
+        this.stalled = false;
+      } else if (snapshot.time - this.clockAtAudioAdvance > this.stallThreshold * this.playbackRate) {
+        // The output device stopped consuming audio. Let visuals continue
+        // rather than freezing the production behind a stalled device.
+        this.stalled = true;
+      }
+
+      const drift = snapshot.time - this.expectedProductionTime();
+      this.driftMs = drift * 1000;
+      const advance = Math.max(0, snapshot.time - this.lastClockTime);
+      this.lastClockTime = snapshot.time;
+
+      if (Math.abs(drift) > this.discontinuity * this.playbackRate) {
+        if (!this.stalled) this.synchronize(snapshot);
+      } else if (!this.stalled && Math.abs(drift) > this.deadband) {
+        // Converge gradually and never move the production clock backwards:
+        // each correction is bounded by half of this tick's advance.
+        const limit = Math.max(0.001, advance * 0.5);
+        correction = -Math.sign(drift) * Math.min(Math.abs(drift) * 0.5, limit);
+        this.clockCorrections++;
+      }
     }
 
     const time = this.expectedProductionTime();
@@ -320,6 +372,8 @@ export class AudioScheduler {
     for (const entry of upcoming) {
       this.schedule(entry, time);
     }
+
+    return correction;
   }
 
   reset(): void {
@@ -341,9 +395,13 @@ export class AudioScheduler {
 
       resynchronizations: this.resynchronizations,
 
+      clockCorrections: this.clockCorrections,
+
       driftMs: this.driftMs,
 
       playing: this.playing,
+
+      stalled: this.stalled,
     };
   }
 

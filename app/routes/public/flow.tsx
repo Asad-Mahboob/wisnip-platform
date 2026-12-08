@@ -1,17 +1,25 @@
 import { Skeleton } from "../../public/skeleton";
 import { emptyHints, type DiscoveryHints } from "../../public/flow-history.browser";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigation } from "react-router";
 import { Compass } from "lucide-react";
 import type { Route } from "./+types/flow";
-import { loadFlow } from "../../public/flow.server";
+import { loadFlow, type FlowAbout } from "../../public/flow.server";
 import type { Publication } from "../../catalogue/published.server";
 import { Empty, Social, SubjectAvatar } from "../../public/ui";
 import { Modal, usePlatform } from "./layout";
+import { seoMeta } from "../../public/seo";
 
-export function loader({ request, context }: Route.LoaderArgs) { return loadFlow(request, true, context); }
+export function loader({ request, context, params }: Route.LoaderArgs) {
+  return loadFlow(request, true, context, undefined, (params as { slug?: string }).slug);
+}
+export const meta: Route.MetaFunction = ({ data }) => seoMeta(data?.seo);
 const loadPlayer = () => import("../../public/player");
 const Player = lazy(loadPlayer);
+// Start fetching the player (which in turn starts the visual runtime chunks)
+// as soon as the Flow route module loads, in parallel with the route's data,
+// instead of after the feed has rendered.
+if (typeof window !== "undefined") void loadPlayer().catch(() => {});
 
 function subjectFor(topic?: Publication) {
   return topic && "subject" in topic.metadata ? topic.metadata.subject : null;
@@ -22,7 +30,7 @@ export default function Flow(props: Route.ComponentProps) {
   const { subject, topic, query } = props.loaderData.filter;
   const { user } = usePlatform();
   const search = new URLSearchParams(location.search);
-  return <Feed key={JSON.stringify([user?.id, subject, topic, query, search.get("entry"), search.get("t")])} {...props}/>;
+  return <Feed key={JSON.stringify([user?.id, subject, topic, query, props.loaderData.pinned, search.get("t")])} {...props}/>;
 }
 
 function Feed({ loaderData }: Route.ComponentProps) {
@@ -49,7 +57,7 @@ function Feed({ loaderData }: Route.ComponentProps) {
   const first = pages[0];
   const entries = pages.flatMap(page => page.entries);
   const reactions = pages.flatMap(page => page.reactions);
-  const { taxonomy, filter } = initial;
+  const { taxonomy, filter, about } = initial;
 
   function loadNext() {
     if (request.current || (next && !next.cursor)) return;
@@ -61,7 +69,7 @@ function Feed({ loaderData }: Route.ComponentProps) {
     params.delete("after");
     if (next?.cursor) params.set("after", JSON.stringify(next.cursor));
     void (async () => {
-      const local = initial.needsLocal
+      const local = initial.needsLocal || initial.localHints
         ? await (hints.current ??= preview ? Promise.resolve(emptyHints) : flowHistory.hints())
         : emptyHints;
       const response = await fetch("/flow-page?" + params, {
@@ -114,6 +122,19 @@ function Feed({ loaderData }: Route.ComponentProps) {
   }, [entries.length]);
 
   const anchorIndex = entries.findIndex(entry => entry.id === (active ?? lastFocused));
+  // Startup priority: the visible Flow prepares alone. Its neighbours (for
+  // seamless scrolling) and its exploration start once its first frame is
+  // shown, so several productions never compete for the CPU, GPU and network
+  // during the initial load.
+  const [settled, setSettled] = useState<ReadonlySet<string>>(() => new Set());
+  const markSettled = useCallback((id: string, ready: boolean) => setSettled(previous => {
+    if (previous.has(id) === ready) return previous;
+    const next = new Set(previous);
+    if (ready) next.add(id);
+    else next.delete(id);
+    return next;
+  }), []);
+  const anchorReady = anchorIndex >= 0 && settled.has(entries[anchorIndex].id);
 
   const entryIds = entries.map(entry => entry.id).join(",");
   useEffect(() => {
@@ -297,7 +318,9 @@ function Feed({ loaderData }: Route.ComponentProps) {
             );
             const isExploring = exploring?.id === entry.id;
             const isActive = active === entry.id;
-            const mounted = anchorIndex >= 0 && Math.abs(index - anchorIndex) <= 1;
+            const mounted = anchorIndex >= 0 && Math.abs(index - anchorIndex) <= 1 &&
+              (index === anchorIndex || anchorReady || settled.has(entry.id));
+            const explorationReady = settled.has(entry.id) || !summary?.revisionId;
             return (
               <article className="wp-flow-row" key={entry.id}>
                 <header className="wp-flow-book-header">
@@ -329,6 +352,7 @@ function Feed({ loaderData }: Route.ComponentProps) {
                             first.opening.revision === summary.revisionId ? first.opening.snapshot : undefined}
                           start={entry === entries[0] ? first?.start ?? 0 : 0}
                           mode="flow"
+                          onPreparedChange={ready => markSettled(entry.id, ready)}
                           active={isActive && !changingFeed && !exploring && desktopExploring !== entry.id}
                         />
                       </Suspense>
@@ -343,21 +367,21 @@ function Feed({ loaderData }: Route.ComponentProps) {
                       tabIndex={0}
                     >
                       {desktop &&
-                        (mounted || !associatedExploration ? (
+                        ((mounted && explorationReady) || !associatedExploration ? (
                           <div inert={!isActive && !!associatedExploration}>
                             {exploration(entry, isActive && !changingFeed)}
                           </div>
-                        ) : null)}
+                        ) : mounted ? <Skeleton variant="exploration" label="Loading exploration"/> : null)}
                     </div>
                   </div>
                 </div>
                 <footer className="wp-flow-caption">
-                  <h2>{entry.metadata.title}</h2>
+                  <h2><Link className="wp-flow-title-link" to={"/flow/" + entry.slug}>{entry.metadata.title}</Link></h2>
                   <div className="wp-flow-actions">
                     <Social
                       id={entry.id}
                       reactions={reactions}
-                      url={"/flow?entry=" + entry.id}
+                      url={"/flow/" + entry.slug}
                       discussion={"/clusters?content=" + entry.id}
                     />
                     {associatedExploration && (
@@ -371,6 +395,7 @@ function Feed({ loaderData }: Route.ComponentProps) {
                     )}
                   </div>
                 </footer>
+                {about?.id === entry.id && <FlowNotes about={about}/>}
                 {!desktop && (isExploring || mounted && lastExploration === entry.id) && (
                   <Modal
                     title={entry.metadata.title}
@@ -398,4 +423,32 @@ function Feed({ loaderData }: Route.ComponentProps) {
       </div>
     </section>
   );
+}
+
+/**
+ * Text equivalent of the narrated Summary and the explorable model, rendered
+ * on the server so the explanation is accessible without audio or WebGL and
+ * discoverable by search engines. It is collapsed by default to keep the
+ * content-first layout.
+ */
+function FlowNotes({ about }: { about: FlowAbout }) {
+  if (!about.transcript.length && !about.notes.length && !about.concepts.length) return null;
+  return <details className="wp-flow-notes">
+    <summary>Transcript and key ideas</summary>
+    <div className="wp-flow-notes-body">
+      {about.transcript.length > 0 && <section aria-label="Narration transcript">
+        <h3>Narration</h3>
+        {about.transcript.map((line, index) => <p key={index}>{line}</p>)}
+      </section>}
+      {about.notes.length > 0 && <section aria-label="Exploration notes">
+        <h3>Explore further</h3>
+        <ul>{about.notes.map((line, index) => <li key={index}>{line}</li>)}</ul>
+      </section>}
+      {about.concepts.length > 0 && <nav aria-label="Key concepts">
+        <h3>Key concepts</h3>
+        <ul className="wp-concept-links">{about.concepts.map(concept =>
+          <li key={concept.slug}><Link to={"/library/" + concept.slug}>{concept.title}</Link></li>)}</ul>
+      </nav>}
+    </div>
+  </details>;
 }

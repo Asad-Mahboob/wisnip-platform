@@ -1,20 +1,30 @@
 import { editionPreview } from "../public/preview.server";
 import { lazy, Suspense } from "react";
 import { Await, data, Link } from "react-router";
-import { catalogue, publicSession } from "../public/data.server";
+import { catalogue, catalogueByIds, forClient, publicSession } from "../public/data.server";
+import { siteOrigin, websiteJsonLd } from "../public/seo.server";
+import { seoMeta } from "../public/seo";
 import { loadTaxonomy } from "../public/flow.server";
 import { artwork } from "../public/links";
-import { Cards, Empty, type PlaybackProgress } from "../public/ui";
+import { Cards, Empty, LibraryLink, type PlaybackProgress } from "../public/ui";
 import { usePlatform } from "./public/layout";
 import { CardsSkeleton } from "../public/skeleton";
 import type { Publication } from "../catalogue/published.server";
 import type { Route } from "./+types/home";
 
 const Player = lazy(() => import("../public/player"));
+const homeDescription = "Wisnip explains science and mathematics through narrated interactive Flows, guided Journeys and a Library of explorable concepts.";
+
+export const meta: Route.MetaFunction = ({ data }) => seoMeta(data?.seo);
+
 export async function loader({ request, context }: Route.LoaderArgs) {
   const session = await publicSession(request, context);
+  const origin = siteOrigin(request);
+  const seo = { title: "Wisnip", description: homeDescription, url: origin + "/",
+    jsonLd: [websiteJsonLd(origin, homeDescription)] };
   if (!session)
     return {
+      seo,
       journeys: [],
       flows: [],
       library: [],
@@ -29,12 +39,13 @@ export async function loader({ request, context }: Route.LoaderArgs) {
     limit: 4,
     latest: true,
   }).then((entries) =>
-    entries.flatMap(({ id, metadata }) => {
+    entries.flatMap(({ id, slug, metadata }) => {
       if (!("definition" in metadata)) return [];
       const description = metadata.description || metadata.definition;
       return [
         {
           id,
+          slug,
           title: metadata.title,
           type: metadata.entryType,
           description:
@@ -64,17 +75,18 @@ export async function loader({ request, context }: Route.LoaderArgs) {
   const edition = draft
     ? (await editionPreview(request, draft)).metadata
     : editions[0]?.metadata;
+  const watchingIds = [...new Set((history?.data ?? []).map((row) => row.entry_id))];
   const [watching, featured] = await Promise.all([
-    Promise.all(
-      [...new Set((history?.data ?? []).map((row) => row.entry_id))].map(
-        (entry) => catalogue(supabase, ["flow", "journey-item"], { entry }),
-      ),
-    ),
+    // One batched read instead of one catalogue call per history row.
+    catalogueByIds(supabase, watchingIds, ["flow", "journey-item"]).then((rows) => {
+      const byId = new Map(rows.map((row) => [row.id, row]));
+      return watchingIds.flatMap((id) => byId.get(id) ?? []);
+    }),
     edition && "journey" in edition
       ? catalogue(supabase, ["journey"], { entry: edition.journey })
       : [],
   ]);
-  const watched = watching.flat();
+  const watched = watching;
   const taxonomy = flows.then(async (featuredFlows) => {
     const ids = new Set(
       [...featuredFlows, ...watched].flatMap(({ metadata }) =>
@@ -102,10 +114,11 @@ export async function loader({ request, context }: Route.LoaderArgs) {
   }
   return data(
     {
-      journeys,
+      seo,
+      journeys: journeys.map(forClient),
       flows,
       library,
-      watching: watched,
+      watching: watched.map(forClient),
       featured: featured[0] ?? journeys[0] ?? null,
       taxonomy,
       progress,
@@ -239,12 +252,10 @@ export default function Home({ loaderData }: Route.ComponentProps) {
                   <ul className="wp-home-library-grid">
                     {items.map((entry) => (
                       <li key={entry.id}>
-                        <button
-                          type="button"
+                        <LibraryLink
                           className="wp-home-library-card"
-                          onClick={() =>
-                            open({ type: "library", id: entry.id })
-                          }
+                          id={entry.id}
+                          slug={entry.slug}
                         >
                           <span className="wp-home-library-type">
                             {entry.type}
@@ -256,7 +267,7 @@ export default function Home({ loaderData }: Route.ComponentProps) {
                           <span className="wp-home-library-description">
                             {entry.description}
                           </span>
-                        </button>
+                        </LibraryLink>
                       </li>
                     ))}
                   </ul>

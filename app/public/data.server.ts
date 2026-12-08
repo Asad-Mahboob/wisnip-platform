@@ -80,3 +80,19 @@ export async function interactions(db: PublicDb, ids: string[]) {
   if (error) throw new Error(error.message);
   return rows as { target: string; action: "like" | "save" }[];
 }
+
+const noDependencies = Object.freeze({ catalogue: [], productions: [], resources: [] }) as unknown as Publication["dependencies"];
+
+/**
+ * Publication dependency lists are used only for server-side authorization.
+ * Removing them from loader payloads keeps HTML and navigation data small.
+ */
+export function forClient<T extends Publication>(publication: T): T {
+  return { ...publication, dependencies: noDependencies };
+}
+
+/** Taxonomy for filter controls: titles only, without inline avatar artwork (~1 KB each). */
+export function taxonomyLabel<T extends Publication>(publication: T): T {
+  const { avatar: _avatar, ...metadata } = publication.metadata as T["metadata"] & { avatar?: string };
+  return { ...forClient(publication), metadata: metadata as T["metadata"] };
+}

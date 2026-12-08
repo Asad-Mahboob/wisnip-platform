@@ -12,6 +12,19 @@ export default function LibraryDetail({ id, close }: { id: string; close: () => 
   const current = history.at(-1)!;
   const [cache, setCache] = useState(() => new Map<string, LibraryEntry>());
   const [failed, setFailed] = useState<string>();
+  // Supporting sections appear only after the production has rendered and its
+  // authored height has settled, so they are never pushed down (CLS).
+  const [settled, setSettled] = useState<string>();
+  const [productionReady, setProductionReady] = useState(false);
+  useEffect(() => {
+    setSettled(undefined);
+    setProductionReady(false);
+  }, [current]);
+  useEffect(() => {
+    if (!productionReady) return;
+    const timer = setTimeout(() => setSettled(current), 350);
+    return () => clearTimeout(timer);
+  }, [productionReady, current]);
   const title = useRef<HTMLHeadingElement>(null);
   const entry = cache.get(current);
   const open = useCallback((next: string) => setHistory(previous => {
@@ -47,19 +60,23 @@ export default function LibraryDetail({ id, close }: { id: string; close: () => 
   const appearances = entry?.connections?.filter(item => item.kind === "flow" || item.kind === "journey") ?? [];
 
   return <article className="wp-library-detail">
-    {history.length > 1 && <button type="button" className="wp-library-back" onClick={() => setHistory(previous => previous.slice(0, -1))}>← Back</button>}
+    <div className="wp-library-detail-bar">
+      {history.length > 1 && <button type="button" className="wp-library-back" onClick={() => setHistory(previous => previous.slice(0, -1))}>← Back</button>}
+      {entry && <Link className="wp-library-permalink" to={"/library/" + entry.slug} onClick={close}>Open as page</Link>}
+    </div>
     {metadata ? <>
       <h3 className="sr-only" ref={title} tabIndex={-1}>{metadata.title}</h3>
       {revision
-        ? <Player key={current + "-" + revision} entry={current} revision={revision} active mode="exploration" fitExploration inheritTheme onLibrary={open}/>
+        ? <Player key={current + "-" + revision} entry={current} revision={revision} active mode="exploration" fitExploration inheritTheme onLibrary={open}
+          onPreparedChange={setProductionReady}/>
         : <p role="status">The Library production is unavailable.</p>}
-      {related.length > 0 && <section className="wp-library-connections">
+      {(settled === current || !revision) && related.length > 0 && <section className="wp-library-connections">
         <h4>Related entries</h4>
         <ul>{related.map(item => <li key={item.id}>
           <button type="button" onClick={() => open(item.id)}>{item.title}</button>
         </li>)}</ul>
       </section>}
-      {appearances.length > 0 && <section className="wp-library-connections">
+      {(settled === current || !revision) && appearances.length > 0 && <section className="wp-library-connections">
         <h4>Appears in</h4>
         <ul>{appearances.map(item => <li key={item.id}>
           <Link to={(item.kind === "flow" ? "/flow?entry=" : "/journeys/") + item.id} onClick={close}>
@@ -68,6 +85,6 @@ export default function LibraryDetail({ id, close }: { id: string; close: () => 
         </li>)}</ul>
       </section>}
     </> : failed === current ? <p role="alert">This Library entry is unavailable.</p>
-      : <Skeleton variant="text" label="Loading Library entry"/>}
+      : <div className="wp-player wp-player-exploration"><Skeleton variant="exploration" label="Loading Library entry"/></div>}
   </article>;
 }

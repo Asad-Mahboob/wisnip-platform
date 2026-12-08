@@ -2,7 +2,8 @@ import { data, Form, Link, useFetcher } from "react-router";
 import { ArrowLeft, ExternalLink, LogOut, Monitor, Moon, Sun } from "lucide-react";
 import { privatePage, publicSession } from "../../public/data.server";
 import { Heading } from "../../public/ui";
-import { usePlatform } from "./layout";
+import { usePlatform, useSignOut } from "./layout";
+import { privateSeo, seoMeta } from "../../public/seo";
 import type { Route } from "./+types/settings";
 
 export async function loader({ request, context }: Route.LoaderArgs) {
@@ -40,7 +41,7 @@ export default function Settings({ loaderData }: Route.ComponentProps) {
       </div>
       <div className="wp-setting-row">
         <div><h3>Sign out</h3><p>End your session on this device.</p></div>
-        <Form method="post" action="/auth/logout"><button type="submit"><LogOut size={16} aria-hidden="true"/> Sign out</button></Form>
+        <SignOutButton/>
       </div>
     </section>
     <section className="wp-settings-section" aria-labelledby="appearance-heading">
@@ -81,3 +82,14 @@ export default function Settings({ loaderData }: Route.ComponentProps) {
     </section>
   </section>;
 }
+
+function SignOutButton() {
+  const signOut = useSignOut();
+  // Without JavaScript the form still signs out directly.
+  return <Form method="post" action="/auth/logout" onSubmit={event => { event.preventDefault(); signOut(); }}>
+    <button type="submit"><LogOut size={16} aria-hidden="true"/> Sign out</button>
+  </Form>;
+}
+
+// Account pages are never indexed.
+export const meta: Route.MetaFunction = () => seoMeta(privateSeo("Settings"));

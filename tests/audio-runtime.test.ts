@@ -598,14 +598,29 @@ describe("Audio scheduler", () => {
     expect(sources[1].playbackRate.value).toBe(2);
   });
 
-  it("corrects significant clock drift", () => {
+  it("follows the audio clock for moderate drift instead of restarting audio", () => {
     const { scheduler, context, sources } = createSchedulerTest();
 
     scheduler.update(createClock(1));
 
     context.currentTime = 0.1;
 
-    scheduler.update(createClock(2));
+    const correction = scheduler.update(createClock(1.9));
+
+    expect(sources).toHaveLength(1);
+    expect(correction).toBeLessThan(0);
+    expect(scheduler.getMetrics().resynchronizations).toBe(1);
+    expect(scheduler.getMetrics().clockCorrections).toBe(1);
+  });
+
+  it("rebuilds audio only for a genuine discontinuity", () => {
+    const { scheduler, context, sources } = createSchedulerTest();
+
+    scheduler.update(createClock(1));
+
+    context.currentTime = 0.1;
+
+    scheduler.update(createClock(2.5));
 
     expect(sources).toHaveLength(2);
 

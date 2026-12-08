@@ -116,7 +116,8 @@ export class AudioRuntime {
           }
           if (this.buffering || !this.outputEnabled) return;
         }
-        this.scheduler.update(snapshot.clock);
+        const correction = this.scheduler.update(snapshot.clock);
+        if (correction) this.runtime.clock.correct(correction);
       } catch (error) {
         this.scheduler.reset();
 
@@ -275,6 +276,7 @@ export class AudioRuntime {
 
   private syncOutput(): void {
     if (!this.outputEnabled) this.scheduler.reset();
+    this.mixer.setOutputConnected(this.outputEnabled);
     if (!this.prepared) return;
     const clock = this.runtime.clock.getSnapshot();
     if (this.onBuffering) this.refreshWindow(clock.time, clock.playbackRate);

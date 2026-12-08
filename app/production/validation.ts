@@ -25,6 +25,8 @@ const codeModule = z.strictObject({
   language: z.enum(["javascript", "typescript", "jsx", "tsx"]),
 
   source: z.string().min(1),
+
+  compiled: z.strictObject({ hash: z.string().max(64), code: z.string() }).optional(),
 });
 
 const resourceReference = z.strictObject({

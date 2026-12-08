@@ -1,4 +1,5 @@
 import logo from "../../public/wisnip-logo.webp";
+import interLatin from "@fontsource-variable/inter/files/inter-latin-wght-normal.woff2?url";
 import { PublicPageSkeleton, Skeleton } from "../../public/skeleton";
 import { editionPreview } from "../../public/preview.server";
 import {
@@ -7,6 +8,7 @@ import {
   NavLink,
   Outlet,
   useLocation,
+  useNavigate,
   useNavigation,
   useRouteError,
 } from "react-router";
@@ -16,6 +18,7 @@ import {
   Clapperboard,
   House,
   LibraryBig,
+  LogOut,
   MessagesSquare,
   Search,
   Settings,
@@ -28,6 +31,9 @@ import {
   useContext,
   useEffect,
   useId,
+  memo,
+  useCallback,
+  useDeferredValue,
   useMemo,
   useRef,
   useState,
@@ -43,18 +49,30 @@ import "@fontsource-variable/inter";
 import "../../public/platform.css";
 
 import { BrowserFlowHistory } from "../../public/flow-history.browser";
+import { interactionStore, type InteractionAction } from "../../public/interactions";
 
 const LibraryDetail = lazy(() => import("../../public/library-detail"));
 
 export function links() {
-  return [{ rel: "icon", type: "image/webp", href: logo }];
+  return [
+    { rel: "icon", type: "image/webp", href: logo },
+    // The Latin subset covers almost all content; preloading it lets text
+    // render in the final face without a late swap that re-wraps lines.
+    { rel: "preload", href: interLatin, as: "font", type: "font/woff2", crossOrigin: "anonymous" },
+  ];
 }
 export function meta() {
   return [{ title: "Wisnip" }];
 }
 export function headers({ loaderHeaders }: { loaderHeaders: Headers }) {
   const headers = new Headers(loaderHeaders);
-  headers.set("Cache-Control", "private, no-store");
+  // Signed-in pages are personal and never stored. Anonymous pages are still
+  // never shared-cached, but may be kept by the browser and revalidated, which
+  // makes them eligible for the back/forward cache on mobile.
+  const anonymous = headers.get("X-Wisnip-Viewer") === "anonymous";
+  headers.delete("X-Wisnip-Viewer");
+  headers.set("Cache-Control", anonymous ? "private, no-cache" : "private, no-store");
+  headers.append("Vary", "Cookie");
   return headers;
 }
 
@@ -92,6 +110,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
     })),
   ]);
   const { user, profile } = viewer;
+  if (!user && !session.headers.has("Set-Cookie")) session.headers.set("X-Wisnip-Viewer", "anonymous");
   return data(
     {
       edition,
@@ -131,8 +150,10 @@ export function shouldRevalidate({
   return defaultShouldRevalidate;
 }
 
+export type AuthIntent = { action: InteractionAction; target: string };
 type Overlay =
-  | { type: "auth"; reason: string }
+  | { type: "auth"; reason: string; intent?: AuthIntent; error?: string }
+  | { type: "sign-out" }
   | { type: "library"; id: string }
   | { type: "panel"; title: string; body: ReactNode };
 type Platform = {
@@ -149,6 +170,7 @@ type Platform = {
   preview: boolean;
   blocked: boolean;
   open: (value: Overlay) => void;
+  signOut: () => void;
   muted: boolean;
   setMuted: (value: boolean) => void;
 };
@@ -236,6 +258,99 @@ export function Modal({
   );
 }
 
+function GoogleMark() {
+  return (
+    <svg aria-hidden="true" width="18" height="18" viewBox="0 0 48 48">
+      <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
+      <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
+      <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>
+      <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
+    </svg>
+  );
+}
+
+const authIntentKey = "wisnip-auth-intent";
+
+/** Starts Google OAuth directly from the modal (no intermediate page). */
+function AuthDialog({ reason, error, intent, next, close }: {
+  reason: string; error?: string; intent?: AuthIntent; next: string; close: () => void;
+}) {
+  const [connecting, setConnecting] = useState(false);
+  useEffect(() => {
+    // Returning with the back button from Google restores this page from the
+    // back/forward cache; the button must not stay in its loading state.
+    const reset = () => setConnecting(false);
+    window.addEventListener("pageshow", reset);
+    return () => window.removeEventListener("pageshow", reset);
+  }, []);
+  return (
+    <form method="post" action="/auth/login" className="wp-auth-form" onSubmit={() => {
+      setConnecting(true);
+      try {
+        sessionStorage.setItem("wisnip-return-" + new URL(next, location.origin).pathname, String(window.scrollY));
+        if (intent) sessionStorage.setItem(authIntentKey, JSON.stringify(intent));
+        else sessionStorage.removeItem(authIntentKey);
+      } catch {
+        // The return still works without storage; only scroll and intent are lost.
+      }
+    }}>
+      <p className="wp-auth-reason">{reason}</p>
+      {error && <p className="wp-auth-error" role="alert">{error}</p>}
+      <input type="hidden" name="next" value={next} />
+      <div className="wp-dialog-actions">
+        <button type="submit" className="wp-google-button" disabled={connecting} aria-busy={connecting}>
+          {connecting ? <span className="wp-spinner" aria-hidden="true" /> : <GoogleMark />}
+          <span>{connecting ? "Connecting to Google…" : "Continue with Google"}</span>
+        </button>
+        <button type="button" onClick={close}>Keep browsing</button>
+      </div>
+    </form>
+  );
+}
+
+function SignOutDialog({ userId, close }: { userId: string; close: () => void }) {
+  const [state, setState] = useState<"idle" | "pending" | "error">("idle");
+  const location = useLocation();
+  async function signOut() {
+    setState("pending");
+    // Deliver likes and saves that are still syncing before the session ends.
+    await interactionStore.flushAll();
+    try {
+      const response = await fetch("/auth/logout", { method: "POST", headers: { Accept: "application/json" } });
+      if (!response.ok) throw new Error("Sign-out failed.");
+      interactionStore.clear(userId);
+      try {
+        for (const key of Object.keys(sessionStorage)) {
+          if (key.startsWith("wisnip-position-" + userId) || key === authIntentKey) sessionStorage.removeItem(key);
+        }
+      } catch {
+        // Storage may be unavailable.
+      }
+      // A full load discards every account-specific client cache.
+      const privatePage = /^\/(profile|settings)(\/|$)/.test(location.pathname);
+      window.location.replace(privatePage ? "/" : location.pathname + location.search);
+    } catch {
+      setState("error");
+    }
+  }
+  return (
+    <>
+      <p>You’ll stay on Wisnip and can keep exploring. Your saved items and history stay with your account.</p>
+      {state === "error" && <p className="wp-auth-error" role="alert">Sign-out didn’t complete. Check your connection and try again.</p>}
+      <div className="wp-dialog-actions">
+        <button type="button" className="wp-danger" onClick={() => void signOut()} disabled={state === "pending"} aria-busy={state === "pending"}>
+          {state === "pending" ? "Signing out…" : "Sign out"}
+        </button>
+        <button type="button" onClick={close} disabled={state === "pending"}>Cancel</button>
+      </div>
+    </>
+  );
+}
+
+export function useSignOut() {
+  return usePlatform().signOut;
+}
+
 function browserPreference(key: string, value?: string) {
   try {
     if (value !== undefined) localStorage.setItem(key, value);
@@ -245,6 +360,118 @@ function browserPreference(key: string, value?: string) {
   }
   return null;
 }
+
+// Navigation does not depend on dialogs; memoising it keeps opening a dialog
+// from re-rendering every navigation link (interaction latency).
+const SiteHeader = memo(function SiteHeader({ user, onNavigate, openOverlay }: {
+  user: Platform["user"];
+  onNavigate: (event: MouseEvent<HTMLAnchorElement>) => void;
+  openOverlay: (value: Overlay) => void;
+}) {
+  const showNavigationIntent = onNavigate;
+  return (
+    <header className="wp-top">
+      <div className="wp-nav-inner">
+        <Link to="/" className="wp-brand">
+          <img src={logo} alt="" width={44} height={44} />
+          <span>Wisnip</span>
+        </Link>
+        <nav aria-label="Primary" className="wp-desktop">
+          {sections.map(([url, label]) => (
+            <NavLink
+              onClick={showNavigationIntent}
+              prefetch={url === "/flow" ? "none" : "intent"}
+              to={url}
+              key={url}
+              end={url === "/"}
+            >
+              {label}
+            </NavLink>
+          ))}
+        </nav>
+        <div className="wp-account">
+          <Link
+            to="/library?search=1"
+            prefetch="intent"
+            aria-label="Search"
+          >
+            <Search size={21} strokeWidth={1.75} />
+          </Link>
+          {user ? (
+            <details className="wp-account-menu">
+              <summary aria-label="Account">
+                <CircleUserRound size={23} strokeWidth={1.75} />
+              </summary>
+              <div
+                onClick={(event) => {
+                  if ((event.target as HTMLElement).closest("a"))
+                    event.currentTarget.parentElement?.removeAttribute(
+                      "open",
+                    );
+                }}
+              >
+                <Link to="/profile" prefetch="intent">
+                  <CircleUserRound size={18} strokeWidth={1.75} />
+                  Profile
+                </Link>
+                <Link to="/settings" prefetch="intent">
+                  <Settings size={18} strokeWidth={1.75} />
+                  Settings
+                </Link>
+                <button
+                  type="button"
+                  onClick={(event) => {
+                    event.currentTarget.closest("details")?.removeAttribute("open");
+                    openOverlay({ type: "sign-out" });
+                  }}
+                >
+                  <LogOut size={18} strokeWidth={1.75} />
+                  Sign out
+                </button>
+              </div>
+            </details>
+          ) : (
+            <button
+              type="button"
+              className="wp-guest-account"
+              onClick={() =>
+                openOverlay({
+                  type: "auth",
+                  reason:
+                    "Sign in to access your profile, save discoveries and join the conversation.",
+                })
+              }
+              aria-label="Sign in to your profile"
+            >
+              <CircleUserRound size={23} strokeWidth={1.75} />
+              <span className="wp-signin-label">Sign in</span>
+            </button>
+          )}
+        </div>
+      </div>
+    </header>
+  );
+});
+
+const MobileNav = memo(function MobileNav({ onNavigate }: { onNavigate: (event: MouseEvent<HTMLAnchorElement>) => void }) {
+  const showNavigationIntent = onNavigate;
+  return (
+    <nav aria-label="Mobile primary" className="wp-bottom">
+      {sections.map(([url, label, Icon]) => (
+        <NavLink
+          onClick={showNavigationIntent}
+          prefetch={url === "/flow" ? "none" : "intent"}
+          to={url}
+          key={url}
+          end={url === "/"}
+        >
+          <Icon size={20} strokeWidth={1.75} />
+          <span>{label}</span>
+        </NavLink>
+      ))}
+    </nav>
+  );
+});
 
 export default function PlatformLayout({ loaderData }: Route.ComponentProps) {
   const { edition, user, preferences, preview, previewTheme } = loaderData;
@@ -258,6 +485,28 @@ export default function PlatformLayout({ loaderData }: Route.ComponentProps) {
   );
   const location = useLocation();
   const [overlay, setOverlay] = useState<Overlay | null>(null);
+  const navigate = useNavigate();
+  useEffect(() => {
+    // Authentication outcomes return to the original page; reopen the modal
+    // there with an explanation and remove the marker from the address.
+    const params = new URLSearchParams(location.search);
+    const outcome = params.get("authError");
+    if (!outcome) return;
+    params.delete("authError");
+    const search = params.toString();
+    navigate({ pathname: location.pathname, search: search ? "?" + search : "", hash: location.hash }, { replace: true, preventScrollReset: true });
+    if (outcome === "logout") return;
+    if (!user) setOverlay({
+      type: "auth",
+      reason: "Sign in to save discoveries, pick up where you left off and join the conversation.",
+      error: outcome === "cancelled" ? "Google sign-in was cancelled." : "Sign-in didn’t finish. Please try again.",
+    });
+  }, [location.search]);
+  useEffect(() => {
+    interactionStore.setOwner(user?.id ?? null);
+    interactionStore.setAuthHandler(() => setOverlay({ type: "auth", reason: "Your session ended. Sign in again to keep your likes and saves." }));
+    return () => interactionStore.setAuthHandler(null);
+  }, [user?.id]);
   const [muted, setMuted] = useState(preferences?.audio === false);
   useEffect(() => {
     const saved = browserPreference("wisnip-muted");
@@ -288,11 +537,21 @@ export default function PlatformLayout({ loaderData }: Route.ComponentProps) {
   }, [location.pathname]);
   useEffect(() => {
     if (user && new URLSearchParams(location.search).has("oauth-return")) {
-      const key = "wisnip-return-" + location.pathname;
-      const saved = sessionStorage.getItem(key);
-      if (saved) {
-        window.scrollTo(0, Number(saved));
-        sessionStorage.removeItem(key);
+      try {
+        const key = "wisnip-return-" + location.pathname;
+        const saved = sessionStorage.getItem(key);
+        if (saved) {
+          window.scrollTo(0, Number(saved));
+          sessionStorage.removeItem(key);
+        }
+        // Complete the like or save that prompted sign-in.
+        const intent = JSON.parse(sessionStorage.getItem(authIntentKey) ?? "null") as AuthIntent | null;
+        sessionStorage.removeItem(authIntentKey);
+        if (intent && (intent.action === "like" || intent.action === "save") && /^[0-9a-f-]{36}$/i.test(intent.target)) {
+          interactionStore.ensure(intent.target, intent.action, true);
+        }
+      } catch {
+        // Storage can be unavailable; signing in still succeeded.
       }
     }
   }, [location.pathname, location.search, user]);
@@ -315,7 +574,9 @@ export default function PlatformLayout({ loaderData }: Route.ComponentProps) {
     requestedLink.current?.removeAttribute("data-requested");
     requestedLink.current = null;
   }, [navigation.state, location.key]);
-  function showNavigationIntent(event: MouseEvent<HTMLAnchorElement>) {
+  const pathnameRef = useRef(location.pathname);
+  pathnameRef.current = location.pathname;
+  const showNavigationIntent = useCallback((event: MouseEvent<HTMLAnchorElement>) => {
     const link = event.currentTarget;
     if (
       event.defaultPrevented ||
@@ -324,14 +585,39 @@ export default function PlatformLayout({ loaderData }: Route.ComponentProps) {
       event.ctrlKey ||
       event.altKey ||
       event.shiftKey ||
-      link.pathname === location.pathname
+      link.pathname === pathnameRef.current
     )
       return;
     requestedLink.current?.removeAttribute("data-requested");
     requestedLink.current = link;
     link.setAttribute("data-requested", "");
-  }
-  const next = location.pathname + location.search;
+  }, []);
+  const nextParams = new URLSearchParams(location.search);
+  nextParams.delete("oauth-return");
+  nextParams.delete("authError");
+  const next = location.pathname + (nextParams.size ? "?" + nextParams : "");
+  // Opening a dialog must paint immediately (INP). Players react to
+  // `blocked` by pausing, which re-renders every mounted player; that update
+  // follows the dialog at lower priority instead of delaying its first paint.
+  const deferredOverlay = useDeferredValue(overlay);
+  const blocked = !!deferredOverlay || !!destination;
+  const signOut = useCallback(() => setOverlay({ type: "sign-out" }), []);
+  const changeMuted = useCallback((value: boolean) => {
+    setMuted(value);
+    browserPreference("wisnip-muted", String(value));
+  }, []);
+  const platform = useMemo<Platform>(() => ({
+    edition,
+    user,
+    preferences,
+    preview,
+    flowHistory,
+    blocked,
+    open: setOverlay,
+    signOut,
+    muted,
+    setMuted: changeMuted,
+  }), [edition, user, preferences, preview, flowHistory, blocked, signOut, muted, changeMuted]);
   return (
     <div
       className="wp-platform"
@@ -341,95 +627,11 @@ export default function PlatformLayout({ loaderData }: Route.ComponentProps) {
         edition && "accent" in edition.metadata ? edition.metadata : undefined,
       )}
     >
-      <Context.Provider
-        value={{
-          edition,
-          user,
-          preferences,
-          preview,
-          flowHistory,
-          blocked: !!overlay || !!destination,
-          open: setOverlay,
-          muted,
-          setMuted: (value) => {
-            setMuted(value);
-            browserPreference("wisnip-muted", String(value));
-          },
-        }}
-      >
+      <Context.Provider value={platform}>
         <a className="wp-skip" href="#main">
           Skip to content
         </a>
-        <header className="wp-top">
-          <div className="wp-nav-inner">
-            <Link to="/" className="wp-brand">
-              <img src={logo} alt="" width={44} height={44} />
-              <span>Wisnip</span>
-            </Link>
-            <nav aria-label="Primary" className="wp-desktop">
-              {sections.map(([url, label]) => (
-                <NavLink
-                  onClick={showNavigationIntent}
-                  prefetch={url === "/flow" ? "none" : "intent"}
-                  to={url}
-                  key={url}
-                  end={url === "/"}
-                >
-                  {label}
-                </NavLink>
-              ))}
-            </nav>
-            <div className="wp-account">
-              <Link
-                to="/library?search=1"
-                prefetch="intent"
-                aria-label="Search"
-              >
-                <Search size={21} strokeWidth={1.75} />
-              </Link>
-              {user ? (
-                <details className="wp-account-menu">
-                  <summary aria-label="Account">
-                    <CircleUserRound size={23} strokeWidth={1.75} />
-                  </summary>
-                  <div
-                    onClick={(event) => {
-                      if ((event.target as HTMLElement).closest("a"))
-                        event.currentTarget.parentElement?.removeAttribute(
-                          "open",
-                        );
-                    }}
-                  >
-                    <Link to="/profile" prefetch="intent">
-                      <CircleUserRound size={18} strokeWidth={1.75} />
-                      Profile
-                    </Link>
-                    <Link to="/settings" prefetch="intent">
-                      <Settings size={18} strokeWidth={1.75} />
-                      Settings
-                    </Link>
-                  </div>
-                </details>
-              ) : (
-                <button
-                  type="button"
-                  className="wp-guest-account"
-                  onClick={() =>
-                    setOverlay({
-                      type: "auth",
-                      reason:
-                        "Sign in to access your profile, save discoveries and join the conversation.",
-                    })
-                  }
-                  aria-label="Sign in to your profile"
-                >
-                  <CircleUserRound size={23} strokeWidth={1.75} />
-                  <span className="wp-signin-label">Sign in</span>
-                </button>
-              )}
-            </div>
-          </div>
-        </header>
+        <SiteHeader user={user} onNavigate={showNavigationIntent} openOverlay={setOverlay} />
         <main id="main" aria-busy={!!destination}>
           <div hidden={!!destination}>
             <Outlet />
@@ -441,38 +643,31 @@ export default function PlatformLayout({ loaderData }: Route.ComponentProps) {
             />
           )}
         </main>
-        <nav aria-label="Mobile primary" className="wp-bottom">
-          {sections.map(([url, label, Icon]) => (
-            <NavLink
-              onClick={showNavigationIntent}
-              prefetch={url === "/flow" ? "none" : "intent"}
-              to={url}
-              key={url}
-              end={url === "/"}
-            >
-              <Icon size={20} strokeWidth={1.75} />
-              <span>{label}</span>
-            </NavLink>
-          ))}
-        </nav>
+        <MobileNav onNavigate={showNavigationIntent} />
         {overlay && (
           <Modal
             key={overlay.type}
             title={
               overlay.type === "auth"
                 ? "Sign in to Wisnip"
-                : overlay.type === "library"
-                  ? "Library"
-                  : overlay.title
+                : overlay.type === "sign-out"
+                  ? "Sign out of Wisnip?"
+                  : overlay.type === "library"
+                    ? "Library"
+                    : overlay.title
             }
-            variant={overlay.type === "auth" ? "auth" : "default"}
+            variant={overlay.type === "auth" ? "auth" : overlay.type === "sign-out" ? "confirm" : "default"}
             library={overlay.type === "library"}
             close={() => setOverlay(null)}
           >
             {overlay.type === "library" && (
               <Suspense
                 fallback={
-                  <Skeleton variant="text" label="Loading Library entry" />
+                  <div className="wp-library-detail">
+                    <div className="wp-player wp-player-exploration">
+                      <Skeleton variant="exploration" label="Loading Library entry" />
+                    </div>
+                  </div>
                 }
               >
                 <LibraryDetail
@@ -484,26 +679,16 @@ export default function PlatformLayout({ loaderData }: Route.ComponentProps) {
             )}
             {overlay.type === "panel" && overlay.body}
             {overlay.type === "auth" && (
-              <>
-                <p className="wp-auth-reason">{overlay.reason}</p>
-                <div className="wp-dialog-actions">
-                  <Link
-                    className="wp-button wp-primary"
-                    to={"/sign-in?" + new URLSearchParams({ next })}
-                    onClick={() =>
-                      sessionStorage.setItem(
-                        "wisnip-return-" + location.pathname,
-                        String(window.scrollY),
-                      )
-                    }
-                  >
-                    Sign in
-                  </Link>
-                  <button type="button" onClick={() => setOverlay(null)}>
-                    Keep browsing
-                  </button>
-                </div>
-              </>
+              <AuthDialog
+                reason={overlay.reason}
+                error={overlay.error}
+                intent={overlay.intent}
+                next={next}
+                close={() => setOverlay(null)}
+              />
+            )}
+            {overlay.type === "sign-out" && user && (
+              <SignOutDialog userId={user.id} close={() => setOverlay(null)} />
             )}
           </Modal>
         )}

@@ -27,7 +27,14 @@ type SendMessage = (message: VisualRuntimeMessage) => void;
 export class VisualTransport {
   private readonly send: SendMessage;
 
-  private modules = new Map<string, string>();
+  // importSignature -> compiled code -> module id. Nested maps avoid building
+  // and hashing a new (imports + code) string for every visual on every frame.
+  private modules = new Map<string, Map<string, string>>();
+
+  // Resource modules and import maps are reused objects across frames; their
+  // signatures are computed once per object instead of once per frame.
+  private readonly moduleSignatures = new WeakMap<VisualModuleRegistration, string>();
+  private readonly importSignatures = new WeakMap<Record<string, string>, string>();
 
   private resourceModules = new Map<string, string>();
 
@@ -73,9 +80,13 @@ export class VisualTransport {
     additions: string[],
   ): void {
     for (const module of modules) {
-      const signature = JSON.stringify([module.code, module.imports ?? {}]);
-
       const existing = this.resourceModules.get(module.id);
+      const known = this.moduleSignatures.get(module);
+
+      if (existing !== undefined && known === existing) continue;
+
+      const signature = known ?? JSON.stringify([module.code, module.imports ?? {}]);
+      this.moduleSignatures.set(module, signature);
 
       if (existing !== undefined) {
         if (existing !== signature) {
@@ -107,7 +118,7 @@ export class VisualTransport {
 
     imports: Record<string, string>,
     importSignature: string,
-    additions: string[],
+    additions: [string, string][],
   ): RegisteredVisual {
     let moduleId: string | null = null;
 
@@ -120,22 +131,22 @@ export class VisualTransport {
 
       moduleId = visual.resourceModuleId;
     } else if (visual.code) {
-      const signature = importSignature + "\0" + visual.code;
+      let byCode = this.modules.get(importSignature);
+      if (!byCode) {
+        byCode = new Map();
+        this.modules.set(importSignature, byCode);
+      }
 
-      const existing = this.modules.get(signature);
+      const existing = byCode.get(visual.code);
 
       if (existing) {
         moduleId = existing;
       } else {
         moduleId = `module-${this.nextModuleId++}`;
 
-        this.modules.set(
-          signature,
+        byCode.set(visual.code, moduleId);
 
-          moduleId,
-        );
-
-        additions.push(signature);
+        additions.push([importSignature, visual.code]);
         registrations.push({
           id: moduleId,
 
@@ -196,10 +207,14 @@ export class VisualTransport {
 
     const registrations: VisualModuleRegistration[] = [];
 
-    const addedModules: string[] = [];
+    const addedModules: [string, string][] = [];
     const addedResources: string[] = [];
     const imports = request.imports ?? {};
-    const importSignature = JSON.stringify(imports);
+    let importSignature = this.importSignatures.get(imports);
+    if (importSignature === undefined) {
+      importSignature = JSON.stringify(imports);
+      this.importSignatures.set(imports, importSignature);
+    }
 
     const previousCount = this.metrics.registeredModules;
 
@@ -232,7 +247,7 @@ export class VisualTransport {
         });
       }
     } catch (error) {
-      for (const id of addedModules) this.modules.delete(id);
+      for (const [signature, code] of addedModules) this.modules.get(signature)?.delete(code);
       for (const id of addedResources) this.resourceModules.delete(id);
 
       this.metrics.registeredModules = previousCount;
@@ -263,6 +278,8 @@ export class VisualTransport {
           height: request.height,
 
           visuals,
+
+          displayScale: request.displayScale,
         },
       });
     } catch (error) {

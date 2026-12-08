@@ -324,6 +324,22 @@ export class MasterClock {
     this.emit();
   }
 
+  /**
+   * Shifts the running clock by a small amount without emitting, so the
+   * production can follow an external authoritative clock (the audio
+   * hardware clock) without a discontinuity.
+   */
+  correct(seconds: number): void {
+    if (this.disposed || this.status !== "playing" || !Number.isFinite(seconds) || seconds === 0) return;
+
+    const now = this.driver.now();
+    const time = this.sampleTime(now);
+    const target = this.clampTime(time + seconds);
+
+    this.anchorPosition += target - time;
+    this.position = target;
+  }
+
   stop(): void {
     this.assertActive();
 

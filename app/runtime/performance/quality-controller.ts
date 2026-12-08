@@ -7,6 +7,12 @@ export type VisualQuality = Readonly<{
   shadowMapSize: number;
   effects: boolean;
 }>;
+export type QualityTransition = Readonly<{
+  from: QualityLevel;
+  to: QualityLevel;
+  reason: "overload" | "severe-overload" | "stall" | "recovered" | "manual" | "initial";
+  at: number;
+}>;
 const levels: QualityLevel[] = ["low", "medium", "high", "ultra"];
 const profiles: Record<QualityLevel, VisualQuality> = {
   low: Object.freeze({
@@ -41,16 +47,27 @@ const profiles: Record<QualityLevel, VisualQuality> = {
 export function getQualityProfile(level: QualityLevel): VisualQuality {
   return profiles[level];
 }
+
+// Evaluation windows. Severe overload is judged on a short window so a
+// struggling device drops quality within about a second; ordinary overload
+// and recovery use a longer window to avoid reacting to brief hiccups.
+const SEVERE_WINDOW_MS = 1000;
+const SEVERE_MIN_INTERVALS = 6;
+const WINDOW_MS = 2000;
+const MIN_INTERVALS = 8;
+// An acknowledgement gap this long means rendering (or the main thread)
+// stalled. Explicit pauses, seeks, scene changes and visibility changes reset
+// the window, so gaps observed here are genuine stalls.
+const STALL_GAP_MS = 500;
+const SEVERE_STALL_MS = 1500;
+const STALL_MEMORY_MS = 4000;
+// Recovery hysteresis: four healthy windows (~8 s) to step up, doubled each
+// time that level has already failed during this session.
+const HEALTHY_WINDOWS = 4;
+const MAX_HEALTHY_WINDOWS = 32;
+
 export class QualityController {
   private initialized = false;
-  initializeAuto(level: Exclude<QualityLevel, "ultra">): void {
-    if (this.initialized) return;
-    this.initialized = true;
-    if (this.mode !== "auto" || this.level === level) return;
-    this.level = level;
-    this.resetWindow();
-    this.notify();
-  }
   private mode: QualityMode = "auto";
   private level: QualityLevel = "high";
   private start: number | null = null;
@@ -60,12 +77,28 @@ export class QualityController {
   private healthy = 0;
   private lastSample: number | null = null;
   private cooldownUntil = 0;
+  private stalls: number[] = [];
+  private readonly failures = new Map<QualityLevel, number>();
+  private readonly transitions: QualityTransition[] = [];
   private listeners = new Set<() => void>();
+
+  /** Applies the starting level for automatic quality, once per runtime. */
+  initializeAuto(level: Exclude<QualityLevel, "ultra">): void {
+    if (this.initialized) return;
+    this.initialized = true;
+    if (this.mode !== "auto" || this.level === level) return;
+    this.change(level, "initial", 0);
+    this.resetWindow();
+  }
   getMode() {
     return this.mode;
   }
   getQuality() {
     return profiles[this.level];
+  }
+  /** Recent automatic and manual transitions, newest last (diagnostics). */
+  getTransitions(): readonly QualityTransition[] {
+    return this.transitions;
   }
   subscribe(listener: () => void) {
     this.listeners.add(listener);
@@ -82,14 +115,22 @@ export class QualityController {
       }
     }
   }
+  private change(level: QualityLevel, reason: QualityTransition["reason"], at: number) {
+    if (level === this.level) return false;
+    this.transitions.push(Object.freeze({ from: this.level, to: level, reason, at }));
+    if (this.transitions.length > 32) this.transitions.shift();
+    this.level = level;
+    return true;
+  }
   setMode(mode: QualityMode) {
     if (mode !== "auto" && !levels.includes(mode))
       throw new RangeError("Invalid quality mode");
     if (mode === this.mode) return;
     this.mode = mode;
     this.cooldownUntil = 0;
-    if (mode !== "auto") this.level = mode;
-    else if (this.level === "ultra") this.level = "high";
+    this.initialized = true;
+    if (mode !== "auto") this.change(mode, "manual", 0);
+    else if (this.level === "ultra") this.change("high", "manual", 0);
     this.resetWindow();
     this.notify();
   }
@@ -100,6 +141,26 @@ export class QualityController {
     this.slow = 0;
     this.replacements = 0;
     this.healthy = 0;
+  }
+  private restartWindow(now: number) {
+    this.start = now;
+    this.count = 0;
+    this.slow = 0;
+    this.replacements = 0;
+  }
+  private stepDown(now: number, steps: number, reason: QualityTransition["reason"], cooldown: number) {
+    const index = levels.indexOf(this.level);
+    const target = levels[Math.max(0, index - steps)];
+    this.healthy = 0;
+    this.stalls = [];
+    if (!this.change(target, reason, now)) return;
+    // Remember that the abandoned level could not be sustained.
+    for (let failed = index; failed > levels.indexOf(target); failed--) {
+      const level = levels[failed];
+      this.failures.set(level, (this.failures.get(level) ?? 0) + 1);
+    }
+    this.cooldownUntil = now + cooldown;
+    this.notify();
   }
   observe(
     now: number,
@@ -119,38 +180,57 @@ export class QualityController {
       return;
     const target = fps * rate;
     const budget = 1000 / target;
-    if (this.start === null || (this.lastSample !== null &&
-        (now < this.lastSample || now - this.lastSample > Math.max(750, 4 * budget)))) {
+    if (this.start === null || this.lastSample === null || now < this.lastSample) {
       this.resetWindow();
       this.start = now;
+      this.lastSample = now;
+      return;
     }
-    if (this.lastSample !== null) this.count++;
+    const gap = now - this.lastSample;
     this.lastSample = now;
+    if (gap > Math.max(STALL_GAP_MS, 6 * budget)) {
+      this.stalls = this.stalls.filter(at => now - at < STALL_MEMORY_MS);
+      this.stalls.push(now);
+      // A single very long stall, or repeated stalls, call for an immediate
+      // reduction even though the cadence window cannot be evaluated.
+      if (this.level !== "low" && (gap > SEVERE_STALL_MS || this.stalls.length >= 2)) {
+        this.stepDown(now, 1, "stall", 1000);
+      }
+      // The gap itself is not representative of the steady cadence.
+      this.restartWindow(now);
+      return;
+    }
+    this.count++;
     if (roundTripMs > budget * 0.9) this.slow++;
     this.replacements += replaced;
-    if (now - this.start < 2000 || this.count < 8) return;
-    const cadence = 1000 * this.count / (now - this.start) / target;
+    const elapsed = now - this.start;
+    if (elapsed < SEVERE_WINDOW_MS || this.count < SEVERE_MIN_INTERVALS) return;
+    const cadence = 1000 * this.count / elapsed / target;
+    if (now >= this.cooldownUntil && this.level !== "low" &&
+        (cadence < 0.5 || (cadence < 0.6 && this.slow / this.count > 0.8))) {
+      this.stepDown(now, cadence < 0.35 ? 2 : 1, "severe-overload", 1000);
+      this.restartWindow(now);
+      return;
+    }
+    if (elapsed < WINDOW_MS || this.count < MIN_INTERVALS) return;
     const overloaded = cadence < 0.78 || this.slow / this.count > 0.25 || this.replacements / this.count > 0.1;
     const comfortable = cadence >= 0.94 && this.slow === 0 && this.replacements === 0;
-    const old = this.level;
     if (now < this.cooldownUntil) {
       this.healthy = 0;
     } else if (overloaded) {
-      this.level = levels[Math.max(0, levels.indexOf(this.level) - 1)];
+      if (this.level !== "low") this.stepDown(now, 1, "overload", 2000);
       this.healthy = 0;
     } else if (comfortable) {
-      if (++this.healthy >= 4) {
-        this.level = levels[Math.min(2, levels.indexOf(this.level) + 1)];
+      const next = levels[Math.min(2, levels.indexOf(this.level) + 1)];
+      const required = Math.min(MAX_HEALTHY_WINDOWS, HEALTHY_WINDOWS * 2 ** (this.failures.get(next) ?? 0));
+      if (next !== this.level && ++this.healthy >= required) {
         this.healthy = 0;
+        if (this.change(next, "recovered", now)) {
+          this.cooldownUntil = now + 6000;
+          this.notify();
+        }
       }
     } else this.healthy = 0;
-    this.start = now;
-    this.count = 0;
-    this.slow = 0;
-    this.replacements = 0;
-    if (old !== this.level) {
-      this.cooldownUntil = now + (overloaded ? 2000 : 6000);
-      this.notify();
-    }
+    this.restartWindow(now);
   }
 }

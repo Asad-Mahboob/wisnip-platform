@@ -6,6 +6,7 @@ import { Avatar, Cards, Empty, type PlaybackProgress } from "../../public/ui";
 import { ClusterPost, type Discussion } from "../../public/cluster-post";
 import { avatarUrl } from "../../public/avatar-media";
 import { Modal } from "./layout";
+import { privateSeo, seoMeta } from "../../public/seo";
 import type { Route } from "./+types/profile";
 
 export async function loader({ request, context }: Route.LoaderArgs) {
@@ -182,3 +183,6 @@ export default function Profile({ loaderData }: Route.ComponentProps) {
     </section>
   </section>;
 }
+
+// Account pages are never indexed.
+export const meta: Route.MetaFunction = () => seoMeta(privateSeo("Profile"));

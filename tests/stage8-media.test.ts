@@ -56,4 +56,7 @@ it.runIf(!!process.env.WISNIP_EXPORT_FFMPEG)("encodes validated PCM as compresse
   expect(result.compressed.includes("OpusHead")).toBe(true);
   expect(result.compressed.length).toBeLessThan(wav.length / 2);
   await expect(encodePreparedNarration(wav.subarray(0, 36), process.env.WISNIP_EXPORT_FFMPEG!)).rejects.toThrow(/PCM/);
-});
+  // This test launches an external FFmpeg process twice. It takes ~0.1 s warm
+  // and ~1 s on a cold launch, but more than the 5 s default under full-suite
+  // CPU contention on Windows. The encoder itself allows 45 s per process.
+}, 30_000);

@@ -1,4 +1,4 @@
-import { detectInitialQuality } from "../performance/device-quality";
+import { detectInitialQuality, qualityTier, rememberQuality } from "../performance/device-quality";
 import type { CompiledVisual } from "./types";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -11,6 +11,8 @@ import type { PreparedResources, AssetUrlResolver } from "../../resources";
 import { hasVisualBinary, prepareVisualModels } from "./model-preparation";
 
 import { compileVisualResources } from "./resource-compiler";
+import { hasVisualTranspiler, loadVisualTranspiler, needsTranspiler, TranspilerUnavailableError } from "./compiler";
+import type { Production, VisualElement } from "../../production";
 
 import { buildRenderRequest } from "./frame-builder";
 
@@ -25,6 +27,15 @@ import type { TransportMetrics } from "./transport";
 const publicVisualAssets = new AssetCache(32 * 1024 * 1024);
 
 type InlineRuntime = { source: string; sha256: string };
+
+function visualsNeedTranspiler(visuals: VisualElement[]): boolean {
+  return visuals.some(visual => (visual.code && needsTranspiler(visual.code)) || visualsNeedTranspiler(visual.children));
+}
+
+/** Published productions arrive precompiled; drafts and previews do not. */
+function productionNeedsTranspiler(production: Production): boolean {
+  return production.scenes.some(scene => (scene.code && needsTranspiler(scene.code)) || visualsNeedTranspiler(scene.visuals));
+}
 function createSandboxDocument(origin: string, inline?: InlineRuntime, publicInteractions = false, fitWidth = false,
   studioSelection = false, inheritTheme = false): string {
   const scriptUrl = new URL(visualRuntimeUrl, origin).href;
@@ -109,6 +120,8 @@ type VisualPreviewProps = {
   inheritTheme?: boolean;
   selectedVisual?: string;
   onSelectVisual?: (id: string) => void;
+  /** Public players show their own skeleton; hide the technical status text. */
+  quietStatus?: boolean;
 };
 
 export function VisualPreview(props: VisualPreviewProps) {
@@ -161,27 +174,65 @@ export function VisualPreview(props: VisualPreviewProps) {
   const [ready, setReady] = useState(false);
 
   const [scale, setScale] = useState(1);
+  const displayScale = useRef(1);
+  displayScale.current = scale;
   const [expandedHeight, setExpandedHeight] = useState<number>();
 
   const [status, setStatus] = useState("Initializing Visual Runtime...");
 
   const production = useMemo(() => runtime.getProduction(), [runtime]);
+  const [transpilerReady, setTranspilerReady] = useState(hasVisualTranspiler);
+  const tier = useMemo(() => qualityTier(function* () {
+    for (const scene of production.scenes) {
+      if (scene.code) yield scene.code.source;
+      const visit = function* (visuals: VisualElement[]): Generator<string> {
+        for (const visual of visuals) {
+          if (visual.code) yield visual.code.source;
+          yield* visit(visual.children);
+        }
+      };
+      yield* visit(scene.visuals);
+    }
+    for (const entry of resources?.getAll() ?? []) {
+      const source = entry.resolved.resource.source;
+      if (source.type === "code") yield source.code.source;
+    }
+  }()), [production, resources]);
 
   const compilation = useMemo(() => {
     try {
+      if (!transpilerReady && productionNeedsTranspiler(production)) {
+        return { resources: undefined, error: null, pending: true };
+      }
       return {
         resources: resources ? compileVisualResources(resources) : undefined,
 
         error: null,
+        pending: false,
       };
     } catch (error) {
+      if (error instanceof TranspilerUnavailableError) {
+        return { resources: undefined, error: null, pending: true };
+      }
       return {
         resources: undefined,
 
         error: error instanceof Error ? error.message : String(error),
+        pending: false,
       };
     }
-  }, [resources]);
+  }, [resources, production, transpilerReady]);
+
+  useEffect(() => {
+    if (!compilation.pending) return;
+    let live = true;
+    // Only unpublished drafts reach this path; published code is precompiled.
+    void loadVisualTranspiler().then(
+      () => { if (live) setTranspilerReady(true); },
+      error => { if (live) runtime.reportVisualError(error); },
+    );
+    return () => { live = false; };
+  }, [compilation.pending, runtime]);
 
   const { width, height } = production.settings;
 
@@ -205,7 +256,7 @@ export function VisualPreview(props: VisualPreviewProps) {
     readyRef.current = false;
     setExpandedHeight(undefined);
     runtime.setVisualReady(false);
-    if (!fixedQuality) runtime.quality.initializeAuto(detectInitialQuality());
+    if (!fixedQuality) runtime.quality.initializeAuto(detectInitialQuality(tier));
 
     setReady(false);
 
@@ -214,6 +265,8 @@ export function VisualPreview(props: VisualPreviewProps) {
     setError(compilation.error);
 
     setStatus("Initializing Visual Runtime...");
+
+    if (compilation.pending) return;
 
     if (compilation.error) {
       runtime.reportVisualError(new Error(compilation.error));
@@ -242,6 +295,7 @@ export function VisualPreview(props: VisualPreviewProps) {
     let lastPlaybackFrame = -1;
     let lastPlaybackRate = 0;
     let wasPlaying = false;
+    let lastSceneId: string | undefined;
 
     let timeout: number | undefined;
     let deadline: { reason: string; remaining: number; started: number } | undefined;
@@ -381,6 +435,13 @@ export function VisualPreview(props: VisualPreviewProps) {
         runtime.performance.frames.reset();
         runtime.quality.resetWindow();
       }
+      const sceneId = snapshot.scene?.scene.id;
+      if (sceneId !== lastSceneId) {
+        // New scenes compile shaders and allocate GPU resources once; that
+        // one-off cost must not be mistaken for a sustained stall.
+        lastSceneId = sceneId;
+        runtime.quality.resetWindow();
+      }
       wasPlaying = playing;
       lastPlaybackFrame = snapshot.clock.frame;
       lastPlaybackRate = snapshot.clock.playbackRate;
@@ -411,12 +472,19 @@ export function VisualPreview(props: VisualPreviewProps) {
           };
         }
         payload.visuals = payload.visuals.map(applyQuality);
+        payload.displayScale = displayScale.current;
         transport.submit(payload, snapshot.clock.frame);
 
         lastFrameKey = frameKey;
 
         publishMetrics();
       } catch (error) {
+        if (error instanceof TranspilerUnavailableError) {
+          // A later scene window delivered uncompiled code; load the compiler
+          // once and render the current frame when it is available.
+          void loadVisualTranspiler().then(() => render(runtime.getSnapshot()), fail);
+          return;
+        }
         fail(error);
       }
     }
@@ -611,9 +679,12 @@ export function VisualPreview(props: VisualPreviewProps) {
 
     resumeRendering.current = () => render(runtime.getSnapshot());
     const unsubscribe = runtime.subscribe(render);
-    const unsubscribeQuality = runtime.quality.subscribe(() =>
-      render(runtime.getSnapshot()),
-    );
+    const unsubscribeQuality = runtime.quality.subscribe(() => {
+      // Persist automatic decisions so the next production starts at the
+      // level this device actually sustained.
+      if (!fixedQuality && runtime.quality.getMode() === "auto") rememberQuality(tier, runtime.quality.getQuality().level);
+      render(runtime.getSnapshot());
+    });
     const resetQuality = () => { runtime.quality.resetWindow(); manageDeadline(); };
     document.addEventListener("visibilitychange", resetQuality);
 
@@ -659,7 +730,7 @@ export function VisualPreview(props: VisualPreviewProps) {
       readyRef.current = false;
       runtime.setVisualReady(false);
     };
-  }, [runtime, production, compilation, resources, resolveAssetUrl, fixedQuality, inlineRuntime, publicInteractions, cachePublicAssets, sharedAssetCache, fitWidth, height, studioSelection, inheritTheme]);
+  }, [runtime, production, compilation, resources, resolveAssetUrl, fixedQuality, inlineRuntime, publicInteractions, cachePublicAssets, sharedAssetCache, fitWidth, height, studioSelection, inheritTheme, tier]);
 
   return (
     <div
@@ -699,7 +770,7 @@ export function VisualPreview(props: VisualPreviewProps) {
         </div>
       )}
 
-      {!ready && !error && (
+      {!ready && !error && !props.quietStatus && (
         <div
           className={"absolute inset-0 flex items-center justify-center text-sm " +
             (inheritTheme ? "bg-transparent text-inherit" : "bg-black/80 text-white/60")}
