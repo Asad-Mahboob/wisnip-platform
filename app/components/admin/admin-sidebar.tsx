@@ -21,6 +21,8 @@ import {
   Activity,
   ScrollText,
   SlidersHorizontal,
+  Award,
+  GraduationCap,
 } from "lucide-react";
 
 export const adminNavigation = [
@@ -56,6 +58,8 @@ export const adminNavigation = [
     items: [
       { label: "Analytics", to: "/admin/analytics", icon: BarChart3, available: true },
       { label: "AI administration", to: "/admin/ai", icon: Sparkles, available: true },
+      { label: "Agent Skills", to: "/admin/ai-skills", icon: GraduationCap, available: true },
+      { label: "Creative Standards", to: "/admin/creative-standards", icon: Award, available: true },
     ],
   },
   {

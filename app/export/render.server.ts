@@ -13,7 +13,9 @@ import { analyzePng, type FrameStats } from "./image-analysis.server";
 const renderOrigin = "https://wisnip-render.invalid";
 const hostDocument = (background: string) => '<!doctype html><meta charset="utf-8"><style>html,body,#root,#root>div:first-child{margin:0;width:100%;height:100%;overflow:hidden;background:' + background + '}#root{position:relative;container-type:size;font-family:system-ui,sans-serif}#root>div:first-child{display:flex;align-items:center;justify-content:center;position:relative}</style><div id="root"></div><script src="/runtime/export-renderer.js"></script>';
 const host = hostDocument("#000");
-export type ExportProgress = { phase: "preparing" | "audio" | "rendering" | "encoding"; rendered: number; total: number };
+export type ExportProgress = { phase: "preparing" | "audio" | "rendering" | "encoding"; rendered: number; total: number;
+  /** Measured per-stage timings, so slow exports can be diagnosed (ms). */
+  metrics?: { openMs?: number; audioMs?: number; averageFrameMs?: number; averageCaptureMs?: number; encodeMs?: number } };
 export type ExportArtifact = { path: string; dispose: () => Promise<void> };
 
 function encoder(args: string[], signal: AbortSignal) {
@@ -60,7 +62,8 @@ type RenderSession = {
 async function openRenderSession(production: Production, viewport: { width: number; height: number },
   resources: Resource[], signedAssets: Record<string, string>, signal: AbortSignal,
   options: { subtitles: string | null; audioSink?: (bytes: Buffer) => Promise<boolean>; transparent?: boolean;
-    colorScheme?: "light" | "dark"; deviceScaleFactor?: number }): Promise<RenderSession> {
+    colorScheme?: "light" | "dark"; deviceScaleFactor?: number; background?: string }): Promise<RenderSession> {
+  if (options.background && !/^#[0-9a-f]{6}$/i.test(options.background)) throw new Error("Background must be a #rrggbb colour.");
   const executablePath = process.env.WISNIP_EXPORT_CHROMIUM;
   if (!executablePath) throw new Error("Configure WISNIP_EXPORT_CHROMIUM on the render server.");
   let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
@@ -112,7 +115,8 @@ async function openRenderSession(production: Production, viewport: { width: numb
       if (url.origin !== renderOrigin) return route.abort();
       const main = request.frame() === page.mainFrame();
       if (main && request.method() === "GET" && url.pathname === "/")
-        return route.fulfill({ contentType: "text/html", body: options.transparent ? hostDocument("transparent") : host });
+        return route.fulfill({ contentType: "text/html", body: options.transparent ? hostDocument("transparent")
+          : options.background ? hostDocument(options.background) : host });
       if (main && request.method() === "GET" && url.pathname === "/runtime/export-renderer.js")
         return route.fulfill({ contentType: "text/javascript", body: hostScript });
       if (main && request.method() === "POST" && url.pathname === "/audio-pcm" && options.audioSink) {
@@ -188,12 +192,18 @@ export type CaptureOptions = {
   deviceScaleFactor?: number;
   /** Interaction steps run inside the sandbox before capturing (interactive productions). */
   actions?: CaptureAction[];
+  /** Host background behind the production (e.g. an edition's page colour); ignored when transparent. */
+  background?: string;
+  /** Also serialize the frame as SVG when it is pure vector content (one <svg>, no canvas/WebGL/images). */
+  svg?: boolean;
   /** Also return one labelled contact sheet of every captured frame. */
   contactSheet?: { columns?: number; width?: number; labels?: string[] } | false;
   maxFrames?: number;
 };
 
-export type CapturedFrame = { frame: number; image: Buffer; mimeType: string; renderMs: number; stats?: FrameStats };
+export type CapturedFrame = { frame: number; image: Buffer; mimeType: string; renderMs: number; stats?: FrameStats;
+  /** Present when svg was requested: the serialized vector frame, or why the frame is not pure vector. */
+  svg?: { ok: true; markup: string } | { ok: false; reason: string } };
 
 const SHEET_PAGE = "<!doctype html><meta charset=utf-8><style>body{margin:0;background:#111;font:12px system-ui;color:#ddd}" +
   "#g{display:grid;gap:6px;padding:6px}figure{margin:0}img{width:100%;display:block}figcaption{padding:2px 0}</style><div id=g></div>";
@@ -210,7 +220,7 @@ export async function captureFrames(production: Production, frames: number[], vi
   const format = options.format ?? "jpeg";
   const started = Date.now();
   const session = await openRenderSession(production, viewport, resources, signedAssets, signal, { subtitles: options.subtitles ?? null,
-    transparent: options.transparent, colorScheme: options.colorScheme, deviceScaleFactor: options.deviceScaleFactor });
+    transparent: options.transparent, colorScheme: options.colorScheme, deviceScaleFactor: options.deviceScaleFactor, background: options.background });
   const openMs = Date.now() - started;
   const captured: CapturedFrame[] = [];
   const errors: string[] = [];
@@ -229,7 +239,8 @@ export async function captureFrames(production: Production, frames: number[], vi
           : format === "webp" ? await encodeWebp(session.page, png!, options.quality ?? 90)
           : await session.page.screenshot({ type: "jpeg", quality: options.quality ?? 72, timeout: 20_000 });
         captured.push({ frame, image, mimeType: "image/" + format, renderMs: Date.now() - begin,
-          ...(png && options.analyze ? { stats: analyzePng(png) } : {}) });
+          ...(png && options.analyze ? { stats: analyzePng(png) } : {}),
+          ...(options.svg ? { svg: await vectorFrame(session.page) } : {}) });
       } catch (error) {
         errors.push(error instanceof Error ? error.message : String(error));
         if (/timed out|Target closed|crashed/i.test(String(error))) break;
@@ -243,6 +254,48 @@ export async function captureFrames(production: Production, frames: number[], vi
   }
   return { frames: captured, contactSheet, errors: [...new Set([...session.diagnostics, ...errors])].slice(0, 20),
     metrics: { openMs, totalMs: Date.now() - started, averageFrameMs: captured.length ? Math.round(captured.reduce((a, f) => a + f.renderMs, 0) / captured.length) : 0 } };
+}
+
+/**
+ * Serializes the current frame as SVG only when it is genuinely vector: exactly one top-level <svg>
+ * and no canvas, WebGL, video, images or visible HTML text outside it. Anything else would be a
+ * raster wrapped in SVG, which is refused.
+ */
+async function vectorFrame(page: import("playwright-core").Page): Promise<{ ok: true; markup: string } | { ok: false; reason: string }> {
+  const frame = page.frames().find((candidate) => candidate !== page.mainFrame());
+  if (!frame) return { ok: false, reason: "The production frame is not available." };
+  return frame.evaluate(() => {
+    const raster = document.querySelectorAll("canvas, video, img, picture, iframe, object, embed").length;
+    if (raster) return { ok: false as const, reason: `The frame contains ${raster} raster element(s) (canvas/WebGL, video or images).` };
+    const roots = [...document.querySelectorAll("svg")].filter((svg) => !svg.parentElement?.closest("svg"));
+    if (roots.length !== 1) return { ok: false as const, reason: roots.length ? `The frame has ${roots.length} separate SVG roots.` : "The frame has no SVG content." };
+    const svg = roots[0];
+    const outside = [...document.body.querySelectorAll("*")].filter((el) => !svg.contains(el) && !el.contains(svg) &&
+      (el.textContent ?? "").trim() && el.children.length === 0 && getComputedStyle(el).visibility !== "hidden" && getComputedStyle(el).display !== "none");
+    if (outside.length) return { ok: false as const, reason: "The frame has HTML text outside the SVG." };
+    const clone = svg.cloneNode(true) as SVGSVGElement;
+    const box = svg.getBoundingClientRect();
+    clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+    if (!clone.getAttribute("width")) clone.setAttribute("width", String(Math.round(box.width)));
+    if (!clone.getAttribute("height")) clone.setAttribute("height", String(Math.round(box.height)));
+    if (!clone.getAttribute("viewBox")) clone.setAttribute("viewBox", `0 0 ${Math.round(box.width)} ${Math.round(box.height)}`);
+    // Resolve CSS variables and inherited colours that would otherwise be lost outside the page.
+    const source = [svg, ...svg.querySelectorAll("*")], target = [clone, ...clone.querySelectorAll("*")];
+    source.forEach((el, i) => {
+      const style = getComputedStyle(el);
+      const t = target[i] as SVGElement;
+      for (const prop of ["fill", "stroke", "stroke-width", "opacity", "fill-opacity", "stroke-opacity", "font-family", "font-size", "font-weight", "color"])
+        if (style.getPropertyValue(prop)) t.style.setProperty(prop, style.getPropertyValue(prop));
+    });
+    // Static, self-contained output: no scripts, event handlers, embedded HTML or external references.
+    clone.querySelectorAll("script, foreignObject").forEach((el) => el.remove());
+    for (const el of [clone, ...clone.querySelectorAll("*")]) for (const attr of [...el.attributes]) {
+      const name = attr.name.toLowerCase();
+      if (name.startsWith("on")) el.removeAttribute(attr.name);
+      else if ((name === "href" || name === "xlink:href" || name === "src") && !/^(#|data:image\/(png|jpeg|webp);)/i.test(attr.value)) el.removeAttribute(attr.name);
+    }
+    return { ok: true as const, markup: '<?xml version="1.0" encoding="UTF-8"?>\n' + new XMLSerializer().serializeToString(clone) };
+  });
 }
 
 /** Runs interaction steps inside the sandboxed production frame. Selectors address authored content only. */
@@ -321,6 +374,7 @@ export async function renderMp4(production: Production, options: ExportOptions,
   resources: Resource[], signedAssets: Record<string, string>, signal: AbortSignal,
   progress: (value: ExportProgress) => void): Promise<ExportArtifact> {
   const plan = planVideoExport(production, options);
+  const startedAt = Date.now();
   if (!process.env.WISNIP_EXPORT_CHROMIUM || !process.env.WISNIP_EXPORT_FFMPEG)
     throw new Error("Configure WISNIP_EXPORT_CHROMIUM and WISNIP_EXPORT_FFMPEG on the export server.");
   const directory = await mkdtemp(join(tmpdir(), "wisnip-export-"));
@@ -346,6 +400,8 @@ export async function renderMp4(production: Production, options: ExportOptions,
       } : undefined,
     });
     const { page, diagnostics } = session;
+    const metrics: NonNullable<ExportProgress["metrics"]> = { openMs: Date.now() - startedAt };
+    const audioStarted = Date.now();
 
     if (hasAudio) {
       progress({ phase: "audio", rendered: 0, total: plan.frames });
@@ -355,6 +411,7 @@ export async function renderMp4(production: Production, options: ExportOptions,
       await audioFile!.close();
       audioFile = undefined;
       if (pcmBytes !== maximumPcmBytes) throw new Error("Offline audio has an unexpected length.");
+      metrics.audioMs = Date.now() - audioStarted;
     }
 
     const path = join(directory, "production.mp4");
@@ -365,21 +422,37 @@ export async function renderMp4(production: Production, options: ExportOptions,
     video = encoder(["-f", "image2pipe", "-framerate", String(options.fps), "-vcodec", "png", "-i", "pipe:0",
       ...audioArgs, "-c:v", "libx264", "-preset", "fast", "-crf", String(options.crf),
       "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-fs", String(sizeLimit), path], signal);
+    // Frames are written without waiting for FFmpeg to consume each one (respecting backpressure),
+    // so rendering the next frame overlaps encoding the previous one.
+    const stdin = video.child.stdin;
+    let captureTotal = 0, frameTotal = 0;
     for (let frame = 0; frame < plan.frames; frame++) {
       signal.throwIfAborted();
+      const begin = Date.now();
       await deadline(page.evaluate((source) => window.wisnipRenderer!.frame(source), plan.sourceFrame(frame)),
         30_000, `Waiting for frame ${frame + 1} timed out.`).catch((error) => {
         if (!diagnostics.length) throw error;
         throw new Error(String(error) + "\n" + diagnostics.join("\n"));
       });
+      const captureBegin = Date.now();
       const png = await page.screenshot({ type: "png", timeout: 30_000 });
-      await new Promise<void>((resolve, reject) => video!.child.stdin.write(png, (error) =>
-        error ? reject(error) : resolve()));
-      progress({ phase: "rendering", rendered: frame + 1, total: plan.frames });
+      captureTotal += Date.now() - captureBegin;
+      if (!stdin.write(png)) await deadline(Promise.race([
+        new Promise<void>((resolve) => stdin.once("drain", resolve)),
+        // If FFmpeg exits, "drain" never fires: surface its error instead of waiting.
+        video.done.then(() => { throw new Error("The encoder exited before all frames were written."); }),
+      ]), 60_000, "The encoder stopped accepting frames.");
+      frameTotal += Date.now() - begin;
+      metrics.averageFrameMs = Math.round(frameTotal / (frame + 1));
+      metrics.averageCaptureMs = Math.round(captureTotal / (frame + 1));
+      progress({ phase: "rendering", rendered: frame + 1, total: plan.frames, metrics });
     }
-    video.child.stdin.end();
-    progress({ phase: "encoding", rendered: plan.frames, total: plan.frames });
+    stdin.end();
+    const encodeStarted = Date.now();
+    progress({ phase: "encoding", rendered: plan.frames, total: plan.frames, metrics });
     await deadline(video.done, 120_000, "MP4 finalization timed out.");
+    metrics.encodeMs = Date.now() - encodeStarted;
+    progress({ phase: "encoding", rendered: plan.frames, total: plan.frames, metrics });
     const size = (await stat(path)).size;
     if (size === 0 || size >= sizeLimit - 1024 ** 2)
       throw new Error("The export exceeded its output size limit. Select a smaller range or resolution.");

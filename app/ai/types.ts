@@ -46,7 +46,13 @@ export type ModelDescriptor = {
   maxOutputTokens: number | null;
   /** Measured or administrator-set execution settings for this model (ai_models.config). */
   config?: ModelConfig;
+  /** Measured reliability from live usage and benchmarks; drives routing alongside roles and priority. */
+  reliability?: ModelReliability;
 };
+
+export type ModelReliability = { calls: number; failures: number; timeouts: number; p50LatencyMs: number | null;
+  /** Benchmark pass rate per routing role (0–1) with sample counts. */
+  roles: Partial<Record<ModelRole, { passRate: number; samples: number; firstTokenMs: number | null }>> };
 
 /**
  * Per-model execution settings. Streaming lets slow but healthy models produce long outputs:

@@ -46,6 +46,8 @@ export default [
     route("productions", "routes/admin/productions.tsx"),
     route("resources", "routes/admin/resources.tsx"),
     route("ai", "routes/admin/ai.tsx"),
+    route("ai-skills", "routes/admin/ai-skills.tsx"),
+    route("creative-standards", "routes/admin/creative-standards.tsx"),
     route("users", "routes/admin/users.tsx"),
     route("audit", "routes/admin/audit.tsx"),
     route("configuration", "routes/admin/configuration.tsx"),

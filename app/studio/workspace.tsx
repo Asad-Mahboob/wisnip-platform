@@ -45,7 +45,7 @@ import type { Production } from "../production/types";
 import { AdminPlaceholder } from "../components/admin/admin-loading";
 import { useBlocker } from "react-router";
 
-const VideoExport = lazy(() => import("./video-export-panel").then(module => ({ default: module.VideoExport })));
+const VideoExport = lazy(() => import("./video-export-panel").then(module => ({ default: module.ExportPanel })));
 const SubtitleExport = lazy(() => import("./subtitle-export-panel").then(module => ({ default: module.SubtitleExport })));
 const ResourceLibrary = lazy(() => import("./resource-library-panel").then(module => ({ default: module.ResourceLibrary })));
 const AudioTools = lazy(() => import("./audio-tools").then(module => ({ default: module.AudioTools })));
@@ -1657,7 +1657,7 @@ function Workspace({
           Resource Library
         </button>
         <button className={button} aria-expanded={videoExport}
-          onClick={() => { setOpenedVideoExport(true); setVideoExport(!videoExport); }}>Export MP4</button>
+          onClick={() => { setOpenedVideoExport(true); setVideoExport(!videoExport); }}>Export</button>
         <button className={button} aria-expanded={subtitlesExport} onClick={() => setSubtitlesExport(!subtitlesExport)}>
           Export subtitles
         </button>
@@ -1776,7 +1776,7 @@ function Workspace({
           </button>
         </div>
       </div>
-      {openedVideoExport && <div hidden={!videoExport}><Suspense fallback={<AdminPlaceholder variant="editor" label="Loading MP4 export" />}>
+      {openedVideoExport && <div hidden={!videoExport}><Suspense fallback={<AdminPlaceholder variant="editor" label="Loading export" />}>
         <VideoExport production={snapshot.production} sceneId={scene.id}
           locked={!videoExport || pending || !!tool || !!timelineDraft || !!mixDraft}
           onAssociate={async (sceneId, prerender) => {

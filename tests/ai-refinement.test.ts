@@ -379,3 +379,50 @@ describe("Library term links", () => {
     expect(linkTerms("Bionic bonds", [{ term: "ionic bond", entryId: id1 }])).toEqual({});
   });
 });
+
+// ---------------------------------------------------------------------------
+// Benchmarks and reliability routing
+// ---------------------------------------------------------------------------
+import { runTask, VISION_TEST_IMAGE } from "../app/ai/models/benchmark.server";
+import { routeModels } from "../app/ai/models/router";
+import { decodePng } from "../app/export/image-analysis.server";
+
+describe("model benchmarks", () => {
+  it("scores tasks objectively and continues long output", async () => {
+    let calls = 0;
+    const fake = async (_c: unknown, request: CompletionRequest): Promise<CompletionResult> => {
+      calls++;
+      request.onDelta?.({ text: "x" });
+      const text = JSON.stringify(request.messages);
+      if (text.includes("40 small")) {
+        const fns = Array.from({ length: 20 }, (_, i) => `export function f${i + (calls > 1 ? 20 : 0)}() { return ${i}; }`).join("\n");
+        return { ...result(calls === 1 ? "```js\n" + fns + "\n" : fns + "\n```"), finishReason: calls === 1 ? "length" : "stop" };
+      }
+      if (text.includes("left half")) return result("{\"left\":\"blue\",\"right\":\"yellow\",\"shape\":\"top right\"}");
+      return result("no");
+    };
+    const long = await runTask({ baseUrl: "x", apiKey: "k" }, "m", "long-output", { completeFn: fake as never });
+    expect(long).toMatchObject({ ok: true, continuations: 1, details: { functions: 40 } });
+    expect(long.firstTokenMs).not.toBeNull();
+    const vision = await runTask({ baseUrl: "x", apiKey: "k" }, "m", "vision", { completeFn: fake as never });
+    expect(vision).toMatchObject({ ok: true, score: 10 });
+    const failing = await runTask({ baseUrl: "x", apiKey: "k" }, "m", "json", { completeFn: (async () => { throw new Error("socket hang up"); }) as never });
+    expect(failing).toMatchObject({ ok: false, errorKind: "network" });
+  });
+
+  it("uses a discriminating test image (two halves and a shape), not a solid colour", () => {
+    const image = decodePng(Buffer.from(VISION_TEST_IMAGE.split(",")[1], "base64"));
+    const at = (x: number, y: number) => Array.from(image.pixels.slice((y * image.width + x) * image.channels, (y * image.width + x) * image.channels + 3));
+    expect(at(4, 20)).toEqual([20, 60, 220]);
+    expect(at(60, 28)).toEqual([240, 210, 20]);
+    expect(at(48, 8)).toEqual([255, 255, 255]);
+  });
+
+  it("demotes measurably unreliable models and prefers measured fitness for the role", () => {
+    const tools = { chat: true, tools: true, json: true, stream: true, vision: false };
+    const a = { ...model("a", tools), reliability: { calls: 10, failures: 8, timeouts: 8, p50LatencyMs: 1000, roles: {} } };
+    const b = { ...model("b", tools), reliability: { calls: 10, failures: 1, timeouts: 0, p50LatencyMs: 9000, roles: { coding: { passRate: 1, samples: 3, firstTokenMs: 900 } } } };
+    const c = { ...model("c", tools), reliability: { calls: 10, failures: 0, timeouts: 0, p50LatencyMs: 500, roles: { coding: { passRate: 0, samples: 3, firstTokenMs: 400 } } } };
+    expect(routeModels([a, b, c], { role: "coding" }).map((m) => m.id)).toEqual(["b", "c", "a"]);
+  });
+});

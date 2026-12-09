@@ -48,6 +48,18 @@ export class ModelHealth {
 
 export type RouteOptions = { preferred?: string | null; health?: ModelHealth; exclude?: Set<string> };
 
+/** Measured as unreliable: most recent live calls failed (enough samples to mean something). */
+export function unreliable(model: ModelDescriptor) {
+  const r = model.reliability;
+  return !!r && r.calls >= 6 && r.failures / r.calls > 0.5;
+}
+
+/** Benchmark pass rate for the role (0–1), or null without enough samples. */
+export function measuredFit(model: ModelDescriptor, role?: ModelRole) {
+  const entry = role ? model.reliability?.roles[role] : undefined;
+  return entry && entry.samples >= 2 ? entry.passRate : null;
+}
+
 /** Returns candidates in the order they should be attempted. */
 export function routeModels(models: ModelDescriptor[], requirements: ModelRequirements, options: RouteOptions = {}): ModelDescriptor[] {
   const role = requirements.role;
@@ -56,7 +68,10 @@ export function routeModels(models: ModelDescriptor[], requirements: ModelRequir
     options.preferred && (model.id === options.preferred || model.model === options.preferred) ? 0 : 1,
     options.health?.coolingDown(model.id) ? 1 : 0,
     role && model.roles.includes(role) ? 0 : 1,
+    unreliable(model) ? 1 : 0,
     model.priority,
+    // Measured fitness for this kind of task (benchmarks), before conventional size hints.
+    -Math.round(10 * (measuredFit(model, role) ?? 0.5)),
     role === "fast" ? (model.probe.latencyMs ?? 60_000) : role && qualityRoles.includes(role) ? -sizeHint(model.model) : 0,
     model.probe.latencyMs ?? 60_000,
   ];

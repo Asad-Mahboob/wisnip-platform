@@ -6,6 +6,9 @@ import { isVoiceCompatible, DEFAULT_VOICES } from "../../runtime/audio/narration
 import { defineTool, type ToolContext } from "./registry";
 import { checkSceneCode, lintSceneRuntime, MAX_SCENE_CODE } from "./scene-code.server";
 import { publicBriefInput } from "../pipeline/production-graph.server";
+import { exportImages, imageExportSchema, saveImageResource } from "../../export/image-export.server";
+import { collectRenderResources } from "../../export/render-resources.server";
+import { renderingAvailable } from "../render/frames.server";
 
 const uuid = z.uuid();
 const code = z.strictObject({ language: z.enum(["javascript", "jsx", "typescript", "tsx"]).default("jsx"), source: z.string().min(1).max(MAX_SCENE_CODE) });
@@ -300,6 +303,35 @@ export const productionTools = [
       ctx.emit({ type: "artifact", kind: "job", name: title, summary: job.id });
       return { ok: true, summary: `Started production job ${job.id}. Progress is visible in the AI panel; the result is a draft for review.`,
         data: { jobId: job.id } };
+    },
+  }),
+  defineTool({
+    name: "export_production_images", risk: "draft", capability: "ai.agent",
+    description: "Export still images of a production's working draft through the same export pipeline as Studio's Export → Images: a frame, a range, " +
+      "an evenly spaced sequence, a contact sheet or interactive states, as PNG/JPEG/WebP (SVG only for pure vector frames), at a chosen scale, with " +
+      "transparent or coloured backgrounds. The raster images are saved as draft asset Resources in the Resource Library (never published); returns their ids. " +
+      "Use render_production_frames to look at frames; use this only when the user wants image files.",
+    input: z.strictObject({ productionId: uuid, options: imageExportSchema, name: z.string().trim().min(1).max(100).optional() }),
+    async run(input, ctx) {
+      if (!renderingAvailable()) return { ok: false, summary: "No render worker is configured (set WISNIP_EXPORT_CHROMIUM)." };
+      if (input.options.format === "svg") return { ok: false, summary: "SVG files cannot be stored as asset resources; ask the user to export SVG from Studio, or choose PNG/WebP." };
+      const working = await loadWorkingProduction(ctx.db, input.productionId);
+      if (!working) return { ok: false, summary: "Production not found." };
+      const signal = AbortSignal.any([ctx.signal, AbortSignal.timeout(10 * 60_000)]);
+      const { resources, signedAssets } = await collectRenderResources(ctx.db, working.production, signal);
+      const result = await exportImages(working.production, input.options, resources, signedAssets, signal);
+      const files = result.files.slice(0, 24);
+      const saved = [];
+      for (const file of files) {
+        const revision = await saveImageResource(ctx.db, file, `${input.name ?? working.production.title} — ${file.name.replace(/\.[a-z]+$/, "")}`,
+          { exportedFrom: input.productionId, productionVersion: working.version });
+        saved.push({ name: file.name, resourceId: revision.resourceId, revisionId: revision.revisionId });
+      }
+      ctx.emit({ type: "artifact", kind: "resource", name: `${saved.length} exported image(s)`, summary: saved.map((s) => s.resourceId).join(", ").slice(0, 300) });
+      return { ok: saved.length > 0, summary: `Saved ${saved.length} image(s) to the Resource Library as draft resources` +
+          (result.files.length > files.length ? ` (first 24 of ${result.files.length})` : "") + `. ${result.metrics.totalMs} ms total.` +
+          (result.errors.length ? "\nErrors: " + result.errors.join("; ") : ""),
+        data: { saved, errors: result.errors, metrics: result.metrics } };
     },
   }),
   defineTool({

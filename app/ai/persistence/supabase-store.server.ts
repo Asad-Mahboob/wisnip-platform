@@ -1,5 +1,6 @@
 // AiStore over the signed-in super administrator's Supabase session. Every query runs under RLS
 // as that user; the store has no credential of its own.
+import { loadReliability } from "../models/benchmark.server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { AiEvent, ModelDescriptor, StoredAiEvent } from "../types";
 import type { UsageRecord } from "../gateway";
@@ -55,7 +56,10 @@ export class SupabaseAiStore implements AiStore {
       .map((r: Row) => ({ id: r.id, label: r.label, kind: r.kind, baseUrl: r.base_url, apiKeyEnv: r.api_key_env, enabled: r.enabled }));
   }
   async listModels() {
-    return check(await this.db.from("ai_models").select("*").order("priority").order("model")).map(model);
+    const models = check(await this.db.from("ai_models").select("*").order("priority").order("model")).map(model);
+    // Measured reliability is advisory: routing works without it (e.g. before the migration).
+    const reliability = await loadReliability(this.db).catch(() => null);
+    return reliability ? models.map((m: ModelDescriptor) => ({ ...m, reliability: reliability.get(m.model) })) : models;
   }
   async upsertModels(rows: ModelUpsert[]) {
     if (!rows.length) return;
