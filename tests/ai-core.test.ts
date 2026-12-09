@@ -114,6 +114,17 @@ describe("model gateway", () => {
     await expect(gateway.complete({ purpose: "test", messages: [{ role: "user", content: "x" }] })).rejects.toBeInstanceOf(BudgetExceeded);
   });
 
+  it("falls back immediately when a model exceeds the request deadline", async () => {
+    const completeFn = vi.fn(async (_c: unknown, request: CompletionRequest) => {
+      if (request.model === "slow") throw new ProviderError("timeout", "The model request timed out.");
+      return result("fast answer");
+    });
+    const gateway = new ModelGateway({ models: async () => [model("slow", full, { priority: 1 }), model("fast", full, { priority: 2 })],
+      connection: () => ({ baseUrl: "x", apiKey: "k" }), completeFn, retry: fastRetry, health: new ModelHealth() });
+    expect((await gateway.complete({ purpose: "t", messages: [] })).content).toBe("fast answer");
+    expect(completeFn.mock.calls.map((c) => (c[1] as CompletionRequest).model)).toEqual(["slow", "fast"]);
+  });
+
   it("does not fall back on cancellation or invalid requests", async () => {
     const completeFn = vi.fn().mockRejectedValue(new ProviderError("invalid", "bad"));
     const gateway = new ModelGateway({ models: async () => [model("a", full), model("b", full)], connection: () => ({ baseUrl: "x", apiKey: "k" }),

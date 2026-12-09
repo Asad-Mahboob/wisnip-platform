@@ -10,11 +10,13 @@ export const SANDBOX_MODULES = ["react", "react/jsx-runtime", "react/jsx-dev-run
 export const SCENE_CODE_CONTRACT = `Scene code contract (Wisnip Visual Runtime):
 - One ES module whose default export is a React component. It receives props:
   { frame, time, globalFrame, globalTime, fps, width, height, durationInFrames, playing, properties, parameters, quality }.
+- Destructure every prop you use from the component's argument (e.g. \`function Scene({ time, width, height })\`); undeclared names crash the scene.
 - Rendering must be a pure function of \`frame\`/\`time\` (deterministic export). Never use Date.now, setInterval, requestAnimationFrame loops,
   Math.random without a seed, or CSS animations; derive every motion from \`time\`.
 - Allowed imports only: ${SANDBOX_MODULES.join(", ")}, and resource aliases declared by the production. No network, fetch, workers, eval or DOM globals beyond the component's own elements.
 - For 3D: create one THREE.WebGLRenderer in a useLayoutEffect keyed on width/height, append its canvas to a ref'd div sized 100%×100%,
   render the scene inside a second useLayoutEffect that depends on [frame], and dispose geometry, materials and the renderer on cleanup.
+- GLSL: float literals only (1.0, 255.0), no hex numbers; three.js objects are built imperatively, never as React elements.
 - Procedural environments, shaders (THREE.ShaderMaterial with time uniforms), instanced geometry, particles and post-like effects are encouraged.
 - Keep code under 40 KB. Use plain JavaScript or JSX (language "jsx").`;
 

@@ -32,8 +32,8 @@ const seed = (model: string, vision: boolean, roles: ModelRole[], priority: numb
   probe: { ...full, vision }, contextWindow: null, maxOutputTokens: null });
 const models = [
   seed("nvidia/nemotron-3-ultra-550b-a55b", false, ["reasoning", "planning", "coding"], 10),
+  seed("poolside/laguna-xs-2.1", false, ["coding"], 5),
   seed("nvidia/nemotron-3.5-super-vl-120b-a12b", true, ["vision", "evaluation", "writing", "reasoning"], 20),
-  seed("poolside/laguna-xs-2.1", false, ["coding"], 30),
   seed("nvidia/nemotron-3.5-lightning-30b-a3b", false, ["fast"], 40),
 ];
 

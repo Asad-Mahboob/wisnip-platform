@@ -176,7 +176,7 @@ export function buildProductionGraph(deps: PipelineDeps, checkpointer: BaseCheck
     }
   };
   const ask = <T>(purpose: string, schema: z.ZodType<T>, name: string, prompt: string, role: "reasoning" | "planning" | "writing" | "evaluation" = "reasoning") =>
-    gateway.structured({ purpose: "pipeline." + purpose, name, schema, signal, preferred: deps.preferredModel, maxTokens: 6000,
+    gateway.structured({ purpose: "pipeline." + purpose, name, schema, signal, preferred: deps.preferredModel, maxTokens: 12_000,
       requirements: { role }, messages: [{ role: "system", content: SYSTEM }, { role: "user", content: prompt }] }).then((r) => r.value);
   const brief = (s: PipelineState) => s.brief!;
   const verifiedFacts = (s: PipelineState) => s.research!.facts.map((f) => `- ${f.claim}: ${f.detail}`).join("\n");
@@ -309,7 +309,9 @@ export function buildProductionGraph(deps: PipelineDeps, checkpointer: BaseCheck
       const result = await gateway.complete({ purpose: "pipeline.code", requirements: { role: "coding" }, preferred: deps.preferredModel,
         messages, maxTokens: 12_000, temperature: 0.4, signal, timeoutMs: 240_000 });
       const source = extractCode(result.content);
-      const check = source ? checkSceneCode({ language: "jsx", source }, aliases) : { ok: false as const, errors: ["No code block was returned."] };
+      const base = source ? checkSceneCode({ language: "jsx", source }, aliases) : { ok: false as const, errors: ["No code block was returned."] };
+      const lint = source ? lintSceneRuntime(source) : [];
+      const check = base.ok && lint.length ? { ok: false as const, errors: lint } : base;
       if (check.ok) return source;
       messages.push({ role: "assistant", content: result.content },
         { role: "user", content: "The code failed validation:\n- " + check.errors.join("\n- ") + "\nReturn the complete corrected module." });
@@ -474,8 +476,15 @@ export function buildProductionGraph(deps: PipelineDeps, checkpointer: BaseCheck
       for (const frame of frames) content.push({ type: "text", text: `Scene ${sceneOf(frame.frame)}, frame ${frame.frame}:` },
         { type: "image", url: frame.dataUrl, detail: "low" });
       const value = await gateway.structured({ purpose: "pipeline.evaluate", name: "evaluation", schema: evaluationSchema, signal,
-        requirements: { vision: frames.length > 0, role: frames.length ? "vision" : "evaluation" }, maxTokens: 4000,
-        messages: [{ role: "system", content: SYSTEM + " You are the film's critical reviewer." }, { role: "user", content }] }).then((r) => r.value);
+        requirements: { vision: frames.length > 0, role: frames.length ? "vision" : "evaluation" }, maxTokens: 12_000,
+        messages: [{ role: "system", content: SYSTEM + " You are the film's critical reviewer." }, { role: "user", content }] })
+        .then((r) => r.value, (error: unknown) => {
+          // A failed review must not discard a finished draft: record it and continue with runtime evidence only.
+          if (signal.aborted || (error instanceof Error && ["CredentialsUnavailable", "BudgetExceeded"].includes(error.name))) throw error;
+          const reason = error instanceof Error ? error.message : String(error);
+          ctx.emit({ type: "error", message: "Evaluation unavailable: " + reason.slice(0, 300), retryable: true });
+          return { score: 0, summary: "Automatic evaluation was unavailable: " + reason.slice(0, 300), scenes: [] } as Evaluation;
+        });
       for (const [index, code] of s.code.entries())
         if (code.issues.length && !value.scenes.some((scene) => scene.index === index && !scene.acceptable))
           value.scenes.push({ index, acceptable: false, problems: code.issues });
@@ -484,7 +493,21 @@ export function buildProductionGraph(deps: PipelineDeps, checkpointer: BaseCheck
     }, (v) => `score ${v.evaluation.score}/10`);
   }
 
-  const failing = (s: PipelineState) => (s.evaluation?.scenes ?? []).filter((scene) => !scene.acceptable && scene.index < (s.storyboard?.scenes.length ?? 0));
+  const failing = (s: PipelineState) => {
+    const flagged = (s.evaluation?.scenes ?? []).filter((scene) => !scene.acceptable && scene.index < (s.storyboard?.scenes.length ?? 0));
+    // Runtime errors are concrete evidence even when the reviewer missed them: attribute them to the scenes they name.
+    for (const error of s.render?.errors ?? []) {
+      const missing = /\b([A-Za-z_$][\w$]*) is not defined/.exec(error)?.[1];
+      const suspects = s.code.map((code, index) => ({ code, index }))
+        .filter(({ code }) => missing ? new RegExp("\\b" + missing.replace(/\$/g, "\\$") + "\\b").test(code.source) : false);
+      for (const { index } of suspects.length ? suspects : []) {
+        const existing = flagged.find((scene) => scene.index === index);
+        if (existing) { if (!existing.problems.includes(error)) existing.problems.push(error.split("\n")[0]); }
+        else flagged.push({ index, acceptable: false, problems: [error.split("\n")[0] + " — declare it, e.g. destructure it from the component props."] });
+      }
+    }
+    return flagged;
+  };
 
   async function correct(s: PipelineState) {
     return stage("correct", async () => {
@@ -537,7 +560,7 @@ export function buildProductionGraph(deps: PipelineDeps, checkpointer: BaseCheck
   }
 
   const shouldCorrect = (s: PipelineState) => {
-    if (!failing(s).length && !(s.render?.errors.length)) return "run_finalize";
+    if (!failing(s).length) return "run_finalize";
     if (!ctx.budget || ctx.budget.allowRenderIteration()) return "run_correct";
     return "run_finalize";
   };
@@ -575,6 +598,19 @@ export function buildProductionGraph(deps: PipelineDeps, checkpointer: BaseCheck
     .addEdge("run_correct", "run_assemble")
     .addEdge("run_finalize", END)
     .compile({ checkpointer });
+}
+
+/** Mistakes the static sandbox check cannot see but that crash or blank a scene at runtime (found in live runs). */
+export function lintSceneRuntime(source: string): string[] {
+  const problems: string[] = [];
+  const shaders = [...source.matchAll(/`([^`]*\b(?:gl_FragColor|gl_Position|void\s+main)\b[^`]*)`/g)].map((m) => m[1]);
+  if (shaders.some((glsl) => /\b0x[0-9a-fA-F]+\b/.test(glsl)))
+    problems.push("GLSL has no hex literals: write colours as float literals such as vec3(0.0, 1.0, 1.0), or pass a THREE.Color uniform.");
+  if (shaders.some((glsl) => /(?<![\w.])\d+\s*[/*]\s*\d*\.\d/.test(glsl)))
+    problems.push("GLSL does not mix int and float: write integer constants with a decimal point (255.0, not 255).");
+  if (/\.add\(\s*</.test(source) || /\.add\(\s*(?:React\.)?createElement\(/.test(source))
+    problems.push("THREE.Object3D.add takes three.js objects, never React elements: build meshes with new THREE.Mesh(...).");
+  return problems;
 }
 
 export function extractCode(text: string): string | null {

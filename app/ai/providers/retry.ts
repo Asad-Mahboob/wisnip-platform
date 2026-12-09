@@ -29,7 +29,9 @@ export async function withRetry<T>(
       return await run(attempt);
     } catch (raw) {
       const error = toProviderError(raw, options.signal);
-      if (!error.retryable || attempt >= policy.attempts || options.signal?.aborted) throw error;
+      // Our own deadline (status 0) means the model is too slow for this request: fall back instead of waiting again.
+      const localTimeout = error.kind === "timeout" && error.status === 0;
+      if (!error.retryable || localTimeout || attempt >= policy.attempts || options.signal?.aborted) throw error;
       const delay = backoff(policy, attempt, error.retryAfterMs);
       options.onRetry?.(error, attempt, delay);
       await sleep(delay, options.signal);

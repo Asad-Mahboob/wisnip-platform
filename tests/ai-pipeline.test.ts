@@ -5,7 +5,7 @@ import { JobRunner } from "../app/ai/jobs/runner";
 import { ModelHealth } from "../app/ai/models/router";
 import { MemoryAiStore } from "../app/ai/persistence/memory-store";
 import { composeScene } from "../app/ai/pipeline/score";
-import { extractCode, fallbackScene, type PipelineServices } from "../app/ai/pipeline/production-graph.server";
+import { extractCode, lintSceneRuntime, fallbackScene, type PipelineServices } from "../app/ai/pipeline/production-graph.server";
 import { sceneFrames, spokenSeconds, subtitleCues } from "../app/ai/pipeline/timing";
 import { checkSceneCode } from "../app/ai/tools/scene-code.server";
 import type { CompletionRequest, CompletionResult } from "../app/ai/providers/openai-compatible";
@@ -47,7 +47,7 @@ describe("pipeline building blocks", () => {
 const goodScene = (label: string) => "```jsx\nimport React from \"react\";\nexport default function Scene({ time }) {\n" +
   `  return <div style={{ opacity: Math.min(1, time) }}>${label}</div>;\n}\n\`\`\``;
 
-function scriptedModel(options: { badFirstCode?: boolean; failEvaluationOnce?: boolean; crashOnLibrary?: () => boolean }) {
+function scriptedModel(options: { badFirstCode?: boolean; failEvaluationOnce?: boolean; crashOnLibrary?: () => boolean; brokenEvaluation?: boolean; renderErrorOnce?: string }) {
   let evaluations = 0;
   let codeCalls = 0;
   const calls: string[] = [];
@@ -76,6 +76,7 @@ function scriptedModel(options: { badFirstCode?: boolean; failEvaluationOnce?: b
       case "resource_choice": return JSON.stringify({ reuse: [{ resourceId: "res-atom", alias: "atom-rig", usage: "Atoms in scene 1" }], create: [] });
       case "evaluation":
         evaluations++;
+        if (options.brokenEvaluation) return "{\"score\": 7, \"summary\": \"truncated";
         if (options.failEvaluationOnce && evaluations === 1)
           return JSON.stringify({ score: 4, summary: "Scene 2 is too flat.", scenes: [{ index: 0, acceptable: true, problems: [] },
             { index: 1, acceptable: false, problems: ["The lattice has no depth."] }] });
@@ -126,11 +127,14 @@ function setup(options: Parameters<typeof scriptedModel>[0] = {}, render = true)
   const script = scriptedModel(options);
   const data = memoryServices(options.crashOnLibrary);
   const renders: number[] = [];
+  let renderError = options.renderErrorOnce;
   const makeRunner = (id: string) => new JobRunner({
     workerId: id, renewEveryMs: 10, flushEveryMs: 5,
     environment: () => ({ store, db: {} as never, render: render ? async (input) => {
       renders.push(1);
-      return { frames: [{ frame: 10, dataUrl: "data:image/jpeg;base64,AAAA" }], errors: [], metrics: { totalMs: 1 } };
+      const errors = renderError ? [renderError] : [];
+      renderError = undefined;
+      return { frames: [{ frame: 10, dataUrl: "data:image/jpeg;base64,AAAA" }], errors, metrics: { totalMs: 1 } };
       void input;
     } : undefined }),
     executors: { production: createProductionExecutor({ capabilities: () => caps, services: () => data.services,
@@ -210,6 +214,36 @@ describe("production pipeline", () => {
     for (const stage of ["research", "verification", "objectives", "storyboard", "art_direction"])
       expect(script.calls.filter((c) => c === stage)).toHaveLength(1);
     expect((done.result as { renderSkipped: string }).renderSkipped).toMatch(/No render worker/);
+  });
+
+  it("keeps the draft when evaluation output is unusable", async () => {
+    const { store, data, makeRunner } = setup({ brokenEvaluation: true });
+    const job = await store.createJob({ kind: "production", mode: "agent", title: "Salt", input: brief });
+    makeRunner("w1").start(store.userId, job.id);
+    const done = await settle(store, job.id, ["succeeded", "failed"]);
+    expect(done.status).toBe("succeeded");
+    expect((done.result as { evaluation: { summary: string } }).evaluation.summary).toMatch(/unavailable/);
+    expect(data.revisions).toHaveLength(1);
+  });
+
+  it("attributes runtime errors to the scene that caused them and corrects only that scene", async () => {
+    const { store, script, renders, makeRunner } = setup({ renderErrorOnce: "ReferenceError: lattice is not defined\n    at Scene" });
+    const job = await store.createJob({ kind: "production", mode: "agent", title: "Salt", input: brief });
+    makeRunner("w1").start(store.userId, job.id);
+    const done = await settle(store, job.id, ["succeeded", "failed"]);
+    expect(done.status).toBe("succeeded");
+    expect(renders).toHaveLength(2);
+    const revisions = script.calls.filter((c) => c === "code:revise");
+    expect(revisions).toHaveLength(1);
+    expect((done.result as { remainingIssues: unknown[] }).remainingIssues).toEqual([]);
+  });
+
+  it("lints shader and three.js mistakes the sandbox check cannot see", () => {
+    expect(lintSceneRuntime("const f = `void main(){ float r = 0xFF / 255.0; gl_FragColor = vec4(r); }`;")[0]).toMatch(/hex/);
+    expect(lintSceneRuntime("const f = `void main(){ float r = 128 / 255.0; gl_FragColor = vec4(r); }`;")[0]).toMatch(/int and float/);
+    expect(lintSceneRuntime("const f = `void main(){ gl_FragColor = vec4(1.0, 0.5, 0.0, 1.0); }`;")).toEqual([]);
+    expect(lintSceneRuntime("scene.add(<group />);")).toHaveLength(1);
+    expect(lintSceneRuntime("scene.add(new THREE.Mesh(g, m)); const c = 0xff00ff;")).toEqual([]);
   });
 
   it("refuses to run outside Agent mode", async () => {

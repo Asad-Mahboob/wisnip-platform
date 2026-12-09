@@ -59,7 +59,7 @@ Environment: `NVIDIA_API_KEY` (required for AI), optional `NVIDIA_BASE_URL`, and
 
 ## Verification
 
-- `npx vitest run`: 374 passed, 4 skipped. The skipped tests are the opt-in live demo and existing export or render tests that need local binaries. Coverage includes:
+- `npx vitest run`: 378 passed, 4 skipped. The skipped tests are the opt-in live demo and existing export or render tests that need local binaries. Coverage includes:
   - `tests/database-migrations.test.ts`: 14 tests running every migration in PGlite as the `authenticated` role with RLS, covering exclusivity, job isolation, leases, last-admin protection, audit immutability, dedupe, autosave, cleanup protections and stale tokens, moderation and analytics.
   - `tests/ai-core.test.ts`: routing, retries, streaming parse, fallback, budgets, structured output repair, tool authorization, approval interrupt and resume executing each tool exactly once, rejection, resume after worker loss, cancellation.
   - `tests/ai-pipeline.test.ts`: end-to-end pipeline with a scripted model, a correction loop within budget, resume at the interrupted stage, and Agent-only enforcement.
@@ -71,6 +71,25 @@ Environment: `NVIDIA_API_KEY` (required for AI), optional `NVIDIA_BASE_URL`, and
   - Public home, Flow and Library were rendered against the live project with no errors.
   - Unauthenticated `/admin/ai` and `/admin/ai-api` (GET and POST) redirect.
 - Live demo: `WISNIP_LIVE_AI=1 npx vitest run tests/ai-live.test.ts`. An Agent-mode request starts the pipeline through the assistant's `start_production_pipeline` tool, and the pipeline runs on NVIDIA models with real Chromium frames. Artifacts are written to `build/ai-demo/` (production JSON, frames, storyboard, evaluation, event log, model-call log).
+
+### Live results (2026-12-09)
+
+| Run | Outcome | What it taught |
+|---|---|---|
+| 1 | Failed after 22 min | The reasoning model timed out on scene code three times and was retried instead of replaced. The reviewer's JSON was truncated at 4,000 tokens, which failed a finished draft. A scene used an undeclared variable. |
+| 2 | **Succeeded in 10 min**: "From Atoms to Crystals: The Birth of Table Salt", 7 scenes, 6 frames, 1 AI revision, 1 Flow draft, 23 model calls, about 104k tokens | Two correction rounds fixed some scenes. The reviewer scored the draft 4/10 and reported 4 scenes as remaining issues. |
+
+Fixes made after run 1:
+- Our own request deadline now falls back to the next model instead of retrying the same one.
+- Structured stage outputs have 12,000 tokens of room.
+- A failed review keeps the draft and records that the review was unavailable.
+- Runtime errors are attributed to the scene that names the failing identifier.
+
+Fixes made after run 2:
+- A runtime lint rejects GLSL hex literals, int and float mixing, and React elements passed to `Object3D.add` before rendering.
+- The scene contract now states these rules.
+
+**Honest quality assessment:** the pipeline reliably produces a reviewable, structurally valid draft. Cinematic quality from current open models is uneven: some scenes render blank, and one scene showed wrong numbers despite the verified facts. The evaluation stage catches these and lists them for the human reviewer. Expect to finish AI drafts in Studio rather than publish them as delivered. Model choice matters most here; reassign the coding role in **AI administration** as better models appear.
 
 ## Limitations and remaining work
 
