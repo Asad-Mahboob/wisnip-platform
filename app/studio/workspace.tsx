@@ -1,4 +1,5 @@
 import { attachPreparedNarration, narrationFromSubtitles, narrationSourceIdentity } from "./narration-commands";
+import { publishStudioContext } from "../ai/studio-context";
 import { narrationKey, narrationSettings } from "../runtime/audio/narration/prepared";
 import { sceneFingerprint } from "../production/prerender";
 import { insertLibraryResource, updateLibraryReference, removeLibraryReference } from "./resource-commands";
@@ -713,6 +714,12 @@ function Workspace({
   }
   const pendingEdits = pending || !!tool || busy || !!mixDraft || !!timelineDraft;
   const unsaved = snapshot.dirty || pendingEdits;
+  // Tell the AI panel what is open, so it inspects the right production and never overwrites unsaved work.
+  useEffect(() => {
+    publishStudioContext({ productionId: snapshot.production.id, sceneId: scene.id, sceneName: scene.name, unsaved,
+      mode: snapshot.production.settings.mode });
+  }, [snapshot.production.id, scene.id, scene.name, unsaved, snapshot.production.settings.mode]);
+  useEffect(() => () => publishStudioContext(undefined), []);
   const blocker = useBlocker(({ currentLocation, nextLocation }) => unsaved &&
     (currentLocation.pathname !== nextLocation.pathname || currentLocation.search !== nextLocation.search));
   useEffect(() => {

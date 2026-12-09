@@ -29,5 +29,16 @@ export function sanitizeContext(raw: unknown): AiPageContext | null {
     path = url.pathname.slice(0, 160) + (query.length ? "?" + new URLSearchParams(query).toString() : "");
   } catch { return null; }
   const selection = Array.isArray(input.selection) ? input.selection.map(reference).filter((x) => !!x).slice(0, 10) : undefined;
-  return { path, title: clean(input.title, 120), entity: reference(input.entity), selection: selection?.length ? selection : undefined };
+  return { path, title: clean(input.title, 120), entity: reference(input.entity), selection: selection?.length ? selection : undefined, studio: studio(input.studio) };
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function studio(value: unknown): AiPageContext["studio"] {
+  if (!value || typeof value !== "object") return undefined;
+  const s = value as Record<string, unknown>;
+  if (typeof s.productionId !== "string" || !UUID.test(s.productionId)) return undefined;
+  return { productionId: s.productionId, sceneId: typeof s.sceneId === "string" && ID.test(s.sceneId) ? s.sceneId : undefined,
+    sceneName: clean(s.sceneName, 80), unsaved: s.unsaved === true,
+    savedVersion: Number.isInteger(s.savedVersion) && (s.savedVersion as number) >= 0 ? s.savedVersion as number : undefined,
+    mode: typeof s.mode === "string" && ["timeline", "interactive", "hybrid"].includes(s.mode) ? s.mode : undefined };
 }

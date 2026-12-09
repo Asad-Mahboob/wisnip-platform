@@ -91,6 +91,8 @@ export type AiPageContext = {
   title?: string;
   entity?: { type: string; id: string; label?: string };
   selection?: { type: string; id: string; label?: string }[];
+  /** Studio only: what is open and whether the administrator's working document has unsaved edits. */
+  studio?: { productionId: string; sceneId?: string; sceneName?: string; unsaved: boolean; savedVersion?: number; mode?: string };
 };
 
 export type AiReference = { type: "production" | "resource" | "catalogue" | "job"; id: string; label?: string };

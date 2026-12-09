@@ -21,6 +21,17 @@ describe("page context sanitizing", () => {
     expect(sanitizeContext({ path: "https://evil.test/admin" })).toMatchObject({ path: "/admin" });
     expect(sanitizeContext("nope")).toBeNull();
   });
+
+  it("keeps a validated Studio context and tells the assistant about unsaved edits", async () => {
+    const id = "6f1c1d2e-3a4b-4c5d-8e9f-0a1b2c3d4e5f";
+    const context = sanitizeContext({ path: "/admin/studio?id=" + id,
+      studio: { productionId: id, sceneId: "scene_1", sceneName: "Lattice\u0000 for a@b.co", unsaved: true, mode: "timeline", code: "secret source" } });
+    expect(context?.studio).toEqual({ productionId: id, sceneId: "scene_1", sceneName: "Lattice  for [email]", unsaved: true, savedVersion: undefined, mode: "timeline" });
+    expect(sanitizeContext({ path: "/admin", studio: { productionId: "not-a-uuid", unsaved: true } })?.studio).toBeUndefined();
+    const { systemPrompt } = await import("../app/ai/graphs/assistant.server");
+    expect(systemPrompt("agent", context)).toMatch(/UNSAVED edits/);
+    expect(systemPrompt("agent", { path: "/admin", studio: { productionId: id, unsaved: false } })).toMatch(/reload Studio/);
+  });
 });
 
 describe("provider credentials", () => {

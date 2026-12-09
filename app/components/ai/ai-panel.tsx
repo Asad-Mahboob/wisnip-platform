@@ -1,5 +1,6 @@
 // The persistent AI sidebar. Lazy-loaded by the admin layout only for super administrators and
 // only once opened, so it adds nothing to public bundles or to admin pages until used.
+import { currentStudioContext } from "../../ai/studio-context";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Clapperboard, ImagePlus, Maximize2, Minimize2, Plus, Send, X } from "lucide-react";
 import type { AiMode, AiPageContext } from "../../ai/types";
@@ -56,6 +57,7 @@ export default function AiPanel({ context, expanded, onToggleExpand, onClose }: 
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [includeContext, setIncludeContext] = useState(true);
   const [selection, setSelection] = useState<AiPageContext["selection"]>();
+  const [studio, setStudio] = useState<AiPageContext["studio"]>(currentStudioContext);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
@@ -84,12 +86,14 @@ export default function AiPanel({ context, expanded, onToggleExpand, onClose }: 
   // Pages (e.g. Studio) can publish their current selection without coupling to the panel.
   useEffect(() => {
     const listener = (event: Event) => setSelection((event as CustomEvent<AiPageContext["selection"]>).detail);
+    const studioListener = (event: Event) => setStudio((event as CustomEvent<AiPageContext["studio"]>).detail);
     window.addEventListener("wisnip:ai-selection", listener);
-    return () => window.removeEventListener("wisnip:ai-selection", listener);
+    window.addEventListener("wisnip:ai-studio", studioListener);
+    return () => { window.removeEventListener("wisnip:ai-selection", listener); window.removeEventListener("wisnip:ai-studio", studioListener); };
   }, []);
-  useEffect(() => setSelection(undefined), [context.path]);
+  useEffect(() => { setSelection(undefined); if (!context.path.startsWith("/admin/studio")) setStudio(undefined); }, [context.path]);
 
-  const effectiveContext = useMemo(() => includeContext ? { ...context, selection } : null, [includeContext, context, selection]);
+  const effectiveContext = useMemo(() => includeContext ? { ...context, selection, studio } : null, [includeContext, context, selection, studio]);
   const availableModels = boot?.models.filter((m) => m.enabled && m.available) ?? [];
   const configured = boot?.providers.some((p) => p.configured) ?? true;
 
