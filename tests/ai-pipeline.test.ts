@@ -1,0 +1,222 @@
+import { describe, expect, it } from "vitest";
+import { ModelGateway } from "../app/ai/gateway";
+import { createProductionExecutor } from "../app/ai/jobs/production-executor.server";
+import { JobRunner } from "../app/ai/jobs/runner";
+import { ModelHealth } from "../app/ai/models/router";
+import { MemoryAiStore } from "../app/ai/persistence/memory-store";
+import { composeScene } from "../app/ai/pipeline/score";
+import { extractCode, fallbackScene, type PipelineServices } from "../app/ai/pipeline/production-graph.server";
+import { sceneFrames, spokenSeconds, subtitleCues } from "../app/ai/pipeline/timing";
+import { checkSceneCode } from "../app/ai/tools/scene-code.server";
+import type { CompletionRequest, CompletionResult } from "../app/ai/providers/openai-compatible";
+import { validateProduction, type Production } from "../app/production";
+import type { AiCapability } from "../app/ai/tools/registry";
+import type { ModelDescriptor } from "../app/ai/types";
+
+describe("pipeline building blocks", () => {
+  it("composes a deterministic score within the scene", () => {
+    const direction = { key: "D", mode: "minor" as const, tempo: 92, mood: "wonder" as const, intensity: [0.2, 0.9] };
+    const a = composeScene(direction, 1, 12);
+    expect(composeScene(direction, 1, 12)).toEqual(a);
+    expect(a.notes.length).toBeGreaterThan(20);
+    expect(a.notes.every((note) => note.startTime < 12 && note.startTime + note.duration <= 12.001 && note.frequency > 20)).toBe(true);
+    expect(composeScene(direction, 0, 12).notes.length).toBeLessThan(a.notes.length);
+  });
+
+  it("fits scenes to narration and splits subtitles in order", () => {
+    const text = "Sodium gives up one electron. Chlorine takes it gladly! Together they form table salt, a crystal lattice of ions.";
+    expect(spokenSeconds(text)).toBeCloseTo(19 / 2.5, 1);
+    const frames = sceneFrames(4, text, 30);
+    expect(frames).toBe(Math.round((19 / 2.5 + 1.5) * 30));
+    const cues = subtitleCues(text, frames, 30);
+    expect(cues.map((c) => c.text)).toEqual(["Sodium gives up one electron.", "Chlorine takes it gladly!", "Together they form table salt, a crystal lattice of ions."]);
+    for (let i = 1; i < cues.length; i++) expect(cues[i].startFrame).toBe(cues[i - 1].startFrame + cues[i - 1].durationInFrames);
+    expect(cues.at(-1)!.startFrame + cues.at(-1)!.durationInFrames).toBeLessThanOrEqual(frames);
+  });
+
+  it("extracts code and produces a valid placeholder", () => {
+    expect(extractCode("Here:\n```jsx\nexport default () => null;\n```")).toBe("export default () => null;");
+    expect(extractCode("no code")).toBeNull();
+    expect(checkSceneCode({ language: "jsx", source: fallbackScene("Ions \"and\" salt", { palette: ["#000000", "#ff0000", "#ffffff"] }) })).toEqual({ ok: true });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// End-to-end pipeline with a scripted model and in-memory services
+// ---------------------------------------------------------------------------
+const goodScene = (label: string) => "```jsx\nimport React from \"react\";\nexport default function Scene({ time }) {\n" +
+  `  return <div style={{ opacity: Math.min(1, time) }}>${label}</div>;\n}\n\`\`\``;
+
+function scriptedModel(options: { badFirstCode?: boolean; failEvaluationOnce?: boolean; crashOnLibrary?: () => boolean }) {
+  let evaluations = 0;
+  let codeCalls = 0;
+  const calls: string[] = [];
+  const reply = (request: CompletionRequest): string => {
+    const name = request.schema?.name;
+    if (name) calls.push(name);
+    switch (name) {
+      case "research": return JSON.stringify({ topic: "Ionic bonding", facts: [
+        { claim: "Sodium has one valence electron", detail: "Na: 2,8,1", confidence: "established" },
+        { claim: "Chlorine has seven valence electrons", detail: "Cl: 2,8,7", confidence: "established" },
+        { claim: "Salt is a molecule", detail: "NaCl molecules", confidence: "likely" },
+        { claim: "NaCl forms a cubic lattice", detail: "Each ion has six neighbours", confidence: "established" }],
+        misconceptions: ["Ionic compounds are discrete molecules"], safety: [] });
+      case "verification": return JSON.stringify({ verdicts: [{ index: 0, verdict: "correct" }, { index: 1, verdict: "correct" },
+        { index: 2, verdict: "remove" }, { index: 3, verdict: "corrected", correction: "Each ion is surrounded by six of the opposite charge" }] });
+      case "objectives": return JSON.stringify({ title: "The Salt Pact", summary: "How sodium and chlorine become salt.",
+        objectives: ["Explain electron transfer", "Describe the NaCl lattice"] });
+      case "storyboard":
+        return JSON.stringify({ description: "A cinematic journey into salt.", scenes: [
+          { name: "Two lonely atoms", purpose: "Meet Na and Cl", seconds: 6, visual: "Glowing atoms drift in a dark nebula", technique: "three",
+            narration: "Sodium has one restless electron. Chlorine needs exactly one more.", onScreenText: ["Na", "Cl"] },
+          { name: "The lattice", purpose: "Show the crystal", seconds: 8, visual: "Camera pulls back through an endless cubic lattice", technique: "shader",
+            narration: "Billions of ions lock into a cube. Each one surrounded by six partners.", onScreenText: [] }] });
+      case "art_direction": return JSON.stringify({ palette: ["#050816", "#ffb703", "#8ecae6"], typography: "Geometric sans", motion: "Slow dolly",
+        lighting: "Rim light", continuity: "Same nebula", music: { key: "D", mode: "minor", tempo: 84, mood: "wonder", intensity: [0.3] } });
+      case "resource_choice": return JSON.stringify({ reuse: [{ resourceId: "res-atom", alias: "atom-rig", usage: "Atoms in scene 1" }], create: [] });
+      case "evaluation":
+        evaluations++;
+        if (options.failEvaluationOnce && evaluations === 1)
+          return JSON.stringify({ score: 4, summary: "Scene 2 is too flat.", scenes: [{ index: 0, acceptable: true, problems: [] },
+            { index: 1, acceptable: false, problems: ["The lattice has no depth."] }] });
+        return JSON.stringify({ score: 8, summary: "Clear and cinematic.", scenes: [{ index: 0, acceptable: true, problems: [] }, { index: 1, acceptable: true, problems: [] }] });
+    }
+    const prompt = JSON.stringify(request.messages);
+    codeCalls++;
+    calls.push(prompt.includes("Revise this code") ? "code:revise" : "code");
+    if (options.badFirstCode && codeCalls === 1) return "```jsx\nexport default function Scene() { return fetch('/x'); }\n```";
+    return goodScene(prompt.includes("The lattice") && prompt.includes("Scene: The lattice") ? "lattice" : "atoms");
+  };
+  const completeFn = async (_c: unknown, request: CompletionRequest): Promise<CompletionResult> => ({ content: reply(request), reasoning: "", toolCalls: [],
+    usage: { promptTokens: 1, completionTokens: 1 }, finishReason: "stop", model: "scripted", latencyMs: 1 });
+  return { completeFn, calls };
+}
+
+function memoryServices(crashOnLibrary?: () => boolean) {
+  const productions = new Map<string, { production: Production; version: number }>();
+  const revisions: { id: string; label: string }[] = [];
+  const flows: string[] = [];
+  const services: PipelineServices = {
+    async listCodeResources() {
+      if (crashOnLibrary?.()) throw Object.assign(new Error("session expired"), { name: "CredentialsUnavailable" });
+      return [{ id: "res-atom", revisionId: "rev-atom", name: "Atom rig", kind: "character" }]; },
+    async loadResource() { return null; }, // invalid document: the pipeline must skip it rather than attach it
+    async createResource(resource) { return { resourceId: resource.id, revisionId: resource.revisionId }; },
+    async loadProduction(id) { const p = productions.get(id); return p ? structuredClone(p) : null; },
+    async saveProduction(production, expected, revision) {
+      const parsed = validateProduction(production);
+      if (!parsed.success) throw new Error("invalid");
+      const current = productions.get(production.id);
+      if ((current?.version ?? 0) !== expected) throw new Error("conflict");
+      productions.set(production.id, { production: structuredClone(production), version: expected + 1 });
+      if (revision) revisions.push({ id: "rev-" + revisions.length, label: revision.label });
+      return { version: expected + 1, revision: revision ? revisions.at(-1)!.id : null };
+    },
+    async createFlowDraft(input) { flows.push(input.slug); return "flow-" + flows.length; },
+  };
+  return { services, productions, revisions, flows };
+}
+
+const caps = new Set<AiCapability>(["ai.use", "ai.agent"]);
+const model: ModelDescriptor = { id: "scripted", providerId: "t", model: "scripted", label: "", enabled: true, declared: {},
+  probe: { chat: true, tools: true, json: true, vision: true, stream: true }, roles: [], priority: 1, contextWindow: null, maxOutputTokens: null };
+
+function setup(options: Parameters<typeof scriptedModel>[0] = {}, render = true) {
+  const store = new MemoryAiStore();
+  const script = scriptedModel(options);
+  const data = memoryServices(options.crashOnLibrary);
+  const renders: number[] = [];
+  const makeRunner = (id: string) => new JobRunner({
+    workerId: id, renewEveryMs: 10, flushEveryMs: 5,
+    environment: () => ({ store, db: {} as never, render: render ? async (input) => {
+      renders.push(1);
+      return { frames: [{ frame: 10, dataUrl: "data:image/jpeg;base64,AAAA" }], errors: [], metrics: { totalMs: 1 } };
+      void input;
+    } : undefined }),
+    executors: { production: createProductionExecutor({ capabilities: () => caps, services: () => data.services,
+      gateway: (x) => new ModelGateway({ models: async () => [model], connection: () => ({ baseUrl: "x", apiKey: "k" }), completeFn: script.completeFn,
+        health: new ModelHealth(), budget: x.budget, emit: x.emit }) }) },
+    isCredentialError: (error) => error instanceof Error && error.name === "CredentialsUnavailable",
+  });
+  return { store, script, data, renders, makeRunner };
+}
+
+async function settle(store: MemoryAiStore, id: string, statuses: string[]) {
+  const until = Date.now() + 10_000;
+  for (;;) {
+    const job = await store.getJob(id);
+    if (job && statuses.includes(job.status)) return job;
+    if (Date.now() > until) throw new Error("stuck in " + job?.status + " " + job?.error);
+    await new Promise((r) => setTimeout(r, 5));
+  }
+}
+
+const brief = { request: "A cinematic Flow on how sodium and chlorine form salt", targetSeconds: 30 };
+
+describe("production pipeline", () => {
+  it("produces a validated Studio draft, checkpoint revision and Flow draft without publishing", async () => {
+    const { store, script, data, renders, makeRunner } = setup({ badFirstCode: true });
+    const job = await store.createJob({ kind: "production", mode: "agent", title: "Salt", input: brief });
+    makeRunner("w1").start(store.userId, job.id);
+    const done = await settle(store, job.id, ["succeeded", "failed"]);
+    expect(done.error).toBeNull();
+    const report = done.result as { productionId: string; flowId: string; evaluation: { score: number }; remainingIssues: unknown[] };
+    expect(report).toMatchObject({ flowId: "flow-1", evaluation: { score: 8 }, remainingIssues: [] });
+    const saved = data.productions.get(report.productionId)!;
+    const production = saved.production;
+    expect(production.title).toBe("The Salt Pact");
+    expect(production.resources).toEqual([]); // the unreadable library resource was not attached
+    expect(production.scenes).toHaveLength(2);
+    for (const scene of production.scenes) {
+      expect(checkSceneCode(scene.code!)).toEqual({ ok: true });
+      expect(scene.audio.map((clip) => clip.category).sort()).toEqual(["narration", "score"]);
+      expect(scene.subtitles[0].cues.length).toBeGreaterThan(0);
+    }
+    expect(data.revisions).toHaveLength(1);
+    expect(data.revisions[0].label).toMatch(/^AI draft/);
+    expect(renders).toHaveLength(1);
+    expect(script.calls.filter((c) => c.startsWith("code")).length).toBe(3); // one repaired after failing validation
+    const verified = await store.getArtifact<{ facts: { claim: string; detail: string }[] }>(job.id, "research", "verified");
+    expect(verified!.facts.map((f) => f.claim)).not.toContain("Salt is a molecule");
+    expect(verified!.facts.at(-1)!.detail).toMatch(/six of the opposite charge/);
+    const stages = store.events.filter((e) => e.jobId === job.id && e.type === "stage" && e.state === "done").map((e) => (e as { stage: string }).stage);
+    expect(stages).toEqual(["research", "verify", "objectives", "storyboard", "direction", "discover_resources", "program_scenes",
+      "narration", "score", "assemble", "render", "evaluate", "finalize"]);
+    expect(store.auditLog.map((a) => a.action)).toEqual(["ai.pipeline.create_production", "ai.pipeline.create_flow_draft"]);
+  });
+
+  it("corrects failing scenes within the render budget and keeps scene identity", async () => {
+    const { store, script, data, renders, makeRunner } = setup({ failEvaluationOnce: true });
+    const job = await store.createJob({ kind: "production", mode: "agent", title: "Salt", input: brief });
+    makeRunner("w1").start(store.userId, job.id);
+    const done = await settle(store, job.id, ["succeeded", "failed"]);
+    const report = done.result as { productionId: string; iterations: number };
+    expect(report.iterations).toBe(1);
+    expect(renders).toHaveLength(2);
+    expect(script.calls.filter((c) => c === "code:revise")).toHaveLength(1);
+    expect(data.productions.get(report.productionId)!.version).toBe(3); // create, corrected assemble, finalize
+  });
+
+  it("resumes at the interrupted stage after the worker loses its session", async () => {
+    let crash = true;
+    const { store, script, makeRunner } = setup({ crashOnLibrary: () => { const c = crash; crash = false; return c; } }, false);
+    const job = await store.createJob({ kind: "production", mode: "agent", title: "Salt", input: brief });
+    makeRunner("w1").start(store.userId, job.id);
+    await settle(store, job.id, ["waiting_for_worker"]);
+    expect(script.calls.filter((c) => c === "research")).toHaveLength(1);
+    await makeRunner("w2").recover(store.userId, store);
+    const done = await settle(store, job.id, ["succeeded", "failed"]);
+    expect(done.status).toBe("succeeded");
+    for (const stage of ["research", "verification", "objectives", "storyboard", "art_direction"])
+      expect(script.calls.filter((c) => c === stage)).toHaveLength(1);
+    expect((done.result as { renderSkipped: string }).renderSkipped).toMatch(/No render worker/);
+  });
+
+  it("refuses to run outside Agent mode", async () => {
+    const { store, makeRunner } = setup();
+    const job = await store.createJob({ kind: "production", mode: "ask", title: "Salt", input: brief });
+    makeRunner("w1").start(store.userId, job.id);
+    const done = await settle(store, job.id, ["failed"]);
+    expect(done.error).toMatch(/Agent mode/);
+  });
+});

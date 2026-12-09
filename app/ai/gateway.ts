@@ -100,6 +100,7 @@ export class ModelGateway {
           promptTokens: result.usage.promptTokens, completionTokens: result.usage.completionTokens, latencyMs: result.latencyMs });
         return { ...result, modelId: model.id, providerId: model.providerId };
       } catch (raw) {
+        if (raw instanceof Error && (raw.name === "CredentialsUnavailable" || raw.name === "BudgetExceeded")) throw raw;
         const error = toProviderError(raw, request.signal);
         void this.deps.recordUsage?.({ providerId: model.providerId, model: model.model, purpose: request.purpose,
           status: error.kind === "cancelled" ? "cancelled" : error.kind === "rate_limited" ? "rate_limited" : error.kind === "timeout" ? "timeout" : "error",
