@@ -45,6 +45,7 @@ const intents = z.discriminatedUnion("intent", [
   z.strictObject({ intent: z.literal("import"), filename: z.string().max(200), base64: z.string().max(4_000_000), changeNote: z.string().max(4000).default("") }),
   z.strictObject({ intent: z.literal("export"), slug: z.string().max(64), versionId: z.uuid().nullable() }),
   z.strictObject({ intent: z.literal("compare"), versionId: z.uuid() }),
+  z.strictObject({ intent: z.literal("view"), slug: z.string().max(64), versionId: z.uuid().nullable() }),
   z.strictObject({ intent: z.literal("evaluate"), slug: z.string().max(64), task: z.string().trim().min(10).max(8000) }),
 ]);
 
@@ -81,6 +82,14 @@ export async function action({ request, context }: Route.ActionArgs) {
         await store.audit({ action: "ai.skill.imported", targetType: "ai-skill", targetId: proposal.slug, summary: `Imported ${proposal.slug} v${proposal.version} (pending review)` });
         return data({ ok: true, proposal }, { headers });
       }
+      case "view": {
+        const version = body.versionId ? versions.find((v) => v.id === body.versionId) : null;
+        const document = version ? buildSkillDocument(version.content.skill, version.content.files ?? {}, body.slug)
+          : catalog.get(body.slug)?.document ?? builtinSkills().get(body.slug);
+        if (!document) return data({ error: "Skill not found." }, { status: 404, headers });
+        return data({ ok: true, label: version ? `v${version.version} (${version.status})` : "active version",
+          files: { "SKILL.md": serializeSkillMarkdown(document), ...document.files } }, { headers });
+      }
       case "export": {
         const version = body.versionId ? versions.find((v) => v.id === body.versionId) : null;
         const document = version ? buildSkillDocument(version.content.skill, version.content.files ?? {}, body.slug)
@@ -113,18 +122,40 @@ export async function action({ request, context }: Route.ActionArgs) {
 }
 
 async function post<T = Record<string, unknown>>(body: unknown): Promise<T> {
-  const response = await fetch("/admin/ai-skills", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-  const payload = await response.json().catch(() => ({}));
+  const response = await fetch("/admin/ai-skills-api", { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(body) });
+  const payload = await response.json().catch(() => null);
+  if (!payload || typeof payload !== "object") throw new Error(`Unexpected response from the server (${response.status}); reload the page and try again.`);
   if (!response.ok) throw new Error(payload.error ?? `Request failed (${response.status}).`);
   return payload as T;
 }
 
 function download(filename: string, base64: string) {
+  if (typeof base64 !== "string" || !base64) throw new Error("The export returned no archive.");
   const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
   const url = URL.createObjectURL(new Blob([bytes], { type: "application/zip" }));
   const a = Object.assign(document.createElement("a"), { href: url, download: filename });
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+type Viewed = { key: string; label: string; files: Record<string, string>; file: string };
+
+/** SKILL.md and every reference file, one at a time, with line numbers. */
+function SkillViewer({ viewed, onFile, onClose }: { viewed: Viewed; onFile: (file: string) => void; onClose: () => void }) {
+  const text = viewed.files[viewed.file] ?? "";
+  const lines = text.split("\n");
+  return <div className="rounded border border-border">
+    <div className="flex flex-wrap items-center gap-1 border-b border-border px-2 py-1">
+      <span className="mr-2 font-medium">{viewed.label}</span>
+      {Object.keys(viewed.files).map((file) => <button key={file} onClick={() => onFile(file)} aria-pressed={file === viewed.file}
+        className={"rounded px-2 py-0.5 font-mono text-[11px] " + (file === viewed.file ? "bg-accent/15 text-accent" : "text-muted hover:text-text")}>{file}</button>)}
+      <span className="ml-auto text-muted">{lines.length} lines · {text.length.toLocaleString()} chars</span>
+      <button className={adminButton + " min-h-6 px-2 text-[11px]"} onClick={() => void navigator.clipboard?.writeText(text)}>Copy</button>
+      <button className={adminButton + " min-h-6 px-2 text-[11px]"} onClick={onClose}>Close</button>
+    </div>
+    <pre className="max-h-[32rem] overflow-auto p-2 text-[11px] leading-snug"><code>{lines.map((line, i) =>
+      <div key={i} className="flex"><span className="w-10 shrink-0 select-none pr-2 text-right text-muted/70">{i + 1}</span><span className="whitespace-pre-wrap break-words">{line}</span></div>)}</code></pre>
+  </div>;
 }
 
 type Diff = { against: string; diff: ({ kind: "same" | "add" | "remove"; text: string } | { kind: "skip"; count: number })[]; changedFiles: string[] };
@@ -139,6 +170,9 @@ export default function SkillsAdministration({ loaderData }: Route.ComponentProp
   const [diffs, setDiffs] = useState<Record<string, Diff>>({});
   const [task, setTask] = useState("");
   const [result, setResult] = useState<SkillEvaluation | null>(null);
+  const [viewed, setViewed] = useState<Viewed | null>(null);
+  const view = (key: string, slug: string, versionId: string | null) => run<{ label: string; files: Record<string, string> }>("view:" + key,
+    { intent: "view", slug, versionId }, "Loaded.", (p) => setViewed({ key, label: `${slug} · ${p.label}`, files: p.files, file: "SKILL.md" }));
   const run = async <T,>(key: string, body: unknown, ok: string, after?: (payload: T) => void) => {
     setBusy(key); setMessage(null);
     try { const payload = await post<T>(body); after?.(payload); setMessage({ ok }); revalidator.revalidate(); }
@@ -168,7 +202,7 @@ export default function SkillsAdministration({ loaderData }: Route.ComponentProp
           const mine = versions.filter((v) => v.slug === skill.slug);
           const evals = evaluations.filter((e) => e.slug === skill.slug).slice(0, 3);
           return [<tr key={skill.slug} className="border-b border-border/60 align-top">
-            <td className="max-w-xl px-3 py-2"><p className="font-mono text-xs font-semibold">{skill.slug}</p><p className="mt-0.5 line-clamp-2 text-xs text-muted">{skill.description}</p></td>
+            <td className="min-w-64 max-w-xl px-3 py-2"><p className="font-mono text-xs font-semibold">{skill.slug}</p><p className="mt-0.5 line-clamp-3 text-xs text-muted" title={skill.description}>{skill.description}</p></td>
             <td className="py-2 text-xs">v{skill.version} <Status tone={skill.source === "builtin" ? "neutral" : "positive"}>{skill.source}</Status></td>
             <td className="py-2 text-xs text-muted">{skill.stages.join(", ")}</td>
             <td className="py-2 text-xs tabular-nums">{skill.uses}</td>
@@ -179,6 +213,7 @@ export default function SkillsAdministration({ loaderData }: Route.ComponentProp
           </tr>,
           open === skill.slug && <tr key={skill.slug + ":detail"} className="border-b border-border/60 bg-page/40"><td colSpan={6} className="space-y-3 p-3 text-xs">
             <div className="flex flex-wrap gap-2">
+              <button className={adminButton + " min-h-7 px-2 text-xs"} disabled={!!busy} onClick={() => view(skill.slug, skill.slug, null)}>View SKILL.md and files</button>
               <button className={adminButton + " min-h-7 px-2 text-xs"} disabled={!!busy} onClick={() => run<{ filename: string; base64: string }>("export:" + skill.slug,
                 { intent: "export", slug: skill.slug, versionId: null }, "Exported.", (p) => download(p.filename, p.base64))}>Export active (.zip)</button>
               {skill.activeVersionId && skill.builtin && <button className={adminButton + " min-h-7 px-2 text-xs"} disabled={!!busy}
@@ -195,6 +230,7 @@ export default function SkillsAdministration({ loaderData }: Route.ComponentProp
                 <td className="text-muted">{formatDate(v.createdAt)}</td>
                 <td className="space-y-1 py-1.5 text-right">
                   <div className="flex flex-wrap justify-end gap-1">
+                    <button className={adminButton + " min-h-7 px-2 text-xs"} disabled={!!busy} onClick={() => view(v.id, skill.slug, v.id)}>View</button>
                     <button className={adminButton + " min-h-7 px-2 text-xs"} disabled={!!busy} onClick={() => run<Diff>("compare:" + v.id, { intent: "compare", versionId: v.id }, "Compared.",
                       (p) => setDiffs((d) => ({ ...d, [v.id]: p })))}>Compare</button>
                     <button className={adminButton + " min-h-7 px-2 text-xs"} disabled={!!busy} onClick={() => run<{ filename: string; base64: string }>("export:" + v.id,
@@ -213,6 +249,8 @@ export default function SkillsAdministration({ loaderData }: Route.ComponentProp
                 </td>
               </tr>)}
               {!mine.length && <tr><td colSpan={6} className="py-2 text-muted">Only the built-in version exists.</td></tr>}</tbody></table>
+            {viewed && (viewed.key === skill.slug || mine.some((v) => v.id === viewed.key)) &&
+              <SkillViewer viewed={viewed} onFile={(file) => setViewed({ ...viewed, file })} onClose={() => setViewed(null)} />}
             {mine.filter((v) => diffs[v.id]).map((v) => <details key={"diff" + v.id} open className="rounded border border-border">
               <summary className="cursor-pointer px-2 py-1">v{v.version} compared with {diffs[v.id].against}{diffs[v.id].changedFiles.length ? ` · changed files: ${diffs[v.id].changedFiles.join(", ")}` : ""}</summary>
               <pre className="max-h-96 overflow-auto p-2 text-[11px] leading-snug">{diffs[v.id].diff.map((line, i) => line.kind === "skip"

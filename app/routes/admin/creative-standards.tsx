@@ -74,8 +74,9 @@ export async function action({ request, context }: Route.ActionArgs) {
 }
 
 async function post<T = Record<string, unknown>>(body: unknown): Promise<T> {
-  const response = await fetch("/admin/creative-standards", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-  const payload = await response.json().catch(() => ({}));
+  const response = await fetch("/admin/creative-standards-api", { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(body) });
+  const payload = await response.json().catch(() => null);
+  if (!payload || typeof payload !== "object") throw new Error(`Unexpected response from the server (${response.status}); reload the page and try again.`);
   if (!response.ok) throw new Error(payload.error ?? `Request failed (${response.status}).`);
   return payload as T;
 }
