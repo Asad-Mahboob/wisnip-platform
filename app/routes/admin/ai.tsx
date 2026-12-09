@@ -59,26 +59,30 @@ export default function AiAdministration({ loaderData }: Route.ComponentProps) {
 
     <div className={adminSurface + " mb-5 overflow-x-auto"}>
       <table className="w-full text-sm"><caption className="p-3 text-left font-semibold">Models ({models.filter((m) => m.available).length} available of {models.length})</caption>
-        <thead><tr className="border-y border-border text-left text-xs text-muted"><th className="px-3 py-2">Model</th><th>Measured capabilities</th><th>Roles</th><th>Priority</th><th>7-day calls</th><th>Measured (30 d)</th><th>Probe</th><th /></tr></thead>
+        <thead><tr className="border-y border-border text-left text-xs text-muted"><th className="px-3 py-2">Model</th><th className="px-2">Measured capabilities</th><th className="px-2">Roles</th><th className="px-2">Priority</th><th className="px-2">7-day calls</th><th className="px-2">Reliability (30 d)</th><th className="px-2">Last probe</th><th /></tr></thead>
         <tbody>{models.map((m) => { const u = usageFor(m.model);
           return <tr key={m.id} className="border-b border-border/60 align-top last:border-0">
-            <td className="px-3 py-2"><label className="flex items-center gap-2"><input type="checkbox" checked={m.enabled} disabled={!!busy}
+            <td className="w-64 max-w-64 px-3 py-2"><label className="flex items-start gap-2"><input type="checkbox" className="mt-0.5" checked={m.enabled} disabled={!!busy}
               onChange={(e) => run("enable:" + m.id, { intent: "model", modelId: m.id, enabled: e.target.checked }, "Model updated.")} aria-label={"Enable " + m.model} />
-              <span className="font-mono text-xs">{m.model}</span></label>
+              <span className="min-w-0" title={m.model}>{m.model.includes("/") && <span className="block text-[11px] text-muted">{m.model.split("/")[0]}</span>}
+                <span className="block break-words font-mono text-xs font-medium">{m.model.split("/").slice(1).join("/") || m.model}</span></span></label>
               {!m.available && m.enabled && <p className="mt-1 text-xs text-amber-600">{m.error ?? "Not probed yet"}</p>}</td>
-            <td className="py-2"><div className="flex flex-wrap gap-1">{CAPABILITY_KEYS.map((key) => <span key={key}
-              className={`rounded px-1.5 py-0.5 text-[11px] ${m.capabilities[key] ? "bg-accent/15" : "bg-soft text-muted line-through"}`}>{key}</span>)}</div></td>
-            <td className="py-2"><select multiple className={adminInput + " h-20 w-36 text-xs"} value={m.roles} aria-label={"Roles for " + m.model} disabled={!!busy}
-              onChange={(e) => run("roles:" + m.id, { intent: "model", modelId: m.id, roles: [...e.target.selectedOptions].map((o) => o.value) }, "Roles updated.")}>
-              {MODEL_ROLES.map((role) => <option key={role} value={role}>{role}</option>)}</select></td>
-            <td className="py-2"><input type="number" className={adminInput + " w-20"} defaultValue={m.priority} min={0} max={10000} aria-label={"Priority for " + m.model}
+            <td className="w-40 px-2 py-2"><ul className="grid grid-cols-2 gap-x-2 gap-y-0.5 text-[11px]">{CAPABILITY_KEYS.map((key) => <li key={key}
+              className={m.capabilities[key] ? "" : "text-muted"} title={m.capabilities[key] ? `${key}: measured` : `${key}: not measured or failed`}>
+              <span aria-hidden className={m.capabilities[key] ? "text-accent" : ""}>{m.capabilities[key] ? "✓" : "–"}</span> {key}</li>)}</ul></td>
+            <td className="w-56 px-2 py-2"><div className="flex flex-wrap gap-1" role="group" aria-label={"Roles for " + m.model}>{MODEL_ROLES.map((role) => {
+              const on = m.roles.includes(role);
+              return <button key={role} type="button" aria-pressed={on} disabled={!!busy}
+                className={"rounded-full border px-2 py-0.5 text-[11px] " + (on ? "border-accent bg-accent/15 text-text" : "border-border text-muted hover:text-text")}
+                onClick={() => run("roles:" + m.id, { intent: "model", modelId: m.id, roles: on ? m.roles.filter((r) => r !== role) : [...m.roles, role] }, "Roles updated.")}>{role}</button>; })}</div></td>
+            <td className="px-2 py-2"><input type="number" className={adminInput + " w-20"} defaultValue={m.priority} min={0} max={10000} aria-label={"Priority for " + m.model}
               onBlur={(e) => Number(e.target.value) !== m.priority && run("priority:" + m.id, { intent: "model", modelId: m.id, priority: Number(e.target.value) }, "Priority updated.")} /></td>
-            <td className="py-2 text-xs tabular-nums">{u ? `${formatNumber(u.calls)} · ${u.errors} err · ${u.avg_latency_ms} ms` : "—"}</td>
-            <td className="py-2 text-xs">{m.reliability ? <>
+            <td className="whitespace-nowrap px-2 py-2 text-xs tabular-nums">{u ? `${formatNumber(u.calls)} · ${u.errors} err · ${u.avg_latency_ms} ms` : "—"}</td>
+            <td className="min-w-48 px-2 py-2 text-xs">{m.reliability ? <>
               <span className={m.unreliable ? "text-amber-600" : ""}>{m.reliability.calls} calls · {m.reliability.failures} failed · {m.reliability.timeouts} timeouts{m.unreliable ? " (demoted)" : ""}</span>
               {Object.entries(m.reliability.roles).map(([role, r]) => r && <span key={role} className="block text-muted">{role}: {Math.round(r.passRate * 100)}% of {r.samples}{r.firstTokenMs !== null ? ` · first token ${(r.firstTokenMs / 1000).toFixed(1)} s` : ""}</span>)}
             </> : <span className="text-muted">—</span>}</td>
-            <td className="py-2 text-xs text-muted">{m.latencyMs ? `${Math.round(m.latencyMs)} ms · ` : ""}{formatDate(m.probedAt)}</td>
+            <td className="whitespace-nowrap px-2 py-2 text-xs text-muted">{m.latencyMs ? `${Math.round(m.latencyMs)} ms · ` : ""}{formatDate(m.probedAt)}</td>
             <td className="py-2 pr-3"><div className="flex flex-col gap-1"><button className={adminButton + " min-h-7 px-2 text-xs"} disabled={!!busy}
               onClick={() => run("probe:" + m.id, { intent: "probe", modelId: m.id }, `Probed ${m.model}.`)}>{busy === "probe:" + m.id ? "Probing…" : "Probe"}</button>
               <button className={adminButton + " min-h-7 px-2 text-xs"} disabled={!!busy || !m.available} title="Run Wisnip task benchmarks (chat, JSON, tools, code, long output, vision); results feed routing"
