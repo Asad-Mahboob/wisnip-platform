@@ -92,6 +92,21 @@ it.runIf(configured)("renders the skill reference scenes with visible content on
   const dark = await captureFrames(unlit, [10], { width: 320, height: 180 }, [], {}, signal, { format: "jpeg", analyze: true });
   expect(dark.errors).toEqual([]);
   expect(["blank", "dark"]).toContain(dark.frames[0].stats?.verdict);
+  // Runtime evidence explains it: geometry WAS drawn, so the cause is lighting/camera/exposure, not a missing render call.
+  const { diagnoseFrame } = await import("../app/export/frame-diagnosis");
+  expect(dark.frames[0].runtime?.drawCalls).toBeGreaterThan(0);
+  expect(diagnoseFrame(dark.frames[0].stats, dark.frames[0].runtime, dark.errors)?.level).toBe("drawn-invisible");
+
+  // A single-frame still (durationInFrames = 1) must be fully visible on frame 0, the only frame it has.
+  const still = createProduction("Still", { width: 640, height: 360, fps: 30 });
+  still.scenes[0].durationInFrames = 1;
+  still.scenes[0].code = { language: "jsx", source: skills.get("threejs-runtime")!.files["references/still-moonlit-landscape.jsx"] };
+  const lunar = await captureFrames(still, [0], { width: 640, height: 360 }, [], {}, signal, { format: "png", analyze: true });
+  expect(lunar.errors).toEqual([]);
+  expect(lunar.frames[0].stats?.verdict).toBe("ok");
+  expect(lunar.frames[0].runtime?.drawCalls).toBeGreaterThan(5);
+  expect(lunar.frames[0].runtime?.shaderErrors).toEqual([]);
+  if (process.env.WISNIP_KEEP_FRAMES) (await import("node:fs")).writeFileSync(process.env.WISNIP_KEEP_FRAMES + "/still-moonlit-landscape.png", lunar.frames[0].image);
 
   const webp = await captureFrames(production, [30], { width: 480, height: 270 }, [], {}, signal, { format: "webp", quality: 85 });
   expect(webp.frames[0].image.subarray(8, 12).toString("latin1")).toBe("WEBP");

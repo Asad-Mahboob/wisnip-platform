@@ -3,9 +3,9 @@ name: threejs-runtime
 description: "Programming Three.js (r187) scenes for the Wisnip Visual Runtime sandbox: the exact module and prop contract, allowed imports, renderer lifecycle (create once, render per frame, dispose), deterministic animation, cameras and lights that avoid black frames, instancing, materials and the APIs that do and do not exist. Use whenever scene or resource code uses three."
 compatibility: three 0.187 inside the Wisnip sandbox (React 19, no addons except OrbitControls/TransformControls)
 metadata:
-  version: "1.0.0"
+  version: "1.1.0"
   stages: "program,correct,resources"
-  triggers: "three,3d,webgl,mesh,camera,light,geometry,material,instanced,particles,renderer,scene,orbit,environment,macro,microscopic,crystal,molecule,lattice"
+  triggers: "three,3d,webgl,still,single frame,illustration,landscape,moon,night,mesh,camera,light,geometry,material,instanced,particles,renderer,scene,orbit,environment,macro,microscopic,crystal,molecule,lattice"
   depends: "studio-production-schema"
 ---
 
@@ -36,6 +36,17 @@ The sandbox's `WebGLRenderer` is governed: `setPixelRatio` is scaled by adaptive
 - Give the scene a background (`scene.background = new THREE.Color(...)`) or a backdrop mesh, so emptiness is visible as a choice, not an error.
 - Every frame you capture must show the subject: verify framing at the scene's first, middle and last frames.
 
+## Single still images (one-frame productions)
+A still has exactly one frame (`durationInFrames = 1`, frame 0). The picture must be complete on the **first commit**:
+- Render in a `useLayoutEffect` keyed on `[frame, width, height]` that runs after the construction effect (declare it second); no reliance on time advancing, no fade-in from black, no `time > 0` guards.
+- Prefer `MeshBasicMaterial`/emissive surfaces and gradient backdrops for luminous or atmospheric subjects (sky, Moon, mist, silhouettes): they cannot go black for lack of light. Use lit materials only where light shapes form, and then light them deliberately.
+- Night is **dark, not black**: keep the darkest large areas around luminance 10–30 / 255, give the focal element (Moon, window, figure) the highest contrast, and separate depth layers with value (atmospheric perspective: farther = lighter and bluer).
+- Compose before coding: horizon on a third, one clear focal point, foreground/midground/background layers, and edges of every layer beyond the frustum (no floating fragments at the frame edge).
+- Soft atmosphere comes from alpha **gradients** (canvas-texture mist, sprite halos), not flat translucent rectangles, which leave hard bands.
+`references/still-moonlit-landscape.jsx` is a verified example (renders visibly on frame 0 in the export renderer with 13 draw calls); learn the structure, do not copy the picture.
+
+Bad (renders black, real failure pattern): lit `MeshStandardMaterial` terrain with no lights or a 1-candela point light, camera at the origin inside a sky sphere, render effect keyed only on `[time]` with an early return when `time === 0`.
+
 ## APIs that exist (r187) and common mistakes
 - Geometry is `BufferGeometry` only (`BoxGeometry`, `SphereGeometry`, `CapsuleGeometry`, `IcosahedronGeometry`, `TorusKnotGeometry`, `LatheGeometry`, `TubeGeometry`, `ExtrudeGeometry`, `ShapeGeometry`). There is no `THREE.Geometry` and no `.vertices`/`.faces`.
 - Per-vertex data: `geometry.setAttribute("position", new THREE.BufferAttribute(Float32Array, 3))`; after edits set `attribute.needsUpdate = true`.
@@ -54,4 +65,4 @@ Prefer fewer, meaningful objects. Typical budgets at quality `high`: ≤ 200k tr
 ## Resource modules
 Reusable resources export named factories (e.g. `export function create(THREE, options)` returning an `Object3D` with `update(time)`), and a default export. Scenes import them by alias: `import rig from "salt-crystal"`. Read a resource's API with `get_resource` before using it — never guess its exports.
 
-See `references/scene-template.jsx` for a complete verified scene and `references/seeded-random.js` for deterministic randomness.
+See `references/scene-template.jsx` for a complete verified animated scene, `references/still-moonlit-landscape.jsx` for a verified still, and `references/seeded-random.js` for deterministic randomness.
