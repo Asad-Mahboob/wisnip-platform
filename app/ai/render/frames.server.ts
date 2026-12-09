@@ -2,7 +2,7 @@
 // only inside the existing opaque-origin sandbox, in headless Chromium with no network access beyond
 // a synthetic origin, per-frame deadlines, a capped viewport, a frame cap and one render at a time.
 // This is the same capture path as MP4 export, so what the AI inspects is what viewers see.
-import { diagnoseFrame } from "../../export/frame-diagnosis";
+import { diagnoseFrame, explainRuntimeError } from "../../export/frame-diagnosis";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { captureFrames, type CaptureAction } from "../../export/render.server";
 import { collectRenderResources } from "../../export/render-resources.server";
@@ -149,7 +149,8 @@ export function createFrameRendererWith(source: {
     return {
       frames: rendered,
       contactSheet: result.contactSheet ? "data:image/jpeg;base64," + result.contactSheet.toString("base64") : undefined,
-      errors: result.errors,
+      // Explained and de-duplicated ("page.evaluate: Error: X" and "Error: X" are the same failure).
+      errors: [...new Set(result.errors.map((e) => explainRuntimeError(e.replace(/^page\.evaluate: /, ""))))],
       metrics: { ...result.metrics, width: viewport.width, height: viewport.height },
     };
   });

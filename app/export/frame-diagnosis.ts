@@ -46,3 +46,20 @@ export function diagnoseFrame(stats: FrameStats | undefined, runtime: RuntimeEvi
   return { level: "drawn-invisible", summary: `Content exists (${runtime?.svgElements ?? "?"} SVG element(s), ${runtime?.elements ?? "?"} DOM elements) but the image is ${stats.verdict}.`,
     checks: [...checks, "Colours vs background, opacity, visibility, z-order, positions outside the viewBox, zero sizes."] };
 }
+
+// Production React builds report errors only by number; these are the ones generated scenes hit.
+const REACT_ERRORS: Record<string, string> = {
+  "31": "an object (often a three.js object or a Date) was rendered as a React child; render strings/numbers/elements only",
+  "62": "a `style` prop was given a string; JSX style must be an object, e.g. style={{ opacity: 0.5 }}",
+  "130": "an element type is undefined: a component or import is missing or misspelled (check default vs named import)",
+  "152": "a component returned undefined; return markup or null",
+  "185": "maximum update depth exceeded: setState is called during render or in an effect without a guard",
+  "301": "too many re-renders: setState is called directly in the component body",
+  "310": "hooks are called conditionally or in a different order between renders",
+};
+
+/** Appends a plain-language explanation to minified React errors so a repair can target the cause. */
+export function explainRuntimeError(message: string): string {
+  const code = /Minified React error #(\d+)/.exec(message)?.[1];
+  return code && REACT_ERRORS[code] && !message.includes(" — meaning: ") ? `${message.split(";")[0]} — meaning: ${REACT_ERRORS[code]}.` : message;
+}

@@ -77,6 +77,10 @@ export function lintSceneRuntime(source: string, mode: "timeline" | "interactive
   if (shaders.some((glsl) => /\b(uniform|attribute)\s+\w+\s+(projectionMatrix|modelViewMatrix|modelMatrix|viewMatrix|cameraPosition|position|normal|uv)\b/.test(glsl))
     && !/RawShaderMaterial/.test(source))
     problems.push("ShaderMaterial already declares three.js built-ins (projectionMatrix, modelViewMatrix, position, normal, uv…); remove the redeclaration or use RawShaderMaterial.");
+  // Observed live (React error #62): HTML-style string styles crash the whole scene.
+  const stringStyles = [...source.matchAll(/\sstyle\s*=\s*["']([^"']*)["']/g)];
+  if (stringStyles.length)
+    problems.push(`JSX style must be an object, not a string: write style={{ opacity: 0.15 }} instead of style="${stringStyles[0][1].slice(0, 40)}" (${stringStyles.length} occurrence(s)). In SVG prefer attributes such as opacity="0.15".`);
   if (/\.add\(\s*</.test(source) || /\.add\(\s*(?:React\.)?createElement\(/.test(source))
     problems.push("THREE.Object3D.add takes three.js objects, never React elements: build meshes with new THREE.Mesh(...).");
   if (/new\s+THREE\.Geometry\s*\(|\.vertices\.push\(|\.faces\.push\(/.test(source))

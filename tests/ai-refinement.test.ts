@@ -4,7 +4,8 @@ import { ModelGateway } from "../app/ai/gateway";
 import { announcesAction, buildAssistantGraph } from "../app/ai/graphs/assistant.server";
 import { historyMessages } from "../app/routes/admin/ai-api";
 import { applyEdits, outline, sourceHash } from "../app/ai/tools/source-tools.server";
-import { diagnoseFrame } from "../app/export/frame-diagnosis";
+import { diagnoseFrame, explainRuntimeError } from "../app/export/frame-diagnosis";
+import { lintSceneRuntime } from "../app/ai/tools/scene-code.server";
 import type { RuntimeEvidence } from "../app/export/render.server";
 import { ModelHealth } from "../app/ai/models/router";
 import { StoreCheckpointSaver } from "../app/ai/persistence/checkpointer";
@@ -187,6 +188,19 @@ describe("source tools", () => {
     const kinds = outline(code).landmarks.map((l) => l.kind);
     expect(kinds).toEqual(expect.arrayContaining(["import", "export", "camera", "render-call"]));
     expect(sourceHash(code)).toHaveLength(16);
+  });
+});
+
+describe("live-failure regressions", () => {
+  it("rejects HTML string styles in JSX before rendering (React error #62 in scenario B)", () => {
+    const problems = lintSceneRuntime(`export default () => <svg><rect style="opacity:0.15" /></svg>;`);
+    expect(problems.join(" ")).toMatch(/style must be an object/);
+    expect(lintSceneRuntime(`export default () => <div style={{ opacity: 0.15 }} />;`).join(" ")).not.toMatch(/style must be/);
+  });
+  it("explains minified React errors", () => {
+    expect(explainRuntimeError("Error: Minified React error #62; visit https://react.dev/errors/62 for the full message"))
+      .toMatch(/style.*must be an object/);
+    expect(explainRuntimeError("ReferenceError: x is not defined")).toBe("ReferenceError: x is not defined");
   });
 });
 
