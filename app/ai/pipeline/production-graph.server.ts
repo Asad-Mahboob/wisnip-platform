@@ -12,7 +12,8 @@ import { loadResourceDocument, saveResource } from "../../resources/service.serv
 import { createResource, validateResource, type Resource } from "../../resources";
 import { DEFAULT_VOICES } from "../../runtime/audio/narration/voices";
 import type { ModelGateway } from "../gateway";
-import { checkSceneCode, SCENE_CODE_CONTRACT } from "../tools/scene-code.server";
+import { checkSceneCode, lintSceneRuntime, SCENE_CODE_CONTRACT } from "../tools/scene-code.server";
+export { lintSceneRuntime };
 import { truncate, type ToolContext } from "../tools/registry";
 import type { ChatMessage, ContentPart } from "../types";
 import { composeScene, type MusicDirection } from "./score";
@@ -598,19 +599,6 @@ export function buildProductionGraph(deps: PipelineDeps, checkpointer: BaseCheck
     .addEdge("run_correct", "run_assemble")
     .addEdge("run_finalize", END)
     .compile({ checkpointer });
-}
-
-/** Mistakes the static sandbox check cannot see but that crash or blank a scene at runtime (found in live runs). */
-export function lintSceneRuntime(source: string): string[] {
-  const problems: string[] = [];
-  const shaders = [...source.matchAll(/`([^`]*\b(?:gl_FragColor|gl_Position|void\s+main)\b[^`]*)`/g)].map((m) => m[1]);
-  if (shaders.some((glsl) => /\b0x[0-9a-fA-F]+\b/.test(glsl)))
-    problems.push("GLSL has no hex literals: write colours as float literals such as vec3(0.0, 1.0, 1.0), or pass a THREE.Color uniform.");
-  if (shaders.some((glsl) => /(?<![\w.])\d+\s*[/*]\s*\d*\.\d/.test(glsl)))
-    problems.push("GLSL does not mix int and float: write integer constants with a decimal point (255.0, not 255).");
-  if (/\.add\(\s*</.test(source) || /\.add\(\s*(?:React\.)?createElement\(/.test(source))
-    problems.push("THREE.Object3D.add takes three.js objects, never React elements: build meshes with new THREE.Mesh(...).");
-  return problems;
 }
 
 export function extractCode(text: string): string | null {

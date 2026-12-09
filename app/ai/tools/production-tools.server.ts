@@ -4,10 +4,10 @@ import { createAudio, createId, createScene, createProduction, validateProductio
 import { loadWorkingProduction, publishProductionRevision, saveProduction, verifyProductionResources } from "../../production/service.server";
 import { isVoiceCompatible, DEFAULT_VOICES } from "../../runtime/audio/narration/voices";
 import { defineTool, type ToolContext } from "./registry";
-import { checkSceneCode } from "./scene-code.server";
+import { checkSceneCode, lintSceneRuntime, MAX_SCENE_CODE } from "./scene-code.server";
 
 const uuid = z.uuid();
-const code = z.strictObject({ language: z.enum(["javascript", "jsx", "typescript", "tsx"]).default("jsx"), source: z.string().min(1).max(120_000) });
+const code = z.strictObject({ language: z.enum(["javascript", "jsx", "typescript", "tsx"]).default("jsx"), source: z.string().min(1).max(MAX_SCENE_CODE) });
 const sceneInput = z.strictObject({
   name: z.string().trim().min(1).max(120),
   durationInFrames: z.int().min(1).max(30 * 60 * 60),
@@ -23,18 +23,28 @@ export function summarizeProduction(production: Production, version?: number) {
     scenes: production.scenes.map((scene) => ({
       id: scene.id, name: scene.name, durationInFrames: scene.durationInFrames, codeBytes: scene.code?.source.length ?? 0,
       visuals: scene.visuals.length, audio: scene.audio.map((clip) => ({ id: clip.id, name: clip.name, category: clip.category,
-        source: clip.source.type, prepared: clip.source.type === "narration" ? !!clip.source.preparedResourceRefId : undefined })),
+        source: clip.source.type, startFrame: clip.startFrame, durationInFrames: clip.durationInFrames,
+        ...(clip.source.type === "narration" ? { text: clip.source.text.length > 240 ? clip.source.text.slice(0, 240) + "…" : clip.source.text,
+          prepared: !!clip.source.preparedResourceRefId } : {}) })),
       subtitles: scene.subtitles.map((track) => ({ language: track.language, cues: track.cues.length })),
     })),
   };
 }
 
+/** Static and runtime-lint problems in every scene and layer module, attributed by scene and layer. */
 export function codeIssues(production: Production): string[] {
   const aliases = production.resources.map((ref) => ref.id);
-  return production.scenes.flatMap((scene) => {
-    if (!scene.code) return [];
-    const check = checkSceneCode(scene.code, aliases);
-    return check.ok ? [] : check.errors.map((error) => `${scene.name}: ${error}`);
+  const mode = production.settings.mode;
+  const check = (label: string, module: { language: "javascript" | "jsx" | "typescript" | "tsx"; source: string }) => {
+    const result = checkSceneCode(module, aliases);
+    const errors = result.ok ? lintSceneRuntime(module.source, mode) : result.errors;
+    return errors.map((error) => `${label}: ${error}`);
+  };
+  return production.scenes.flatMap((scene, index) => {
+    const label = `Scene ${index + 1} "${scene.name}"`;
+    const layers = (elements: ProductionScene["visuals"], path: string): string[] => elements.flatMap((element) =>
+      [...(element.code ? check(`${path} › layer "${element.name}" (${element.id})`, element.code) : []), ...layers(element.children, `${path} › "${element.name}"`)]);
+    return [...(scene.code ? check(label, scene.code) : []), ...layers(scene.visuals, label)];
   });
 }
 
@@ -93,7 +103,8 @@ export const productionTools = [
   }),
   defineTool({
     name: "get_production", risk: "read", capability: "ai.use",
-    description: "Read a production's working draft: settings, resources and scenes. Pass sceneId to include that scene's code.",
+    description: "Read a production's working draft (persisted database state): settings, resources and scenes with narration text and clip timing. " +
+      "For one scene in full use get_scene_details; for narration timing use inspect_narration.",
     input: z.strictObject({ id: uuid, sceneId: z.string().max(100).optional() }),
     async run(input, ctx) {
       const working = await loadWorkingProduction(ctx.db, input.id);
@@ -293,14 +304,41 @@ export const productionTools = [
   }),
   defineTool({
     name: "render_production_frames", risk: "read", capability: "ai.use",
-    description: "Render representative frames of a production draft in the isolated headless renderer and report console errors and timing.",
-    input: z.strictObject({ productionId: uuid, frames: z.array(z.int().min(0)).max(8).optional(), width: z.int().min(160).max(1280).optional() }),
+    description: "Render frames of a production's working draft in the isolated headless renderer (the same path as export and playback) and LOOK at them: " +
+      "the images are shown to you after the tool result, with objective measurements (blank, near-empty, dark, washed-out) per frame, runtime errors and timing. " +
+      "Plans: representative (default), scenes (perScene frames in each scene), transitions (cuts between scenes), sequence (consecutive frames). " +
+      "Viewport desktop/mobile, light/dark colour scheme, burned-in subtitles, and interaction steps for interactive productions are supported.",
+    input: z.strictObject({
+      productionId: uuid, frames: z.array(z.int().min(0)).max(24).optional(),
+      plan: z.enum(["representative", "scenes", "transitions", "sequence"]).optional(), sceneIds: z.array(z.string().max(100)).max(40).optional(),
+      perScene: z.int().min(1).max(6).optional(), sequence: z.strictObject({ start: z.int().min(0).optional(), count: z.int().min(1).max(24).optional(), step: z.int().min(1).max(300).optional() }).optional(),
+      viewport: z.enum(["desktop", "mobile"]).optional(), width: z.int().min(160).max(1920).optional(),
+      colorScheme: z.enum(["light", "dark"]).optional(), subtitles: z.string().regex(/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/).optional(),
+      actions: z.array(z.discriminatedUnion("type", [
+        z.strictObject({ type: z.literal("click"), selector: z.string().max(200) }),
+        z.strictObject({ type: z.literal("fill"), selector: z.string().max(200), value: z.string().max(200) }),
+        z.strictObject({ type: z.literal("press"), selector: z.string().max(200), key: z.string().max(40) }),
+        z.strictObject({ type: z.literal("wait"), ms: z.int().min(0).max(5000) })])).max(20).optional(),
+      contactSheet: z.boolean().optional(),
+    }),
     async run(input, ctx) {
       if (!ctx.render) return { ok: false, summary: "No render worker is configured (set WISNIP_EXPORT_CHROMIUM)." };
-      const result = await ctx.render({ productionId: input.productionId, frames: input.frames, width: input.width ?? 640, signal: ctx.signal });
-      ctx.emit({ type: "frames", images: result.frames });
-      return { ok: result.errors.length === 0, summary: result.errors.length ? "Render errors:\n" + result.errors.join("\n") : `Rendered ${result.frames.length} frame(s).`,
-        data: { frames: result.frames.map((f) => f.frame), errors: result.errors, metrics: result.metrics } };
+      const result = await ctx.render({ ...input, signal: ctx.signal, analyze: true, maxFrames: 24,
+        contactSheet: input.contactSheet ?? ((input.frames?.length ?? 0) > 6 || input.plan === "scenes" || input.plan === "sequence") });
+      ctx.emit({ type: "frames", images: result.frames.map((f) => ({ frame: f.frame, dataUrl: f.dataUrl })) });
+      const flagged = result.frames.filter((f) => f.stats && f.stats.verdict !== "ok");
+      const label = (f: (typeof result.frames)[number]) => `global frame ${f.frame}` + (f.scene ? ` = scene ${f.scene.index + 1} "${f.scene.name}" frame ${f.scene.frame}` : "");
+      // Individual frames when few; a contact sheet plus the flagged frames when many (bounded context).
+      const images = result.contactSheet && result.frames.length > 6
+        ? [{ label: "Contact sheet of every captured frame", dataUrl: result.contactSheet }, ...flagged.slice(0, 4).map((f) => ({ label: label(f) + " (flagged)", dataUrl: f.dataUrl }))]
+        : result.frames.slice(0, 8).map((f) => ({ label: label(f), dataUrl: f.dataUrl }));
+      const summary = [
+        result.errors.length ? "Runtime errors:\n" + result.errors.join("\n") : `Rendered ${result.frames.length} frame(s) with no runtime errors.`,
+        flagged.length ? `Objective checks flagged ${flagged.length} frame(s): ` + flagged.map((f) => `${label(f)} is ${f.stats!.verdict}`).join("; ") + "." : "",
+        "No errors is not proof the frames look right: inspect the images.",
+      ].filter(Boolean).join("\n");
+      return { ok: result.errors.length === 0 && !flagged.some((f) => f.stats!.verdict === "blank"), summary, images,
+        data: { frames: result.frames.map((f) => ({ frame: f.frame, scene: f.scene, stats: f.stats })), errors: result.errors, metrics: result.metrics } };
     },
   }),
 ];

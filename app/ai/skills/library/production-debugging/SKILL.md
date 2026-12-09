@@ -37,7 +37,7 @@ Runtime errors name identifiers; search scene and resource code for them. Errors
 
 ## Repair loop
 1. Inspect: `get_scene_details`, the render errors and frames for that scene only.
-2. Patch the exact lines (`update_scene_code` with the full corrected module) — or a single layer/resource.
+2. Patch the exact lines (`update_scene` with the full corrected module, or `update_layer` for one layer) — or fix the resource once.
 3. Re-render only the affected scene's frames (`render_production_frames` with those frame numbers) and inspect them visually.
 4. If worse, restore the previous code. Record a checkpoint when verified.
 Stop after two failed attempts on the same symptom and report the evidence instead of looping.

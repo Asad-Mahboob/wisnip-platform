@@ -25,9 +25,11 @@ describe("pipeline building blocks", () => {
 
   it("fits scenes to narration and splits subtitles in order", () => {
     const text = "Sodium gives up one electron. Chlorine takes it gladly! Together they form table salt, a crystal lattice of ions.";
-    expect(spokenSeconds(text)).toBeCloseTo(19 / 2.5, 1);
+    // 19 words at 2.5/s, two pauses between three sentences, one clause pause.
+    expect(spokenSeconds(text)).toBeCloseTo(19 / 2.5 + 2 * 0.35 + 0.15, 2);
     const frames = sceneFrames(4, text, 30);
-    expect(frames).toBe(Math.round((19 / 2.5 + 1.5) * 30));
+    expect(frames).toBe(Math.round((0.3 + spokenSeconds(text) + 0.6) * 30));
+    expect(sceneFrames(20, text, 30)).toBe(Math.round((0.3 + spokenSeconds(text) + 0.6 + 1.5) * 30)); // long requests keep at most a 1.5 s tail
     const cues = subtitleCues(text, frames, 30);
     expect(cues.map((c) => c.text)).toEqual(["Sodium gives up one electron.", "Chlorine takes it gladly!", "Together they form table salt, a crystal lattice of ions."]);
     for (let i = 1; i < cues.length; i++) expect(cues[i].startFrame).toBe(cues[i - 1].startFrame + cues[i - 1].durationInFrames);

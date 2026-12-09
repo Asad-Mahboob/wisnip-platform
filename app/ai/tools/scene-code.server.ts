@@ -6,24 +6,24 @@ import { transpileVisual } from "../../runtime/visual/typescript-transpiler";
 
 export const SANDBOX_MODULES = ["react", "react/jsx-runtime", "react/jsx-dev-runtime", "three", "@wisnip/assets", "@wisnip/authoring", "@wisnip/models"];
 
-/** Contract given to models that write scene code. */
+/**
+ * Minimal contract always given to models that write scene code. The full, versioned guidance
+ * (renderer lifecycle, GLSL rules, verified templates) comes from the Agent Skills selected for the task.
+ */
 export const SCENE_CODE_CONTRACT = `Scene code contract (Wisnip Visual Runtime):
-- One ES module whose default export is a React component. It receives props:
-  { frame, time, globalFrame, globalTime, fps, width, height, durationInFrames, playing, properties, parameters, quality }.
-- Destructure every prop you use from the component's argument (e.g. \`function Scene({ time, width, height })\`); undeclared names crash the scene.
-- Rendering must be a pure function of \`frame\`/\`time\` (deterministic export). Never use Date.now, setInterval, requestAnimationFrame loops,
-  Math.random without a seed, or CSS animations; derive every motion from \`time\`.
-- Allowed imports only: ${SANDBOX_MODULES.join(", ")}, and resource aliases declared by the production. No network, fetch, workers, eval or DOM globals beyond the component's own elements.
-- For 3D: create one THREE.WebGLRenderer in a useLayoutEffect keyed on width/height, append its canvas to a ref'd div sized 100%×100%,
-  render the scene inside a second useLayoutEffect that depends on [frame], and dispose geometry, materials and the renderer on cleanup.
-- GLSL: float literals only (1.0, 255.0), no hex numbers; three.js objects are built imperatively, never as React elements.
-- Procedural environments, shaders (THREE.ShaderMaterial with time uniforms), instanced geometry, particles and post-like effects are encouraged.
-- Keep code under 40 KB. Use plain JavaScript or JSX (language "jsx").`;
+- One ES module whose default export is a React component. Props: { frame, time, globalFrame, globalTime, fps, width, height,
+  durationInFrames, playing, properties, parameters, quality, children }. Destructure every prop you use; undeclared names crash the scene.
+- Allowed imports only: ${SANDBOX_MODULES.join(", ")}, and resource aliases declared by the production. No three/addons, network, workers or eval.
+- Timeline scenes are pure functions of frame/time (deterministic export): no Date.now, performance.now, THREE.Clock, requestAnimationFrame loops or unseeded randomness.
+- three.js objects are built imperatively in effects (renderer created once per size, rendered in an effect keyed on the frame, disposed on cleanup); never as React elements.
+- Size is not limited by policy: write the code the idea needs, split reusable parts into resource modules.`;
 
 export type CodeCheck = { ok: true } | { ok: false; errors: string[] };
 
+export const MAX_SCENE_CODE = 400_000;
+
 export function checkSceneCode(module: CodeModule, aliases: string[] = []): CodeCheck {
-  if (module.source.length > 120_000) return { ok: false, errors: ["Code exceeds 120 KB."] };
+  if (module.source.length > MAX_SCENE_CODE) return { ok: false, errors: [`Code exceeds ${MAX_SCENE_CODE / 1000} KB; move reusable parts into resource modules.`] };
   const result = transpileVisual(module);
   if (!result.success) return { ok: false, errors: result.errors.slice(0, 10) };
   const allowed = new Set([...SANDBOX_MODULES, ...aliases]);
@@ -38,4 +38,63 @@ export function checkSceneCode(module: CodeModule, aliases: string[] = []): Code
     [/\bDate\.now\s*\(|performance\.now\s*\(/, "Use the time/frame props instead of wall-clock time so exports are deterministic."],
   ] as const) if (pattern.test(module.source)) errors.push(message);
   return errors.length ? { ok: false, errors } : { ok: true };
+}
+
+/** Finds the dependency array of the React hook call that encloses `position`, if any. */
+function enclosingHookDeps(source: string, position: number): string | null {
+  const hook = Math.max(source.lastIndexOf("useLayoutEffect(", position), source.lastIndexOf("useEffect(", position), source.lastIndexOf("useMemo(", position));
+  if (hook < 0) return null;
+  let depth = 0, inString: string | null = null;
+  for (let i = source.indexOf("(", hook); i < source.length; i++) {
+    const c = source[i];
+    if (inString) { if (c === "\\") i++; else if (c === inString) inString = null; continue; }
+    if (c === '"' || c === "'" || c === "`") { inString = c; continue; }
+    if (c === "(" || c === "{" || c === "[") depth++;
+    else if (c === ")" || c === "}" || c === "]") {
+      depth--;
+      if (depth === 0) {
+        if (i < position) return null; // the hook closed before the position: not enclosing
+        const body = source.slice(hook, i);
+        const deps = /,\s*\[([^\]]*)\]\s*$/.exec(body);
+        return deps ? deps[1] : "";
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Mistakes the static sandbox check cannot see but that crash, blank or desynchronize a scene at
+ * runtime (found in live runs). `mode` relaxes timeline-only rules for interactive productions.
+ */
+export function lintSceneRuntime(source: string, mode: "timeline" | "interactive" | "hybrid" = "timeline"): string[] {
+  const problems: string[] = [];
+  const shaders = [...source.matchAll(/`([^`]*\b(?:gl_FragColor|gl_Position|void\s+main)\b[^`]*)`/g)].map((m) => m[1]);
+  if (shaders.some((glsl) => /\b0x[0-9a-fA-F]+\b/.test(glsl)))
+    problems.push("GLSL has no hex literals: write colours as float literals such as vec3(0.0, 1.0, 1.0), or pass a THREE.Color uniform.");
+  if (shaders.some((glsl) => /(?<![\w.])\d+\s*[/*]\s*\d*\.\d/.test(glsl)))
+    problems.push("GLSL does not mix int and float: write integer constants with a decimal point (255.0, not 255).");
+  if (shaders.some((glsl) => /\b(uniform|attribute)\s+\w+\s+(projectionMatrix|modelViewMatrix|modelMatrix|viewMatrix|cameraPosition|position|normal|uv)\b/.test(glsl))
+    && !/RawShaderMaterial/.test(source))
+    problems.push("ShaderMaterial already declares three.js built-ins (projectionMatrix, modelViewMatrix, position, normal, uv…); remove the redeclaration or use RawShaderMaterial.");
+  if (/\.add\(\s*</.test(source) || /\.add\(\s*(?:React\.)?createElement\(/.test(source))
+    problems.push("THREE.Object3D.add takes three.js objects, never React elements: build meshes with new THREE.Mesh(...).");
+  if (/new\s+THREE\.Geometry\s*\(|\.vertices\.push\(|\.faces\.push\(/.test(source))
+    problems.push("THREE.Geometry was removed from three.js: use BufferGeometry with setAttribute(\"position\", new THREE.BufferAttribute(...)).");
+  for (const match of source.matchAll(/new\s+THREE\.WebGLRenderer\s*\(/g)) {
+    const deps = enclosingHookDeps(source, match.index!);
+    if (deps !== null && /\b(frame|time|globalFrame|globalTime)\b/.test(deps)) {
+      problems.push("The WebGLRenderer is created in an effect that re-runs every frame (its dependencies include frame/time). Create the renderer once in an effect keyed on [width, height] and only render in the per-frame effect.");
+      break;
+    }
+  }
+  if (mode === "timeline") {
+    if (/new\s+THREE\.Clock\s*\(|\.getDelta\s*\(|\.getElapsedTime\s*\(/.test(source))
+      problems.push("THREE.Clock is wall-clock time; timeline scenes must derive motion from the time/frame props so seeking and export are deterministic.");
+    if (/\brequestAnimationFrame\s*\(/.test(source))
+      problems.push("Timeline scenes must not run requestAnimationFrame loops; render from the frame/time props in a layout effect.");
+    if (/\bsetInterval\s*\(|\bsetTimeout\s*\(/.test(source))
+      problems.push("Timeline scenes must not use timers; derive every change from the frame/time props.");
+  }
+  return problems;
 }

@@ -41,9 +41,13 @@ export async function loadSkillCatalog(db: SupabaseClient): Promise<SkillCatalog
 /** Best-effort usage tracking; never fails the calling job. */
 export async function recordSkillUsage(db: SupabaseClient, jobId: string | null, skills: Pick<ResolvedSkill, "slug" | "meta" | "hash">[], purpose: string) {
   if (!skills.length) return;
-  const { error } = await db.from("ai_skill_usage").insert(skills.map((skill) => ({ job_id: jobId, skill_slug: skill.slug,
-    version: skill.meta.version, content_hash: skill.hash, purpose: purpose.slice(0, 80) })));
-  if (error && !missingTable(error.message)) console.warn("Skill usage not recorded:", error.message);
+  try {
+    const { error } = await db.from("ai_skill_usage").insert(skills.map((skill) => ({ job_id: jobId, skill_slug: skill.slug,
+      version: skill.meta.version, content_hash: skill.hash, purpose: purpose.slice(0, 80) })));
+    if (error && !missingTable(error.message)) console.warn("Skill usage not recorded:", error.message);
+  } catch (error) {
+    console.warn("Skill usage not recorded:", error instanceof Error ? error.message : error);
+  }
 }
 
 export type SkillProposal = { skill: string; files?: Record<string, string>; origin: "human" | "ai" | "import"; changeNote: string };
