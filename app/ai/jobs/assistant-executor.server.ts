@@ -44,7 +44,7 @@ export function createAssistantExecutor(deps: {
     const input = x.job.input as AssistantJobInput;
     const ctx = toolContext(x, deps.capabilities(x));
     const graph = buildAssistantGraph({ gateway: deps.gateway(x), tools: deps.tools, ctx, mode: x.job.mode as AiMode,
-      context: input.context, preferredModel: input.preferredModel }, x.checkpointer);
+      context: input.context, preferredModel: input.preferredModel, guidance: x.guidance }, x.checkpointer);
     const config = { configurable: { thread_id: x.job.id }, signal: x.signal, durability: "sync" as const, recursionLimit: 120 };
     let run: unknown = { messages: input.messages };
     if (await x.store.getCheckpoint(x.job.id, "")) {

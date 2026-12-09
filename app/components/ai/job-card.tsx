@@ -1,6 +1,6 @@
 import { useEffect, useReducer, useState } from "react";
 import { Link } from "react-router";
-import { AlertTriangle, Check, CircleDashed, Loader2, Pause, RotateCcw, Square, X } from "lucide-react";
+import { AlertTriangle, Check, CircleDashed, Clock, Loader2, MessageSquarePlus, Pause, Play, RotateCcw, Square, X } from "lucide-react";
 import { emptyJobView, isSettled, reduceJobEvent, type ApprovalView, type JobView } from "../../ai/events";
 import { stableHash } from "../../ai/hash";
 import type { AiEvent } from "../../ai/types";
@@ -111,11 +111,13 @@ export function JobCard({ job, onChanged, showText }: { job: JobSummary; onChang
     [view.status]);
   const active = status === "queued" || status === "running";
   const production = job.kind === "production";
+  const resumable = status === "waiting_for_worker" || status === "paused" || status === "incomplete";
+  const [guidance, setGuidance] = useState<string | null>(null);
 
   return <div className="space-y-2 rounded-lg border border-border bg-page/60 p-3 text-sm" aria-live="polite">
     <div className="flex items-center gap-2 text-xs text-muted">
       {active ? <Loader2 size={13} className="animate-spin" /> : status === "succeeded" ? <Check size={13} className="text-accent" />
-        : status === "waiting_for_worker" ? <Pause size={13} /> : status === "failed" ? <X size={13} className="text-red-500" /> : <CircleDashed size={13} />}
+        : resumable ? <Pause size={13} /> : status === "failed" ? <X size={13} className="text-red-500" /> : <CircleDashed size={13} />}
       <span className="min-w-0 flex-1 truncate">{production ? "Production · " : ""}{status.replace(/_/g, " ")}{view.statusMessage ? " — " + view.statusMessage : ""}</span>
       {view.models.length > 0 && <span className="truncate" title={view.models.join(", ")}>{view.models.at(-1)!.split("/").pop()}</span>}
       {view.retries > 0 && <span title="Provider retries">↻{view.retries}</span>}
@@ -145,7 +147,6 @@ export function JobCard({ job, onChanged, showText }: { job: JobSummary; onChang
         <figcaption className="text-[10px] text-muted">frame {frame.frame}</figcaption></figure>)}
     </div>}
 
-    {showText && view.reasoning && active && !view.text && <p className="line-clamp-3 text-xs italic text-muted">{view.reasoning.slice(-400)}</p>}
     {showText && view.text && <MessageText text={view.text} />}
 
     {view.result && <div className="rounded-md bg-accent/10 p-2"><p>{view.result.summary}</p>
@@ -153,12 +154,30 @@ export function JobCard({ job, onChanged, showText }: { job: JobSummary; onChang
     {view.errors.map((e, i) => <p key={i} role="alert" className="text-xs text-red-500">{e.message}</p>)}
     {job.error && status === "failed" && !view.errors.length && <p role="alert" className="text-xs text-red-500">{job.error}</p>}
     {error && <p role="alert" className="text-xs text-red-500">{error}</p>}
+    {status === "incomplete" && <p className="text-xs text-muted">The job stopped at its time budget. Completed stages and saved drafts are kept; resuming continues from the last checkpoint.</p>}
+
+    {guidance !== null && <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (guidance.trim()) void run({ intent: "redirect", jobId: job.id, text: guidance }, false).then(() => setGuidance(null)); }}>
+      <input className={adminInput + " flex-1"} value={guidance} onChange={(e) => setGuidance(e.target.value)} maxLength={4000} autoFocus
+        aria-label="Guidance for the running job" placeholder="e.g. Keep it interactive, no narration" />
+      <button type="submit" className={adminPrimary} disabled={busy || !guidance.trim()}>Send</button>
+      <button type="button" className={adminButton} onClick={() => setGuidance(null)}>Close</button>
+    </form>}
 
     <div className="flex flex-wrap gap-2">
-      {(active || status === "waiting_approval" || status === "waiting_for_worker") &&
+      {active &&
+        <button type="button" className={adminButton} disabled={busy} onClick={() => run({ intent: "pause", jobId: job.id })}
+          title="Stop at the next safe point; completed stages are kept"><Pause size={13} /> Pause</button>}
+      {active &&
+        <button type="button" className={adminButton} disabled={busy} onClick={() => run({ intent: "extend", jobId: job.id, minutes: 15 }, false)}
+          title="Add 15 minutes to this job's time budget"><Clock size={13} /> +15 min</button>}
+      {active && guidance === null &&
+        <button type="button" className={adminButton} disabled={busy} onClick={() => setGuidance("")}><MessageSquarePlus size={13} /> Redirect</button>}
+      {resumable &&
+        <button type="button" className={adminPrimary} disabled={busy} onClick={() => run({ intent: "resume", jobId: job.id, extendMinutes: status === "incomplete" ? 15 : 0 })}
+          title={status === "incomplete" ? "Continue from the last checkpoint with 15 more minutes" : "Continue from the last checkpoint"}>
+          <Play size={13} /> {status === "incomplete" ? "Resume (+15 min)" : "Resume"}</button>}
+      {(active || status === "waiting_approval" || resumable) &&
         <button type="button" className={adminButton} disabled={busy} onClick={() => run({ intent: "cancel", jobId: job.id })}><Square size={13} /> Cancel</button>}
-      {status === "waiting_for_worker" &&
-        <button type="button" className={adminPrimary} disabled={busy} onClick={() => run({ intent: "resume", jobId: job.id })}><RotateCcw size={13} /> Resume</button>}
       {(status === "failed" || status === "cancelled") &&
         <button type="button" className={adminButton} disabled={busy} onClick={() => run({ intent: "retry", jobId: job.id }, false)}><RotateCcw size={13} /> Retry</button>}
     </div>

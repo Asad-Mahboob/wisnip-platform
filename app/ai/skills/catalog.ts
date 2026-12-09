@@ -63,6 +63,13 @@ export class SkillCatalog {
     }
   }
 
+  /** A catalog over an exact set of skills (e.g. those pinned to a job). */
+  static of(skills: ResolvedSkill[]): SkillCatalog {
+    const catalog = new SkillCatalog([], [], new Map());
+    for (const skill of skills) catalog.skills.set(skill.slug, skill);
+    return catalog;
+  }
+
   all(): ResolvedSkill[] { return [...this.skills.values()].sort((a, b) => a.slug.localeCompare(b.slug)); }
   enabled(): ResolvedSkill[] { return this.all().filter((skill) => skill.enabled); }
   get(slug: string): ResolvedSkill | undefined { return this.skills.get(slug); }

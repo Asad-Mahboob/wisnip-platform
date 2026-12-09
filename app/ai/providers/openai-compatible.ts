@@ -15,6 +15,10 @@ export type CompletionRequest = {
   temperature?: number;
   stream?: boolean;
   timeoutMs?: number;
+  /** Streaming only: maximum wait for the first token (content, reasoning or tool call). */
+  firstTokenTimeoutMs?: number;
+  /** Streaming only: maximum gap between tokens. A stall after output returns the partial result (finishReason "stalled"). */
+  idleTimeoutMs?: number;
   signal?: AbortSignal;
   onDelta?: (delta: { text?: string; reasoning?: string }) => void;
 };
@@ -120,10 +124,27 @@ export async function* sseEvents(body: ReadableStream<Uint8Array>): AsyncGenerat
   }
 }
 
+/** Aborts when no progress is reported within the current window (first token, then between tokens). */
+class Watchdog {
+  readonly controller = new AbortController();
+  reason: "first-token" | "idle" | null = null;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  constructor(private firstMs?: number, private idleMs?: number) { this.arm(firstMs, "first-token"); }
+  private arm(ms: number | undefined, reason: "first-token" | "idle") {
+    if (this.timer) clearTimeout(this.timer);
+    if (!ms) return;
+    this.timer = setTimeout(() => { this.reason = reason; this.controller.abort(); }, ms);
+  }
+  progress() { this.arm(this.idleMs, "idle"); }
+  stop() { if (this.timer) clearTimeout(this.timer); }
+}
+
 export async function complete(connection: ProviderConnection, request: CompletionRequest): Promise<CompletionResult> {
   const started = Date.now();
   const timeout = AbortSignal.timeout(request.timeoutMs ?? 120_000);
-  const signal = request.signal ? AbortSignal.any([request.signal, timeout]) : timeout;
+  const watchdog = request.stream ? new Watchdog(request.firstTokenTimeoutMs, request.idleTimeoutMs) : null;
+  const signals = [timeout, ...(request.signal ? [request.signal] : []), ...(watchdog ? [watchdog.controller.signal] : [])];
+  const signal = signals.length > 1 ? AbortSignal.any(signals) : timeout;
   const fetcher = connection.fetch ?? fetch;
   let response: Response;
   try {
@@ -134,9 +155,12 @@ export async function complete(connection: ProviderConnection, request: Completi
       body: JSON.stringify(buildBody(request)),
     });
   } catch (error) {
+    watchdog?.stop();
+    if (watchdog?.reason === "first-token") throw new ProviderError("timeout", `No response within ${Math.round(request.firstTokenTimeoutMs! / 1000)} s (time to first token).`);
     throw toProviderError(error, request.signal);
   }
   if (!response.ok) {
+    watchdog?.stop();
     const text = await response.text().catch(() => "");
     throw classifyHttpError(response.status, text, response.headers.get("retry-after"));
   }
@@ -145,7 +169,8 @@ export async function complete(connection: ProviderConnection, request: Completi
       const calls = new ToolCallAccumulator();
       let content = "", reasoning = "", finishReason: string | null = null, model = request.model;
       const usage: TokenUsage = { promptTokens: 0, completionTokens: 0 };
-      for await (const raw of sseEvents(response.body)) {
+      const partial = () => ({ content, reasoning, toolCalls: calls.result(), usage, model, latencyMs: Date.now() - started });
+      try { for await (const raw of sseEvents(response.body)) {
         const chunk = raw as { model?: string; usage?: { prompt_tokens?: number; completion_tokens?: number };
           choices?: { delta?: { content?: string | null; reasoning_content?: string | null; reasoning?: string | null; tool_calls?: WireToolCallDelta[] }; finish_reason?: string | null }[] };
         if (chunk.model) model = chunk.model;
@@ -159,9 +184,18 @@ export async function complete(connection: ProviderConnection, request: Completi
         if (thought) { reasoning += thought; request.onDelta?.({ reasoning: thought }); }
         if (choice.delta?.content) { content += choice.delta.content; request.onDelta?.({ text: choice.delta.content }); }
         calls.add(choice.delta?.tool_calls);
+        if (thought || choice.delta?.content || choice.delta?.tool_calls?.length) watchdog?.progress();
         if (choice.finish_reason) finishReason = choice.finish_reason;
-      }
-      return { content, reasoning, toolCalls: calls.result(), usage, finishReason, model, latencyMs: Date.now() - started };
+      } } catch (error) {
+        const reason = watchdog?.reason;
+        const timedOut = !request.signal?.aborted && (reason || timeout.aborted);
+        // Content already produced is kept: the gateway continues it instead of discarding minutes of work.
+        if (timedOut && content.trim() && !calls.result().length) return { ...partial(), finishReason: reason === "idle" ? "stalled" : "timeout" };
+        if (reason === "first-token") throw new ProviderError("timeout", `No token within ${Math.round(request.firstTokenTimeoutMs! / 1000)} s (time to first token).`);
+        if (reason === "idle") throw new ProviderError("timeout", `The stream stalled for ${Math.round(request.idleTimeoutMs! / 1000)} s.`);
+        throw error;
+      } finally { watchdog?.stop(); }
+      return { ...partial(), finishReason };
     }
     const body = await response.json() as { model?: string; usage?: { prompt_tokens?: number; completion_tokens?: number };
       choices?: { message?: { content?: string | null; reasoning_content?: string | null; reasoning?: string | null;
@@ -181,6 +215,8 @@ export async function complete(connection: ProviderConnection, request: Completi
     };
   } catch (error) {
     throw toProviderError(error, request.signal);
+  } finally {
+    watchdog?.stop();
   }
 }
 

@@ -5,6 +5,7 @@ import { loadWorkingProduction, publishProductionRevision, saveProduction, verif
 import { isVoiceCompatible, DEFAULT_VOICES } from "../../runtime/audio/narration/voices";
 import { defineTool, type ToolContext } from "./registry";
 import { checkSceneCode, lintSceneRuntime, MAX_SCENE_CODE } from "./scene-code.server";
+import { publicBriefInput } from "../pipeline/production-graph.server";
 
 const uuid = z.uuid();
 const code = z.strictObject({ language: z.enum(["javascript", "jsx", "typescript", "tsx"]).default("jsx"), source: z.string().min(1).max(MAX_SCENE_CODE) });
@@ -284,14 +285,13 @@ export const productionTools = [
   }),
   defineTool({
     name: "start_production_pipeline", risk: "draft", capability: "ai.agent",
-    description: "Start the full AI production pipeline as a background job: research and fact verification, storyboard, art direction, " +
-      "resource reuse, scene programming, narration, subtitles, score, browser render, evaluation and correction. Produces a Studio draft " +
-      "and (optionally) an unpublished Flow draft for review. Use this for requests to create a new film, Flow or production from a topic.",
+    description: "Start the AI production pipeline as a background job: requirements contract, research and fact verification, creative concepts, " +
+      "storyboard, art direction, resource reuse, Library entries, scene programming, narration/subtitles/score only when wanted, multi-frame render, " +
+      "four-dimension evaluation and correction. Produces a Studio draft and, for Flows, unpublished Flow (Summary + Exploration) and Library drafts. " +
+      "Pass the administrator's words verbatim in request; set the optional fields ONLY when the administrator stated them (unset fields are derived from the request).",
     input: z.strictObject({
+      ...publicBriefInput,
       request: z.string().trim().min(10).max(8000).describe("The full creative and educational brief in the administrator's words."),
-      language: z.enum(["en", "hi"]).default("en"), audience: z.string().max(200).optional(),
-      targetSeconds: z.int().min(20).max(900).default(90), orientation: z.enum(["landscape", "portrait"]).default("landscape"),
-      createFlow: z.boolean().default(true), subjectId: uuid.nullable().default(null), topicId: uuid.nullable().default(null),
     }),
     async run(input, ctx) {
       if (!ctx.startJob) return { ok: false, summary: "Background jobs are not available here." };

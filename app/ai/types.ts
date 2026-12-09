@@ -44,7 +44,25 @@ export type ModelDescriptor = {
   priority: number;
   contextWindow: number | null;
   maxOutputTokens: number | null;
+  /** Measured or administrator-set execution settings for this model (ai_models.config). */
+  config?: ModelConfig;
 };
+
+/**
+ * Per-model execution settings. Streaming lets slow but healthy models produce long outputs:
+ * the request is judged by time-to-first-token and by gaps between tokens rather than by a
+ * single total deadline that would discard partial work.
+ */
+export type ModelConfig = Partial<{
+  stream: boolean;              // prefer streaming even when the caller did not ask for it
+  firstTokenTimeoutMs: number;  // no token (content or reasoning) within this time: timeout
+  idleTimeoutMs: number;        // a gap longer than this between tokens: stalled
+  timeoutMs: number;            // hard cap for one request
+  maxOutputTokens: number;      // per-request output cap (continuation produces more)
+  continuationRounds: number;   // how many times truncated output may be continued
+  temperature: number;
+  notes: string;
+}>;
 
 export type ModelRequirements = Partial<Record<keyof ModelCapabilities, boolean>> & { role?: ModelRole };
 
@@ -53,8 +71,13 @@ export type TokenUsage = { promptTokens: number; completionTokens: number };
 export type ToolRisk = "read" | "draft" | "sensitive" | "destructive";
 
 export type JobKind = "assistant" | "production" | "probe" | "render";
-export type JobStatus = "queued" | "running" | "waiting_approval" | "waiting_for_worker" | "succeeded" | "failed" | "cancelled";
+export type JobStatus = "queued" | "running" | "waiting_approval" | "waiting_for_worker" | "paused" | "incomplete" | "succeeded" | "failed" | "cancelled";
 export const FINISHED_STATUSES: readonly JobStatus[] = ["succeeded", "failed", "cancelled"];
+/** Not running and resumable: paused by the administrator, or stopped at its time budget with work preserved. */
+export const RESUMABLE_STATUSES: readonly JobStatus[] = ["paused", "incomplete", "waiting_for_worker"];
+
+/** Administrator controls stored with the job (ai_jobs.budget) and applied by the worker while it runs. */
+export type JobControl = { extensionMinutes?: number; pauseRequested?: boolean; guidance?: { at: string; text: string }[] };
 
 /** Page context that the admin UI attaches to a request. Sanitized server-side. */
 export type AiPageContext = {

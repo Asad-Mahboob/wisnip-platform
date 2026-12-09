@@ -59,6 +59,8 @@ export type AssistantDeps = {
   mode: AiMode;
   context?: AiPageContext | null;
   preferredModel?: string | null;
+  /** Administrator guidance sent to the running job (redirect); applied from the next model call. */
+  guidance?: () => string[];
   maxSteps?: number;
 };
 
@@ -148,7 +150,9 @@ export function buildAssistantGraph(deps: AssistantDeps, checkpointer: BaseCheck
       purpose: "assistant." + mode,
       requirements: { tools: specs.length > 0, ...(vision ? { vision: true } : {}), role: vision ? "vision" : mode === "plan" ? "planning" : "reasoning" },
       preferred: deps.preferredModel,
-      messages: [{ role: "system", content: systemPrompt(mode, deps.context, skills.map((s) => renderSkill(s)), index) }, ...conversation],
+      messages: [{ role: "system", content: systemPrompt(mode, deps.context, skills.map((s) => renderSkill(s)), index) }, ...conversation,
+        ...((deps.guidance?.() ?? []).length ? [{ role: "user" as const, content: "Guidance from the administrator while you were working (follow it; it overrides earlier plans):\n" +
+          deps.guidance!().map((text) => "- " + text).join("\n") }] : [])],
       tools: specs,
       stream: true,
       maxTokens: 6000,

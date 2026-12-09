@@ -162,3 +162,220 @@ describe("assistant visual perception", () => {
     expect(requests.length).toBeLessThan(8);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Execution: streaming watchdog, continuation, active budget deadline, job lifecycle
+// ---------------------------------------------------------------------------
+import { Budget, BudgetExceeded, normalizeBudget } from "../app/ai/budget";
+import { joinContinuation } from "../app/ai/gateway";
+import { JobRunner, type Executor } from "../app/ai/jobs/runner";
+import { complete } from "../app/ai/providers/openai-compatible";
+
+/** An SSE response that emits the given chunks with delays, then optionally hangs. */
+function sse(chunks: { delay: number; text: string }[], hang: boolean) {
+  const encoder = new TextEncoder();
+  return async (_url: unknown, init?: RequestInit) => new Response(new ReadableStream({
+    async start(controller) {
+      const abort = () => controller.error(Object.assign(new Error("aborted"), { name: "AbortError" }));
+      init?.signal?.addEventListener("abort", abort, { once: true });
+      for (const chunk of chunks) {
+        await new Promise((r) => setTimeout(r, chunk.delay));
+        if (init?.signal?.aborted) return;
+        controller.enqueue(encoder.encode(`data: ${JSON.stringify({ choices: [{ delta: { content: chunk.text } }] })}\n\n`));
+      }
+      if (!hang) { controller.enqueue(encoder.encode("data: [DONE]\n\n")); controller.close(); }
+    },
+  }), { headers: { "content-type": "text/event-stream" } });
+}
+
+describe("streaming watchdog and continuation", () => {
+  it("keeps partial output when a stream stalls, and fails fast without a first token", async () => {
+    const stalled = await complete({ baseUrl: "x", apiKey: "k", fetch: sse([{ delay: 5, text: "export default " }, { delay: 5, text: "function" }], true) as never },
+      { model: "m", messages: [{ role: "user", content: "x" }], stream: true, firstTokenTimeoutMs: 500, idleTimeoutMs: 80, timeoutMs: 5000 });
+    expect(stalled).toMatchObject({ content: "export default function", finishReason: "stalled" });
+    await expect(complete({ baseUrl: "x", apiKey: "k", fetch: sse([], true) as never },
+      { model: "m", messages: [{ role: "user", content: "x" }], stream: true, firstTokenTimeoutMs: 60, idleTimeoutMs: 60, timeoutMs: 5000 }))
+      .rejects.toMatchObject({ kind: "timeout", message: expect.stringMatching(/first token/) });
+    // A slow but steady stream is not cut by the idle watchdog.
+    const steady = await complete({ baseUrl: "x", apiKey: "k", fetch: sse(Array.from({ length: 6 }, (_, i) => ({ delay: 40, text: String(i) })), false) as never },
+      { model: "m", messages: [{ role: "user", content: "x" }], stream: true, firstTokenTimeoutMs: 100, idleTimeoutMs: 100, timeoutMs: 5000 });
+    expect(steady.content).toBe("012345");
+  });
+
+  it("joins continuations without repeating overlap or re-opening a fence", () => {
+    expect(joinContinuation("```jsx\nconst a = 1;\nconst b = 2", "```jsx\nconst b = 2;\n```")).toBe("```jsx\nconst a = 1;\nconst b = 2;\n```");
+    expect(joinContinuation("The quick brown fox jumps", " over the dog.")).toBe("The quick brown fox jumps over the dog.");
+  });
+
+  it("continues output truncated at the token limit and charges each call", async () => {
+    const parts = ["```jsx\nexport default function Scene() {\n  return <div>", "  return <div>hello</div>;\n}\n```"];
+    let call = 0;
+    const budget = new Budget(normalizeBudget({}), Date.now());
+    const gateway = new ModelGateway({ models: async () => [model("m", { chat: true, tools: true, json: true, stream: true, vision: false })],
+      connection: () => ({ baseUrl: "x", apiKey: "k" }), health: new ModelHealth(), budget,
+      completeFn: async (_c, request) => {
+        const i = call++;
+        if (i === 1) expect(JSON.stringify(request.messages.at(-1))).toMatch(/cut off/);
+        return { ...result(parts[i]), finishReason: i === 0 ? "length" : "stop" };
+      } });
+    const out = await gateway.complete({ purpose: "code", messages: [{ role: "user", content: "write" }], continuation: true });
+    expect(out.content).toBe("```jsx\nexport default function Scene() {\n  return <div>hello</div>;\n}\n```");
+    expect(out.continuations).toBe(1);
+    expect(budget.usage.modelCalls).toBe(2);
+    budget.dispose();
+  });
+});
+
+describe("active budget deadline", () => {
+  it("aborts in-flight work at the deadline and can be extended while running", async () => {
+    const limits = normalizeBudget({ maxJobMinutes: 1 });
+    const budget = new Budget(limits, Date.now() - 60_000 + 80);
+    const signal = budget.signal;
+    budget.extend(0.002); // +120 ms
+    await new Promise((r) => setTimeout(r, 120));
+    expect(signal.aborted).toBe(false);
+    await new Promise((r) => setTimeout(r, 160));
+    expect(signal.aborted).toBe(true);
+    expect(signal.reason).toBeInstanceOf(BudgetExceeded);
+    expect(() => budget.checkTime()).toThrow(BudgetExceeded);
+  });
+});
+
+describe("job lifecycle", () => {
+  async function waitFor(store: MemoryAiStore, id: string, status: string) {
+    for (let i = 0; i < 200; i++) {
+      const job = await store.getJob(id);
+      if (job?.status === status) return job;
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    throw new Error(`Job never reached ${status}; it is ${(await store.getJob(id))?.status}`);
+  }
+  function setup(executor: Executor) {
+    const store = new MemoryAiStore();
+    const runner = new JobRunner({ workerId: "w", renewEveryMs: 20, flushEveryMs: 5, environment: () => ({ store, db: {} as never }),
+      limits: async () => normalizeBudget({ maxJobMinutes: 1 }), executors: { assistant: executor } });
+    return { store, runner };
+  }
+  const waitForAbort = (signal: AbortSignal) => new Promise<never>((_, reject) => {
+    if (signal.aborted) reject(signal.reason);
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+  });
+
+  it("stops at the time budget as incomplete (not failed), then resumes with an extension", async () => {
+    let runs = 0;
+    const { store, runner } = setup(async (x) => {
+      runs++;
+      if (runs === 1) await waitForAbort(x.signal);
+      return { status: "succeeded", result: { ok: true, remainingMs: x.budget.remainingMs } };
+    });
+    const job = await store.createJob({ kind: "assistant", mode: "ask", title: "t", input: {} });
+    await store.updateJob(job.id, { usage: { activeMs: 60_000 - 100 } });
+    runner.start(store.userId, job.id);
+    const stopped = await waitFor(store, job.id, "incomplete");
+    expect(stopped.error).toMatch(/budget/);
+    expect((stopped.usage as { activeMs: number }).activeMs).toBeGreaterThanOrEqual(60_000);
+    await runner.resume(store.userId, store, job.id, 5);
+    const done = await waitFor(store, job.id, "succeeded");
+    expect((done.result as { remainingMs: number }).remainingMs).toBeGreaterThan(4 * 60_000);
+    expect((await store.listEvents(job.id)).some((e) => e.type === "status" && e.status === "incomplete")).toBe(true);
+  });
+
+  it("pauses at a safe point without counting paused time, and passes redirect guidance", async () => {
+    let runs = 0;
+    const seen: string[][] = [];
+    const { store, runner } = setup(async (x) => {
+      runs++;
+      seen.push(x.guidance());
+      if (runs === 1) await waitForAbort(x.signal);
+      return { status: "succeeded", result: {} };
+    });
+    const job = await store.createJob({ kind: "assistant", mode: "ask", title: "t", input: {} });
+    runner.start(store.userId, job.id);
+    await waitFor(store, job.id, "running");
+    await runner.redirect(store, job.id, "Make it interactive.");
+    expect(await runner.pause(store, job.id)).toBe(true);
+    const paused = await waitFor(store, job.id, "paused");
+    const activeBefore = (paused.usage as { activeMs: number }).activeMs;
+    await new Promise((r) => setTimeout(r, 120));
+    await runner.resume(store.userId, store, job.id);
+    const done = await waitFor(store, job.id, "succeeded");
+    expect((done.usage as { activeMs: number }).activeMs - activeBefore).toBeLessThan(100);
+    expect(seen.at(-1)).toEqual(["Make it interactive."]);
+    expect((done.budget as { pauseRequested?: boolean }).pauseRequested).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Requirements contract, evaluation rules, Library term links
+// ---------------------------------------------------------------------------
+import { checkRequirements, defaultRequirements, explicitFromText, resolveRequirements } from "../app/ai/pipeline/requirements";
+import { compareEvaluations, finalizeEvaluation, type ModelEvaluation } from "../app/ai/pipeline/evaluation";
+import { linkTerms } from "../app/ai/pipeline/production-graph.server";
+
+describe("requirements contract", () => {
+  it("reads explicit wording conservatively", () => {
+    expect(explicitFromText("An interactive simulation of diffusion, no narration and without background music")).toMatchObject(
+      { productionMode: "interactive", narration: false, music: false });
+    expect(explicitFromText("A cinematic narrated film with an interactive section, 2 minutes, vertical")).toMatchObject(
+      { productionMode: "hybrid", narration: true, targetSeconds: 120, orientation: "portrait" });
+    expect(explicitFromText("A Flow about tides")).toEqual({ contentType: "flow" });
+    expect(explicitFromText("A silent 45-second film")).toMatchObject({ narration: false, music: false, targetSeconds: 45 });
+  });
+
+  it("lets explicit settings override the model and removes forced audio from interactive work", () => {
+    const model = defaultRequirements("x", {});
+    expect(model).toMatchObject({ productionMode: "timeline", narration: true, music: true });
+    const resolved = resolveRequirements(model, { productionMode: "interactive" });
+    expect(resolved).toMatchObject({ productionMode: "interactive", narration: false, music: false, subtitles: false, targetSeconds: null });
+    expect(resolveRequirements(model, { productionMode: "interactive", narration: true })).toMatchObject({ narration: true });
+  });
+
+  it("validates the result against the contract", () => {
+    const production = narrated(["Salt dissolves."], [4]);
+    const interactiveReq = resolveRequirements(defaultRequirements("x", {}), { productionMode: "interactive" });
+    const checks = checkRequirements(interactiveReq, production);
+    expect(checks.filter((c) => c.status === "violated").map((c) => c.requirement)).toEqual(expect.arrayContaining(["mode", "no narration", "no subtitles", "interaction"]));
+    const timelineReq = defaultRequirements("x", { music: false, targetSeconds: 4 });
+    expect(checkRequirements(timelineReq, production).filter((c) => c.status === "violated")).toEqual([]);
+  });
+});
+
+describe("evaluation", () => {
+  const judged = (score: number): ModelEvaluation => ({ summary: "s", blocking: [], scenes: [],
+    dimensions: { conceptual: { score, rationale: "" }, technical: { score, rationale: "" }, artistic: { score, rationale: "" }, experiential: { score, rationale: "" } } });
+  const clean = { frames: 4, runtimeErrors: [], flaggedFrames: [], codeIssues: [], requirementViolations: [] };
+
+  it("never invents scores without evidence", () => {
+    const e = finalizeEvaluation(judged(9), { ...clean, frames: 0, renderSkipped: "no renderer" });
+    expect(e.dimensions.artistic).toMatchObject({ score: null, verified: false });
+    expect(e.dimensions.experiential.score).toBeNull();
+    expect(e.dimensions.technical.score).toBeNull();
+    expect(e.dimensions.conceptual.score).toBe(9);
+    expect(e.verdict).toBe("unverified");
+  });
+
+  it("turns objective evidence into blocking issues and caps the technical score", () => {
+    const e = finalizeEvaluation(judged(9), { ...clean, flaggedFrames: [{ scene: 1, verdict: "blank", frame: 40 }], runtimeErrors: ["TypeError: x"] });
+    expect(e.verdict).toBe("blocked");
+    expect(e.dimensions.technical.score).toBe(4);
+    expect(e.scenes.find((s) => s.index === 1)).toMatchObject({ acceptable: false });
+    expect(finalizeEvaluation(judged(8), clean).verdict).toBe("acceptable");
+    expect(finalizeEvaluation(judged(5), clean).verdict).toBe("needs-work");
+  });
+
+  it("ranks fewer blocking issues above higher scores (regression protection)", () => {
+    const blockedButPretty = finalizeEvaluation(judged(9), { ...clean, runtimeErrors: ["boom"] });
+    const cleanButPlain = finalizeEvaluation(judged(6), clean);
+    expect(compareEvaluations(cleanButPlain, blockedButPretty)).toBeGreaterThan(0);
+    expect(compareEvaluations(finalizeEvaluation(judged(8), clean), cleanButPlain)).toBeGreaterThan(0);
+  });
+});
+
+describe("Library term links", () => {
+  it("links whole-word, non-overlapping occurrences in order", () => {
+    const id1 = "11111111-1111-4111-8111-111111111111", id2 = "22222222-2222-4222-8222-222222222222";
+    expect(linkTerms("An ionic bond forms a crystal lattice.", [{ term: "crystal lattice", entryId: id2 }, { term: "Ionic bond", entryId: id1 }]))
+      .toEqual({ libraryReferences: [{ entryId: id1, start: 3, end: 13 }, { entryId: id2, start: 22, end: 37 }] });
+    expect(linkTerms("Bionic bonds", [{ term: "ionic bond", entryId: id1 }])).toEqual({});
+  });
+});

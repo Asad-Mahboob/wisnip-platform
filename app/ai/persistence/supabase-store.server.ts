@@ -40,7 +40,7 @@ const approval = (r: Row): ApprovalRow => ({ id: r.id, jobId: r.job_id, tool: r.
   preview: r.preview, argumentsHash: r.arguments_hash, status: r.status, note: r.note, decidedAt: r.decided_at, createdAt: r.created_at });
 const model = (r: Row): ModelDescriptor => ({ id: r.id, providerId: r.provider_id, model: r.model, label: r.label, enabled: r.enabled,
   declared: r.declared ?? {}, probe: r.probe ?? {}, roles: r.roles ?? [], priority: r.priority, contextWindow: r.context_window,
-  maxOutputTokens: r.max_output_tokens });
+  maxOutputTokens: r.max_output_tokens, config: r.config ?? {} });
 
 const jobPatch = (patch: JobPatch): Row => {
   const map: Record<string, string> = { cancelRequested: "cancel_requested", leaseOwner: "lease_owner", leaseExpiresAt: "lease_expires_at", finishedAt: "finished_at" };

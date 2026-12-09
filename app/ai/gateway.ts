@@ -6,7 +6,8 @@ import { ModelHealth, routeModels, effectiveCapabilities } from "./models/router
 import { complete as defaultComplete, parseJsonOutput, type CompletionRequest, type CompletionResult, type ProviderConnection, type ToolSpec } from "./providers/openai-compatible";
 import { ProviderError, toProviderError } from "./providers/errors";
 import { withRetry, type RetryPolicy } from "./providers/retry";
-import type { AiEvent, ChatMessage, ModelDescriptor, ModelRequirements } from "./types";
+import { BudgetExceeded } from "./budget";
+import type { AiEvent, ChatMessage, ModelConfig, ModelDescriptor, ModelRequirements } from "./types";
 
 export type UsageRecord = {
   providerId: string; model: string; purpose: string;
@@ -38,9 +39,32 @@ export type GatewayRequest = {
   signal?: AbortSignal;
   onDelta?: CompletionRequest["onDelta"];
   maxCandidates?: number;
+  /** Continue output cut off by the token limit or a stalled stream (long code, documents). */
+  continuation?: boolean;
 };
 
-export type GatewayResult = CompletionResult & { modelId: string; providerId: string };
+export type GatewayResult = CompletionResult & { modelId: string; providerId: string; continuations?: number };
+
+/** Defaults for streamed requests: judged by responsiveness, not by total length. */
+export const STREAM_DEFAULTS = { firstTokenTimeoutMs: 120_000, idleTimeoutMs: 75_000, timeoutMs: 900_000 } as const;
+
+const CONTINUE_PROMPT = "Your previous reply was cut off. Continue exactly from the last character you wrote. " +
+  "Do not repeat anything, do not restart, do not add commentary, and do not open a new code fence.";
+
+/** Joins a continuation to the text it continues, removing a repeated overlap and a re-opened fence. */
+export function joinContinuation(previous: string, next: string) {
+  let addition = next;
+  const fenceOpen = (previous.match(/```/g) ?? []).length % 2 === 1;
+  if (fenceOpen) addition = addition.replace(/^\s*```[\w-]*\s*\n/, "");
+  // Models often restart the unfinished last line: drop it when the continuation repeats it.
+  const lastLine = previous.slice(previous.lastIndexOf("\n") + 1);
+  if (lastLine.trim().length >= 4 && addition.startsWith(lastLine)) return previous + addition.slice(lastLine.length);
+  const max = Math.min(600, previous.length, addition.length);
+  for (let size = max; size >= 12; size--) {
+    if (previous.endsWith(addition.slice(0, size))) { addition = addition.slice(size); break; }
+  }
+  return previous + addition;
+}
 
 export class NoModelAvailable extends Error {
   constructor(message: string) { super(message); this.name = "NoModelAvailable"; }
@@ -68,25 +92,32 @@ export class ModelGateway {
       const connection = this.deps.connection(model.providerId);
       if (!connection) { last = new ProviderError("auth", `Provider "${model.providerId}" has no configured credential.`); continue; }
       const capabilities = effectiveCapabilities(model);
+      const config: ModelConfig = model.config ?? {};
       this.deps.budget?.chargeModel();
       this.deps.emit?.({ type: "model", model: model.model, purpose: request.purpose });
       const started = Date.now();
-      try {
-        const result = await withRetry(() => (this.deps.completeFn ?? defaultComplete)(connection, {
+      const budget = this.deps.budget;
+      const signal = budget ? (request.signal ? AbortSignal.any([request.signal, budget.signal]) : budget.signal) : request.signal;
+      const stream = (request.stream ?? config.stream ?? false) && !!capabilities.stream;
+      const baseTimeout = stream ? config.timeoutMs ?? Math.max(request.timeoutMs ?? 0, STREAM_DEFAULTS.timeoutMs) : request.timeoutMs ?? config.timeoutMs;
+      const timeoutMs = budget ? Math.max(1_000, Math.min(baseTimeout ?? 120_000, budget.remainingMs)) : baseTimeout;
+      const call = (messages: ChatMessage[]) => withRetry(() => (this.deps.completeFn ?? defaultComplete)(connection, {
           model: model.model,
-          messages: request.messages,
+          messages,
           tools: request.tools,
           schema: request.schema && capabilities.json ? request.schema : undefined,
-          stream: (request.stream ?? false) && capabilities.stream,
-          maxTokens: Math.min(request.maxTokens ?? 4096, model.maxOutputTokens ?? Number.MAX_SAFE_INTEGER,
+          stream,
+          maxTokens: Math.min(request.maxTokens ?? 4096, config.maxOutputTokens ?? Number.MAX_SAFE_INTEGER, model.maxOutputTokens ?? Number.MAX_SAFE_INTEGER,
             this.deps.budget?.limits.maxOutputTokens ?? Number.MAX_SAFE_INTEGER),
-          temperature: request.temperature,
-          timeoutMs: request.timeoutMs,
-          signal: request.signal,
+          temperature: request.temperature ?? config.temperature,
+          timeoutMs,
+          firstTokenTimeoutMs: stream ? config.firstTokenTimeoutMs ?? STREAM_DEFAULTS.firstTokenTimeoutMs : undefined,
+          idleTimeoutMs: stream ? config.idleTimeoutMs ?? STREAM_DEFAULTS.idleTimeoutMs : undefined,
+          signal,
           onDelta: request.onDelta,
         }), {
           policy: this.deps.retry,
-          signal: request.signal,
+          signal,
           onRetry: (error, attempt, delayMs) => {
             void this.deps.recordUsage?.({ providerId: model.providerId, model: model.model, purpose: request.purpose,
               status: error.kind === "rate_limited" ? "rate_limited" : error.kind === "timeout" ? "timeout" : "error",
@@ -94,13 +125,32 @@ export class ModelGateway {
             this.deps.emit?.({ type: "retry", model: model.model, attempt, delayMs, reason: error.kind });
           },
         });
+      try {
+        let result = await call(request.messages);
         this.health.succeed(model.id);
-        this.deps.budget?.recordTokens(result.usage.promptTokens, result.usage.completionTokens);
-        void this.deps.recordUsage?.({ providerId: model.providerId, model: model.model, purpose: request.purpose, status: "ok",
-          promptTokens: result.usage.promptTokens, completionTokens: result.usage.completionTokens, latencyMs: result.latencyMs });
-        return { ...result, modelId: model.id, providerId: model.providerId };
+        const record = (r: CompletionResult, purpose: string) => {
+          this.deps.budget?.recordTokens(r.usage.promptTokens, r.usage.completionTokens);
+          void this.deps.recordUsage?.({ providerId: model.providerId, model: model.model, purpose, status: "ok",
+            promptTokens: r.usage.promptTokens, completionTokens: r.usage.completionTokens, latencyMs: r.latencyMs });
+        };
+        record(result, request.purpose);
+        let continuations = 0;
+        const rounds = config.continuationRounds ?? 4;
+        while (request.continuation && !result.toolCalls.length && result.content.trim() && continuations < rounds &&
+          (result.finishReason === "length" || result.finishReason === "stalled" || result.finishReason === "timeout")) {
+          continuations++;
+          this.deps.emit?.({ type: "retry", model: model.model, attempt: continuations, delayMs: 0, reason: "continuation:" + result.finishReason });
+          this.deps.budget?.chargeModel();
+          const next = await call([...request.messages, { role: "assistant", content: result.content }, { role: "user", content: CONTINUE_PROMPT }]);
+          record(next, request.purpose + ".continuation");
+          result = { ...next, content: joinContinuation(result.content, next.content), reasoning: "",
+            usage: { promptTokens: result.usage.promptTokens + next.usage.promptTokens, completionTokens: result.usage.completionTokens + next.usage.completionTokens },
+            latencyMs: result.latencyMs + next.latencyMs };
+        }
+        return { ...result, modelId: model.id, providerId: model.providerId, continuations };
       } catch (raw) {
         if (raw instanceof Error && (raw.name === "CredentialsUnavailable" || raw.name === "BudgetExceeded")) throw raw;
+        if (budget?.expired && !request.signal?.aborted) throw new BudgetExceeded(`The job reached its time budget during ${request.purpose}.`);
         const error = toProviderError(raw, request.signal);
         void this.deps.recordUsage?.({ providerId: model.providerId, model: model.model, purpose: request.purpose,
           status: error.kind === "cancelled" ? "cancelled" : error.kind === "rate_limited" ? "rate_limited" : error.kind === "timeout" ? "timeout" : "error",

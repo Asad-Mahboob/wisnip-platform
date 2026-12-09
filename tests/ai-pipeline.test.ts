@@ -56,13 +56,21 @@ function scriptedModel(options: { badFirstCode?: boolean; failEvaluationOnce?: b
   const reply = (request: CompletionRequest): string => {
     const name = request.schema?.name;
     if (name) calls.push(name);
+    const dims = (score: number) => ({ conceptual: { score, rationale: "r" }, technical: { score, rationale: "r" },
+      artistic: { score, rationale: "r" }, experiential: { score, rationale: "r" } });
     switch (name) {
+      // Deliberately always proposes a narrated timeline film: explicit wording in the request must override it.
+      case "requirements": return JSON.stringify({ contentType: "flow", productionMode: "timeline", interaction: "", narration: true, music: true,
+        subtitles: true, targetSeconds: 30, orientation: "landscape", language: "en", audience: "teenagers", exploration: false, libraryEntries: false,
+        deliverables: ["film"], exclusions: [], constraints: [] });
+      case "concepts": return JSON.stringify({ concepts: [{ name: "Electron pact", idea: "A trade between atoms", visualWorld: "Nebula", structure: "Meet, trade, lattice", risks: "" },
+        { name: "Kitchen salt", idea: "From the shaker inward", visualWorld: "Macro kitchen", structure: "Zoom in", risks: "" }], chosen: 0, rationale: "Clearer causality" });
       case "research": return JSON.stringify({ topic: "Ionic bonding", facts: [
         { claim: "Sodium has one valence electron", detail: "Na: 2,8,1", confidence: "established" },
         { claim: "Chlorine has seven valence electrons", detail: "Cl: 2,8,7", confidence: "established" },
         { claim: "Salt is a molecule", detail: "NaCl molecules", confidence: "likely" },
         { claim: "NaCl forms a cubic lattice", detail: "Each ion has six neighbours", confidence: "established" }],
-        misconceptions: ["Ionic compounds are discrete molecules"], safety: [] });
+        misconceptions: ["Ionic compounds are discrete molecules"], safety: [], terms: [{ term: "ionic bond", definition: "Attraction between oppositely charged ions." }] });
       case "verification": return JSON.stringify({ verdicts: [{ index: 0, verdict: "correct" }, { index: 1, verdict: "correct" },
         { index: 2, verdict: "remove" }, { index: 3, verdict: "corrected", correction: "Each ion is surrounded by six of the opposite charge" }] });
       case "objectives": return JSON.stringify({ title: "The Salt Pact", summary: "How sodium and chlorine become salt.",
@@ -78,16 +86,19 @@ function scriptedModel(options: { badFirstCode?: boolean; failEvaluationOnce?: b
       case "resource_choice": return JSON.stringify({ reuse: [{ resourceId: "res-atom", alias: "atom-rig", usage: "Atoms in scene 1" }], create: [] });
       case "evaluation":
         evaluations++;
-        if (options.brokenEvaluation) return "{\"score\": 7, \"summary\": \"truncated";
+        if (options.brokenEvaluation) return "{\"summary\": \"truncated";
         if (options.failEvaluationOnce && evaluations === 1)
-          return JSON.stringify({ score: 4, summary: "Scene 2 is too flat.", scenes: [{ index: 0, acceptable: true, problems: [] },
-            { index: 1, acceptable: false, problems: ["The lattice has no depth."] }] });
-        return JSON.stringify({ score: 8, summary: "Clear and cinematic.", scenes: [{ index: 0, acceptable: true, problems: [] }, { index: 1, acceptable: true, problems: [] }] });
+          return JSON.stringify({ summary: "Scene 2 is too flat.", dimensions: { ...dims(7), artistic: { score: 4, rationale: "flat" } }, blocking: [],
+            scenes: [{ index: 0, acceptable: true, problems: [] }, { index: 1, acceptable: false, problems: ["The lattice has no depth."] }] });
+        return JSON.stringify({ summary: "Clear and cinematic.", dimensions: dims(8), blocking: [],
+          scenes: [{ index: 0, acceptable: true, problems: [] }, { index: 1, acceptable: true, problems: [] }] });
     }
     const prompt = JSON.stringify(request.messages);
     codeCalls++;
     calls.push(prompt.includes("Revise this code") ? "code:revise" : "code");
     if (options.badFirstCode && codeCalls === 1) return "```jsx\nexport default function Scene() { return fetch('/x'); }\n```";
+    if (prompt.includes("SELF-PACED")) return "```jsx\nimport React, { useState } from \"react\";\nexport default function Lab() {\n  const [t, setT] = useState(20);\n" +
+      "  return <label>Temperature {t}<input type=\"range\" value={t} onChange={(e) => setT(Number(e.target.value))} /></label>;\n}\n```";
     return goodScene(prompt.includes("The lattice") && prompt.includes("Scene: The lattice") ? "lattice" : "atoms");
   };
   const completeFn = async (_c: unknown, request: CompletionRequest): Promise<CompletionResult> => ({ content: reply(request), reasoning: "", toolCalls: [],
@@ -136,8 +147,7 @@ function setup(options: Parameters<typeof scriptedModel>[0] = {}, render = true)
       renders.push(1);
       const errors = renderError ? [renderError] : [];
       renderError = undefined;
-      return { frames: [{ frame: 10, dataUrl: "data:image/jpeg;base64,AAAA" }], errors, metrics: { totalMs: 1 } };
-      void input;
+      return { frames: [{ frame: 10, dataUrl: input.actions?.length ? "data:image/jpeg;base64,BBBB" : "data:image/jpeg;base64,AAAA" }], errors, metrics: { totalMs: 1 } };
     } : undefined }),
     executors: { production: createProductionExecutor({ capabilities: () => caps, services: () => data.services,
       gateway: (x) => new ModelGateway({ models: async () => [model], connection: () => ({ baseUrl: "x", apiKey: "k" }), completeFn: script.completeFn,
@@ -160,14 +170,36 @@ async function settle(store: MemoryAiStore, id: string, statuses: string[]) {
 const brief = { request: "A cinematic Flow on how sodium and chlorine form salt", targetSeconds: 30 };
 
 describe("production pipeline", () => {
+  it("honours an interactive, no-narration request even when the model proposes a narrated film", async () => {
+    const { store, data, renders, makeRunner } = setup();
+    const job = await store.createJob({ kind: "production", mode: "agent", title: "Lab", input: {
+      request: "An interactive simulation where learners change the temperature and see how much salt dissolves. No narration, no music.", createFlow: false } });
+    makeRunner("w1").start(store.userId, job.id);
+    const done = await settle(store, job.id, ["succeeded", "failed"]);
+    expect(done.error).toBeNull();
+    const report = done.result as { productionId: string; mode: string; requirements: { narration: boolean; music: boolean; subtitles: boolean };
+      compliance: { requirement: string; status: string }[]; flowId: string | null; complete: boolean };
+    expect(report).toMatchObject({ mode: "interactive", requirements: { narration: false, music: false, subtitles: false }, flowId: null, complete: true });
+    expect(report.compliance.filter((c) => c.status === "violated")).toEqual([]);
+    const production = data.productions.get(report.productionId)!.production;
+    expect(production.settings.mode).toBe("interactive");
+    expect(production.scenes.flatMap((scene) => scene.audio)).toEqual([]);
+    expect(production.scenes.flatMap((scene) => scene.subtitles)).toEqual([]);
+    expect(renders).toHaveLength(3); // desktop, mobile and an interaction state
+    const stages = store.events.filter((e) => e.jobId === job.id && e.type === "stage" && e.state === "skipped").map((e) => (e as { stage: string }).stage);
+    expect(stages).toEqual(expect.arrayContaining(["narration", "score"]));
+  });
+
   it("produces a validated Studio draft, checkpoint revision and Flow draft without publishing", async () => {
     const { store, script, data, renders, makeRunner } = setup({ badFirstCode: true });
     const job = await store.createJob({ kind: "production", mode: "agent", title: "Salt", input: brief });
     makeRunner("w1").start(store.userId, job.id);
     const done = await settle(store, job.id, ["succeeded", "failed"]);
     expect(done.error).toBeNull();
-    const report = done.result as { productionId: string; flowId: string; evaluation: { score: number }; remainingIssues: unknown[] };
-    expect(report).toMatchObject({ flowId: "flow-1", evaluation: { score: 8 }, remainingIssues: [] });
+    const report = done.result as { productionId: string; flowId: string; evaluation: { verdict: string; mean: number }; remainingIssues: unknown[];
+      complete: boolean; concept: string; flowLink: { role: string; link: { revisionId: string } } };
+    expect(report).toMatchObject({ flowId: "flow-1", evaluation: { verdict: "acceptable", mean: 8 }, remainingIssues: [], complete: true,
+      concept: "Electron pact", flowLink: { role: "summary", link: { revisionId: "rev-0" } } });
     const saved = data.productions.get(report.productionId)!;
     const production = saved.production;
     expect(production.title).toBe("The Salt Pact");
@@ -186,8 +218,11 @@ describe("production pipeline", () => {
     expect(verified!.facts.map((f) => f.claim)).not.toContain("Salt is a molecule");
     expect(verified!.facts.at(-1)!.detail).toMatch(/six of the opposite charge/);
     const stages = store.events.filter((e) => e.jobId === job.id && e.type === "stage" && e.state === "done").map((e) => (e as { stage: string }).stage);
-    expect(stages).toEqual(["research", "verify", "objectives", "storyboard", "direction", "discover_resources", "program_scenes",
+    expect(stages).toEqual(["requirements", "research", "verify", "objectives", "concepts", "storyboard", "direction", "discover_resources", "program_scenes",
       "narration", "score", "assemble", "render", "evaluate", "finalize"]);
+    // Opening narration about one second in; later scenes after a short lead.
+    expect(production.scenes[0].audio.find((c) => c.category === "narration")!.startFrame).toBe(30);
+    expect(production.scenes[1].audio.find((c) => c.category === "narration")!.startFrame).toBe(9);
     expect(store.auditLog.map((a) => a.action)).toEqual(["ai.pipeline.create_production", "ai.pipeline.create_flow_draft"]);
   });
 
@@ -213,7 +248,7 @@ describe("production pipeline", () => {
     await makeRunner("w2").recover(store.userId, store);
     const done = await settle(store, job.id, ["succeeded", "failed"]);
     expect(done.status).toBe("succeeded");
-    for (const stage of ["research", "verification", "objectives", "storyboard", "art_direction"])
+    for (const stage of ["requirements", "research", "verification", "objectives", "concepts", "storyboard", "art_direction"])
       expect(script.calls.filter((c) => c === stage)).toHaveLength(1);
     expect((done.result as { renderSkipped: string }).renderSkipped).toMatch(/No render worker/);
   });

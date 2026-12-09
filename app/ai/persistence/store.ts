@@ -22,7 +22,7 @@ export type JobRow = {
   createdAt: string; updatedAt: string; startedAt: string | null; finishedAt: string | null;
 };
 
-export type JobPatch = Partial<Pick<JobRow, "status" | "result" | "error" | "usage" | "progress" | "cancelRequested" | "title"
+export type JobPatch = Partial<Pick<JobRow, "status" | "result" | "error" | "usage" | "progress" | "cancelRequested" | "title" | "budget"
   | "leaseOwner" | "leaseExpiresAt" | "finishedAt">>;
 
 export type ApprovalRow = { id: string; jobId: string; tool: string; risk: Exclude<ToolRisk, "read" | "draft">;
@@ -39,7 +39,7 @@ export type ArtifactKind = "production-draft" | "research" | "objectives" | "sto
 
 export type ModelUpsert = { providerId: string; model: string; probe?: ModelProbe; label?: string };
 export type ModelPatch = Partial<{ enabled: boolean; roles: ModelRole[]; priority: number; declared: ModelDescriptor["declared"];
-  label: string; contextWindow: number | null; maxOutputTokens: number | null; probe: ModelProbe }>;
+  label: string; contextWindow: number | null; maxOutputTokens: number | null; probe: ModelProbe; config: NonNullable<ModelDescriptor["config"]> }>;
 
 /** Persistence boundary for orchestration. Implementations enforce ownership through RLS. */
 export interface AiStore {

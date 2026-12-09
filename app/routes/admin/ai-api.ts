@@ -10,7 +10,8 @@ import { probeModel } from "../../ai/models/probe";
 import { listModels as listProviderModels } from "../../ai/providers/openai-compatible";
 import { effectiveCapabilities, isAvailable } from "../../ai/models/router";
 import type { AiStore, JobRow, MessageRow } from "../../ai/persistence/store";
-import { AI_MODES, FINISHED_STATUSES, MODEL_ROLES, type AiEvent, type ChatMessage, type ContentPart } from "../../ai/types";
+import { publicBriefInput } from "../../ai/pipeline/production-graph.server";
+import { AI_MODES, FINISHED_STATUSES, RESUMABLE_STATUSES, MODEL_ROLES, type AiEvent, type ChatMessage, type ContentPart } from "../../ai/types";
 import { validatedMutationOrigin } from "../../lib/request-origin.server";
 import { stableHash } from "../../ai/hash";
 
@@ -24,14 +25,16 @@ const intents = z.discriminatedUnion("intent", [
   z.strictObject({ intent: z.literal("send"), conversationId: uuid.optional(), mode: z.enum(AI_MODES), text: z.string().trim().min(1).max(20_000),
     context: z.unknown().optional(), model: z.string().max(200).nullable().optional(), references: z.array(reference).max(12).default([]),
     attachments: z.array(attachment).max(3).default([]) }),
-  z.strictObject({ intent: z.literal("produce"), conversationId: uuid.optional(), request: z.string().trim().min(10).max(8000),
-    language: z.enum(["en", "hi"]).default("en"), targetSeconds: z.int().min(20).max(900).default(90),
-    orientation: z.enum(["landscape", "portrait"]).default("landscape"), createFlow: z.boolean().default(true) }),
+  // Only explicitly chosen brief fields are sent; the pipeline derives the rest from the request.
+  z.strictObject({ intent: z.literal("produce"), conversationId: uuid.optional(), ...publicBriefInput, request: z.string().trim().min(10).max(8000) }),
   z.strictObject({ intent: z.literal("decide"), approvalId: uuid, approved: z.boolean(), note: z.string().max(2000).default(""),
     argumentsHash: z.string().max(200) }),
   z.strictObject({ intent: z.literal("cancel"), jobId: uuid }),
   z.strictObject({ intent: z.literal("retry"), jobId: uuid }),
-  z.strictObject({ intent: z.literal("resume"), jobId: uuid }),
+  z.strictObject({ intent: z.literal("resume"), jobId: uuid, extendMinutes: z.int().min(0).max(120).default(0) }),
+  z.strictObject({ intent: z.literal("pause"), jobId: uuid }),
+  z.strictObject({ intent: z.literal("extend"), jobId: uuid, minutes: z.int().min(1).max(120) }),
+  z.strictObject({ intent: z.literal("redirect"), jobId: uuid, text: z.string().trim().min(1).max(4000) }),
   z.strictObject({ intent: z.literal("conversation"), id: uuid, title: z.string().trim().min(1).max(200).optional(), archived: z.boolean().optional(),
     modelPreference: z.string().max(200).nullable().optional() }),
   z.strictObject({ intent: z.literal("sync-models") }),
@@ -112,18 +115,19 @@ function eventStream(request: Request, store: AiStore, jobId: string, after: num
         await replay();
         const job = await store.getJob(jobId);
         if (!job) { send({ type: "error", message: "Job not found.", retryable: false }); return close(); }
-        if (FINISHED_STATUSES.includes(job.status) || job.status === "waiting_approval") { send({ type: "status", status: job.status }); return close(); }
+        const idle = (status: string) => FINISHED_STATUSES.includes(status as never) || status === "waiting_approval" || status === "paused" || status === "incomplete";
+        if (idle(job.status)) { send({ type: "status", status: job.status }); return close(); }
         // Live, transient deltas from this process; persisted events are re-read so nothing is missed.
         const unsubscribe = runner.subscribe(jobId, (event) => {
           if (event.type === "delta" || event.type === "reasoning") send(event);
-          else if (event.type === "status" && (FINISHED_STATUSES.includes(event.status) || event.status === "waiting_approval" || event.status === "waiting_for_worker"))
+          else if (event.type === "status" && (idle(event.status) || event.status === "waiting_for_worker") && !event.message?.startsWith("Budget extended") && !event.message?.startsWith("Guidance"))
             setTimeout(() => void replay().then(close, close), 600);
         });
         const poll = setInterval(async () => {
           try {
             await replay();
             const current = await store.getJob(jobId);
-            if (!current || FINISHED_STATUSES.includes(current.status) || current.status === "waiting_approval"
+            if (!current || idle(current.status)
               || (current.status === "waiting_for_worker" && !runner.isActive(jobId))) close();
           } catch { close(); }
         }, runner.isActive(jobId) ? 1500 : 3000);
@@ -226,9 +230,32 @@ export async function action({ request, context }: Route.ActionArgs) {
       case "resume": {
         const job = await store.getJob(body.jobId);
         if (!job || job.ownerId !== user.id) return json({ error: "Job not found." }, headers, 404);
-        if (!["queued", "waiting_for_worker", "running"].includes(job.status)) return json({ error: "This job cannot be resumed." }, headers, 409);
-        runner.start(user.id, job.id);
+        if (["queued", "running"].includes(job.status)) { runner.start(user.id, job.id); return json({ ok: true, jobId: job.id }, headers); }
+        if (!RESUMABLE_STATUSES.includes(job.status)) return json({ error: `A ${job.status.replace(/_/g, " ")} job cannot be resumed.` }, headers, 409);
+        await runner.resume(user.id, store, job.id, body.extendMinutes);
+        await store.audit({ action: "ai.job.resumed", targetType: "ai-job", targetId: job.id, summary: `Resumed ${job.title}`,
+          changes: { from: job.status, extendMinutes: body.extendMinutes }, jobId: job.id });
         return json({ ok: true, jobId: job.id }, headers);
+      }
+      case "pause": {
+        const job = await store.getJob(body.jobId);
+        if (!job || job.ownerId !== user.id) return json({ error: "Job not found." }, headers, 404);
+        if (!(await runner.pause(store, job.id))) return json({ error: `A ${job.status.replace(/_/g, " ")} job cannot be paused.` }, headers, 409);
+        return json({ ok: true }, headers);
+      }
+      case "extend": {
+        const job = await store.getJob(body.jobId);
+        if (!job || job.ownerId !== user.id) return json({ error: "Job not found." }, headers, 404);
+        const total = await runner.extend(store, job.id, body.minutes);
+        await store.audit({ action: "ai.job.extended", targetType: "ai-job", targetId: job.id, summary: `Extended ${job.title} by ${body.minutes} min`,
+          changes: { minutes: body.minutes, totalExtension: total }, jobId: job.id });
+        return json({ ok: true, extensionMinutes: total }, headers);
+      }
+      case "redirect": {
+        const job = await store.getJob(body.jobId);
+        if (!job || job.ownerId !== user.id) return json({ error: "Job not found." }, headers, 404);
+        await runner.redirect(store, job.id, body.text);
+        return json({ ok: true }, headers);
       }
       case "retry": {
         const job = await store.getJob(body.jobId);

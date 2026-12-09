@@ -78,4 +78,4 @@ export function reduceJobEvent(view: JobView, event: AiEvent & { id?: number }):
 }
 
 export const isSettled = (status: JobView["status"]) =>
-  status === "succeeded" || status === "failed" || status === "cancelled" || status === "waiting_approval";
+  status === "succeeded" || status === "failed" || status === "cancelled" || status === "waiting_approval" || status === "paused" || status === "incomplete";
