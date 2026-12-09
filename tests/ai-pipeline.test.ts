@@ -95,7 +95,7 @@ function scriptedModel(options: { badFirstCode?: boolean; failEvaluationOnce?: b
     }
     const prompt = JSON.stringify(request.messages);
     codeCalls++;
-    calls.push(prompt.includes("Revise this code") ? "code:revise" : "code");
+    calls.push(prompt.includes("failed twice") ? "code:redesign" : prompt.includes("Revise this code") ? "code:revise" : "code");
     if (options.badFirstCode && codeCalls === 1) return "```jsx\nexport default function Scene() { return fetch('/x'); }\n```";
     if (prompt.includes("SELF-PACED")) return "```jsx\nimport React, { useState } from \"react\";\nexport default function Lab() {\n  const [t, setT] = useState(20);\n" +
       "  return <label>Temperature {t}<input type=\"range\" value={t} onChange={(e) => setT(Number(e.target.value))} /></label>;\n}\n```";
@@ -135,7 +135,9 @@ const caps = new Set<AiCapability>(["ai.use", "ai.agent"]);
 const model: ModelDescriptor = { id: "scripted", providerId: "t", model: "scripted", label: "", enabled: true, declared: {},
   probe: { chat: true, tools: true, json: true, vision: true, stream: true }, roles: [], priority: 1, contextWindow: null, maxOutputTokens: null };
 
-function setup(options: Parameters<typeof scriptedModel>[0] = {}, render = true) {
+type FakeFrame = { frame: number; dataUrl: string; scene?: { index: number; id: string; name: string; frame: number };
+  stats?: { verdict: string; meanLuminance: number }; diagnosis?: { level: string; summary: string; checks: string[] } };
+function setup(options: Parameters<typeof scriptedModel>[0] & { frames?: () => FakeFrame[] } = {}, render = true) {
   const store = new MemoryAiStore();
   const script = scriptedModel(options);
   const data = memoryServices(options.crashOnLibrary);
@@ -147,7 +149,8 @@ function setup(options: Parameters<typeof scriptedModel>[0] = {}, render = true)
       renders.push(1);
       const errors = renderError ? [renderError] : [];
       renderError = undefined;
-      return { frames: [{ frame: 10, dataUrl: input.actions?.length ? "data:image/jpeg;base64,BBBB" : "data:image/jpeg;base64,AAAA" }], errors, metrics: { totalMs: 1 } };
+      const frames = options.frames?.() ?? [{ frame: 10, dataUrl: input.actions?.length ? "data:image/jpeg;base64,BBBB" : "data:image/jpeg;base64,AAAA" }];
+      return { frames: frames as never, errors, metrics: { totalMs: 1 } };
     } : undefined }),
     executors: { production: createProductionExecutor({ capabilities: () => caps, services: () => data.services,
       gateway: (x) => new ModelGateway({ models: async () => [model], connection: () => ({ baseUrl: "x", apiKey: "k" }), completeFn: script.completeFn,
@@ -188,6 +191,44 @@ describe("production pipeline", () => {
     expect(renders).toHaveLength(3); // desktop, mobile and an interaction state
     const stages = store.events.filter((e) => e.jobId === job.id && e.type === "stage" && e.state === "skipped").map((e) => (e as { stage: string }).stage);
     expect(stages).toEqual(expect.arrayContaining(["narration", "score"]));
+  });
+
+  it("makes a single-frame artwork as a one-frame still without research, audio or a timeline", async () => {
+    const { store, script, data, makeRunner } = setup();
+    const job = await store.createJob({ kind: "production", mode: "agent", title: "Lunar", input: {
+      request: "Create an exceptionally beautiful cinematic illustration of the Moon over a quiet mountain landscape, as a single-frame production without narration or music." } });
+    makeRunner("w1").start(store.userId, job.id);
+    const done = await settle(store, job.id, ["succeeded", "failed"]);
+    expect(done.error).toBeNull();
+    const report = done.result as { productionId: string; complete: boolean; requirements: Record<string, unknown>; compliance: { requirement: string; status: string }[] };
+    expect(report.requirements).toMatchObject({ exactFrames: 1, purpose: "artistic", narration: false, music: false });
+    expect(report.compliance.find((c) => c.requirement === "frames")).toMatchObject({ status: "met" });
+    const production = data.productions.get(report.productionId)!.production;
+    expect(production.scenes).toHaveLength(1);
+    expect(production.scenes[0].durationInFrames).toBe(1);
+    expect(production.scenes.flatMap((scene) => scene.audio)).toEqual([]);
+    expect(script.calls).not.toContain("research");
+    expect(script.calls).not.toContain("verification");
+    const skipped = store.events.filter((e) => e.jobId === job.id && e.type === "stage" && e.state === "skipped").map((e) => (e as { stage: string }).stage);
+    expect(skipped).toEqual(expect.arrayContaining(["research", "verify", "narration", "score", "library"]));
+    const prompt = JSON.stringify(store.events.filter((e) => e.type === "stage"));
+    expect(prompt).not.toMatch(/learning objectives/);
+  });
+
+  it("corrects a black frame from its diagnosis and redesigns when the same failure repeats", async () => {
+    const dark: FakeFrame = { frame: 0, dataUrl: "data:image/jpeg;base64,AAAA", scene: { index: 0, id: "s", name: "Two lonely atoms", frame: 0 },
+      stats: { verdict: "dark", meanLuminance: 1 }, diagnosis: { level: "drawn-invisible", summary: "12 draw call(s) happened but the image is dark", checks: ["Lighting"] } };
+    const { store, script, makeRunner } = setup({ frames: () => [dark] });
+    const job = await store.createJob({ kind: "production", mode: "agent", title: "Salt", input: { ...brief, createFlow: false } });
+    makeRunner("w1").start(store.userId, job.id);
+    const done = await settle(store, job.id, ["succeeded", "failed"]);
+    expect(done.error).toBeNull();
+    const codeCalls = script.calls.filter((c) => c.startsWith("code"));
+    expect(codeCalls).toContain("code:revise");   // first pass: targeted fix with the diagnosis
+    expect(codeCalls).toContain("code:redesign"); // same failure again: redesign instead of another patch
+    const report = done.result as { complete: boolean; evaluation: { verdict: string; blocking: string[] } };
+    expect(report.complete).toBe(false);          // still black: never reported as complete
+    expect(report.evaluation.verdict).toBe("blocked");
   });
 
   it("produces a validated Studio draft, checkpoint revision and Flow draft without publishing", async () => {

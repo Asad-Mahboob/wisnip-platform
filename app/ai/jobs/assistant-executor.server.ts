@@ -61,7 +61,9 @@ export function createAssistantExecutor(deps: {
         summary: (() => { try { return String((JSON.parse(message.content) as { summary?: string }).summary ?? "").slice(0, 300); } catch { return ""; } })() } as MessagePart]
       : []).slice(-40);
     if (input.conversationId)
-      await x.store.appendMessage({ conversationId: input.conversationId, role: "assistant", content: state.final || "(no response)",
+      await x.store.appendMessage({ conversationId: input.conversationId, role: "assistant", content: state.final || ("The assistant ended without a final answer." +
+        (parts.length ? ` Tools run: ${parts.map((p) => p.type === "tool" ? `${p.tool} (${p.ok ? "ok" : "failed"})` : "").filter(Boolean).join(", ")}.` : " No tools were run.") +
+        " Ask me to continue."),
         parts, model: null, jobId: x.job.id });
     return { status: "succeeded", result: { content: state.final } };
   };

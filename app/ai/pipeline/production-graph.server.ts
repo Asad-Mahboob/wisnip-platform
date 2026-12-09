@@ -152,7 +152,10 @@ const State = Annotation.Root({
   productionId: replace<string | null>(null),
   sceneIds: replace<string[]>([]),
   version: replace<number>(0),
-  render: replace<{ frames: number[]; errors: string[]; metrics?: unknown; skipped?: string; flagged?: { scene: number | null; verdict: string; frame: number }[];
+  /** Per scene: the failure signature seen before each correction pass (detects repeated failures). */
+  attempts: replace<Record<number, string[]>>({}),
+  render: replace<{ frames: number[]; errors: string[]; metrics?: unknown; skipped?: string;
+    flagged?: { scene: number | null; verdict: string; frame: number; level?: string; diagnosis?: string; checks?: string[] }[];
     interactionVerified?: boolean | null } | null>(null),
   evaluation: replace<FinalEvaluation | null>(null),
   best: replace<Best | null>(null),
@@ -225,9 +228,10 @@ export type PipelineDeps = { gateway: ModelGateway; ctx: ToolContext; preferredM
   /** Administrator guidance sent to the running job. */
   guidance?: () => string[] };
 
-const SYSTEM = "You are part of Wisnip's studio. Wisnip makes original, accurate learning experiences rendered in real time in the browser: " +
-  "cinematic films (timeline), self-paced interactive explorations, and hybrids — never slide decks or template diagrams. " +
-  "Follow the requirements contract exactly; it reflects what the administrator asked for. Be precise, concrete and original.";
+const SYSTEM = "You are part of Wisnip's studio, a programmable creative production environment rendered in real time in the browser. " +
+  "It makes original work of every kind: learning films and Flows, self-paced interactive explorations, single-frame artwork, cinematic animation, " +
+  "original anime and character work, hybrids and reusable resources — never slide decks or template diagrams. " +
+  "Follow the requirements contract exactly: mandatory requirements are binding; decisions left to you deserve real artistic judgment. Be precise, concrete and original.";
 
 /** Which skill stage tags a pipeline stage uses. */
 const SKILL_STAGE: Partial<Record<Stage, string>> = { requirements: "requirements", research: "research", verify: "verify", objectives: "objectives",
@@ -318,7 +322,15 @@ export function buildProductionGraph(deps: PipelineDeps, checkpointer: BaseCheck
     return { requirements: value };
   }
 
+  const noResearch = { topic: "", facts: [], misconceptions: [], safety: [], terms: [] } satisfies Research;
+  const educational = (s: PipelineState) => req(s).purpose === "educational";
+  const still = (s: PipelineState) => req(s).exactFrames === 1;
+
   async function research(s: PipelineState) {
+    if (!req(s).factual && !req(s).libraryEntries) {
+      skip("research", `Not needed: ${req(s).purpose} work without factual claims.`);
+      return { research: noResearch };
+    }
     const value = await stage("research", () => ask("research", researchSchema, "research",
       `Research the subject of this request. List the key scientific facts a learner must see, common misconceptions, ` +
       `safety notes, and up to 8 key terms with one-sentence definitions (candidates for Library entries). Mark confidence honestly.\n\n` +
@@ -329,6 +341,7 @@ export function buildProductionGraph(deps: PipelineDeps, checkpointer: BaseCheck
 
   async function verify(s: PipelineState) {
     const research = s.research!;
+    if (!research.facts.length || !req(s).factual) { skip("verify", "No factual claims to check."); return { research }; }
     const result = await stage("verify", () => ask("verify", verificationSchema, "verification",
       `Independently fact-check each claim. Mark each "correct", "corrected" (give the correction) or "remove" if wrong or unverifiable.\n\n` +
       research.facts.map((f, i) => `${i}. ${f.claim} — ${f.detail}`).join("\n"), null, "evaluation"),
@@ -346,18 +359,23 @@ export function buildProductionGraph(deps: PipelineDeps, checkpointer: BaseCheck
   }
 
   async function objectives(s: PipelineState) {
-    const value = await stage("objectives", () => ask("objectives", objectivesSchema, "objectives",
-      `Write a short, evocative title, a one-paragraph summary and 2–8 measurable learning objectives for ${req(s).audience}.\n\n` +
-      `Request: ${brief(s).request}\nVerified facts:\n${verifiedFacts(s)}`, s, "planning"), (v) => v.title);
+    const value = await stage("objectives", () => ask("objectives", objectivesSchema, "objectives", educational(s)
+      ? `Write a short, evocative title, a one-paragraph summary and 2–8 measurable learning objectives for ${req(s).audience}.\n\n` +
+        `Request: ${brief(s).request}\nVerified facts:\n${verifiedFacts(s) || "(none)"}`
+      : `Write a short, evocative title, a one-paragraph creative brief and 2–5 artistic intentions (field "objectives"): what the viewer should feel, ` +
+        `notice and remember, stated concretely (mood, focal point, light, motion). This is ${req(s).purpose} work, not a lesson.\n\nRequest: ${brief(s).request}`,
+      s, "planning"), (v) => v.title);
     await ctx.store.putArtifact(ctx.jobId, "objectives", "current", value);
     return { objectives: value };
   }
 
   async function concepts(s: PipelineState) {
     const value = await stage("concepts", () => ask("concepts", conceptsSchema, "concepts",
-      `Propose 2–3 genuinely different creative concepts for "${s.objectives!.title}" (different visual worlds, metaphors or structures, ` +
-      `not variations of one idea), then choose the strongest for the learner and the requirements, and explain why.\n\n` +
-      `Objectives:\n${s.objectives!.objectives.map((o) => "- " + o).join("\n")}\nVerified facts:\n${verifiedFacts(s)}`, s, "planning")
+      `Propose 2–3 genuinely different creative concepts for "${s.objectives!.title}" (different visual worlds, compositions, techniques or structures, ` +
+      `not variations of one idea), then choose the strongest for ${educational(s) ? "the learner" : "the audience"} and the requirements, and explain why. ` +
+      `For each, name the rendering approach that best serves it (2D, 2.5D layered, SVG, canvas, shader, procedural 3D or a combination); more effects or code is not better art.\n\n` +
+      `${educational(s) ? "Objectives" : "Artistic intentions"}:\n${s.objectives!.objectives.map((o) => "- " + o).join("\n")}` +
+      (verifiedFacts(s) ? `\nVerified facts:\n${verifiedFacts(s)}` : ""), s, "planning")
       .catch((error: unknown) => {
         // Concepts improve originality but are not essential: continue from the objectives if they fail.
         if (fatal(error)) throw error;
@@ -370,7 +388,10 @@ export function buildProductionGraph(deps: PipelineDeps, checkpointer: BaseCheck
   async function storyboard(s: PipelineState) {
     const r = req(s);
     const language = r.language === "hi" ? "Hindi (Devanagari script)" : "English";
-    const shape = r.productionMode === "interactive"
+    const shape = r.exactFrames === 1
+      ? `Design ONE single still image (exactly one frame, one scene; "seconds" = 1). Describe the finished picture precisely: composition and focal point, ` +
+        `foreground/midground/background, light sources and their direction, atmosphere, palette and the technique. Nothing animates.`
+      : r.productionMode === "interactive"
       ? `Design a self-paced interactive production (usually ONE scene; at most 3 sections). For each scene describe the layout, the controls, ` +
         `what the learner manipulates, what changes, and what they should discover (field "interaction"). "seconds" is nominal (use 10). ` +
         `Leave narration empty${r.narration ? " unless short spoken guidance is required" : ""}.`
@@ -383,9 +404,11 @@ export function buildProductionGraph(deps: PipelineDeps, checkpointer: BaseCheck
     const value = await stage("storyboard", () => ask("storyboard", storyboardSchema, "storyboard",
       `${shape}\nChoose a real-time technique per scene (three = Three.js 3D, shader = GLSL, canvas = 2D canvas, svg = vector animation, dom = HTML/CSS UI, hybrid = mix).\n` +
       `${narration}\n\nConcept: ${s.concept ? `${s.concept.name} — ${s.concept.idea}\nVisual world: ${s.concept.visualWorld}\nStructure: ${s.concept.structure}` : "(none)"}\n` +
-      `Objectives:\n${s.objectives!.objectives.map((o) => "- " + o).join("\n")}\nVerified facts:\n${verifiedFacts(s)}\n` +
-      `Misconceptions to address: ${s.research!.misconceptions.join("; ") || "none"}`, s, "planning"), (v) => `${v.scenes.length} scene(s)`);
+      `${educational(s) ? "Objectives" : "Artistic intentions"}:\n${s.objectives!.objectives.map((o) => "- " + o).join("\n")}\n` +
+      (verifiedFacts(s) ? `Verified facts:\n${verifiedFacts(s)}\nMisconceptions to address: ${s.research!.misconceptions.join("; ") || "none"}` : ""),
+      s, "planning"), (v) => `${v.scenes.length} scene(s)`);
     if (!r.narration) for (const scene of value.scenes) scene.narration = "";
+    if (r.exactFrames === 1) { value.scenes = value.scenes.slice(0, 1); value.scenes[0].seconds = 1; value.scenes[0].narration = ""; }
     await ctx.store.putArtifact(ctx.jobId, "storyboard", "current", value);
     ctx.emit({ type: "plan", steps: value.scenes.map((scene) => ({ title: scene.name, detail: scene.purpose })) });
     return { storyboard: value };
@@ -495,7 +518,11 @@ export function buildProductionGraph(deps: PipelineDeps, checkpointer: BaseCheck
     const portrait = r.orientation === "portrait";
     const references = await (services.references?.({ query: `${scene.technique} ${scene.visual}`.slice(0, 300), techniques: [scene.technique] }) ?? Promise.resolve(""))
       .catch(() => "");
-    const timing = sceneMode(s, index) === "interactive"
+    const timing = still(s)
+      ? `This is a SINGLE STILL IMAGE: the production has exactly one frame (frame 0). Compose a complete, finished picture that is fully drawn on the ` +
+        `first render — no animation, no reliance on time advancing, no fade-in from black. Light it deliberately (key, fill, rim or emissive sources; ` +
+        `exposure set so nothing important is crushed to black), frame the subject with the camera, and keep the focal element clearly visible.`
+      : sceneMode(s, index) === "interactive"
       ? `This scene is SELF-PACED and interactive: it does not play over time. Build it with React state and real controls; the learner drives every change. ` +
         `Layout is fit-width (a column that grows vertically; responsive from 360 px). Use edition theme variables (--wp-text, --wp-surface, --wp-primary…) with fallbacks. ` +
         `Interaction: ${scene.interaction || r.interaction || "design the controls that best reveal the idea"}.`
@@ -506,7 +533,7 @@ export function buildProductionGraph(deps: PipelineDeps, checkpointer: BaseCheck
       `Technique: ${scene.technique}\nVisual direction: ${scene.visual}\nOn-screen text: ${scene.onScreenText.join(" | ") || "none"}\n${timing}\n\n` +
       `Art direction: ${JSON.stringify({ ...s.direction, music: undefined })}\n` +
       (s.concept ? `Concept: ${s.concept.name} — ${s.concept.visualWorld}\n` : "") +
-      `Accurate facts to depict:\n${verifiedFacts(s)}\n\nOutline:\n${story}\n` +
+      (verifiedFacts(s) ? `Accurate facts to depict:\n${verifiedFacts(s)}\n\n` : "") + `Outline:\n${story}\n` +
       (s.library.length ? `\nLibrary entries (wrap the term in an element with data-library-id to link it): ${s.library.map((l) => `${l.term} = ${l.entryId}`).join(", ")}\n` : "") +
       (s.resources.length ? `\nAvailable resource modules (import by alias):\n${s.resources.map((a) => `- "${a.alias}" (${a.kind} ${a.name}): ${a.usage}\n  API: ${a.api}`).join("\n")}` : "") +
       `\nText must be legible (min 3% of height) and inside safe margins.` + contract(s) +
@@ -603,7 +630,8 @@ export function buildProductionGraph(deps: PipelineDeps, checkpointer: BaseCheck
     production.scenes = s.storyboard!.scenes.map((spec, index) => {
       const existing = base?.scenes.find((scene) => scene.id === s.sceneIds[index]);
       const narration = r.narration ? s.narration[index] : undefined;
-      const frames = sceneMode(s, index) === "interactive" && !narration?.text ? Math.round(Math.max(1, spec.seconds) * fps)
+      const frames = r.exactFrames && s.storyboard!.scenes.length === 1 ? r.exactFrames
+        : sceneMode(s, index) === "interactive" && !narration?.text ? Math.round(Math.max(1, spec.seconds) * fps)
         : sceneFrames(spec.seconds, narration?.text ?? "", fps, leadFor(index));
       const scene = existing ? structuredClone(existing) : createScene(spec.name, frames);
       scene.name = spec.name;
@@ -676,7 +704,8 @@ export function buildProductionGraph(deps: PipelineDeps, checkpointer: BaseCheck
       const ok = results.filter((r): r is NonNullable<typeof r> => !!r);
       const frames: RenderedFrame[] = ok.flatMap((r) => r.frames);
       const errors = [...new Set(ok.flatMap((r) => r.errors))];
-      const flagged = frames.filter((f) => f.stats && f.stats.verdict !== "ok").map((f) => ({ scene: f.scene?.index ?? null, verdict: f.stats!.verdict, frame: f.frame }));
+      const flagged = frames.filter((f) => (f.stats && f.stats.verdict !== "ok") || f.diagnosis?.level === "shader-failed").map((f) => ({ scene: f.scene?.index ?? null,
+        verdict: f.stats?.verdict ?? "unknown", frame: f.frame, level: f.diagnosis?.level, diagnosis: f.diagnosis?.summary, checks: f.diagnosis?.checks }));
       // An interaction that changes nothing on screen is a defect for interactive work.
       const interactionVerified = timeline || ok.length < 3 ? null : !samePicture(ok[0].frames[0]?.dataUrl, ok[2].frames[0]?.dataUrl);
       ctx.emit({ type: "frames", images: frames.map((f) => ({ frame: f.frame, dataUrl: f.dataUrl })) });
@@ -691,8 +720,10 @@ export function buildProductionGraph(deps: PipelineDeps, checkpointer: BaseCheck
       const working = await services.loadProduction(s.productionId!);
       const violations = working ? checkRequirements(req(s), working.production).filter((c) => c.status === "violated").map((c) => `${c.requirement}: ${c.detail}`) : [];
       // Anonymized: the reviewer is not told who or what made the work, only what it must achieve.
-      const text = `Review this learning production draft against the requirements and the verified facts.\n${ANCHORS}\n\n` +
-        `Title: ${s.objectives!.title}\nObjectives:\n${s.objectives!.objectives.map((o) => "- " + o).join("\n")}\nFacts:\n${verifiedFacts(s)}\n` +
+      const text = `Review this ${req(s).purpose} production draft against the requirements${verifiedFacts(s) ? " and the verified facts" : ""}. ` +
+        `Judge what is actually visible in the frames, not what the descriptions intend.\n${ANCHORS}\n\n` +
+        `Title: ${s.objectives!.title}\n${educational(s) ? "Objectives" : "Artistic intentions"}:\n${s.objectives!.objectives.map((o) => "- " + o).join("\n")}\n` +
+        (verifiedFacts(s) ? `Facts:\n${verifiedFacts(s)}\n` : "") +
         `Art direction: ${JSON.stringify({ ...s.direction, music: undefined })}\nScenes:\n${s.storyboard!.scenes.map((x, i) => `${i}. ${x.name}: ${x.visual}` +
           (x.interaction ? ` [interaction: ${x.interaction}]` : "") + (s.narration[i]?.text ? ` [narration: ${s.narration[i].text}]` : "")).join("\n")}\n` +
         `Runtime errors: ${s.render?.errors.join(" | ") || "none"}${s.render?.skipped ? `\nNo frames: ${s.render.skipped}` : ""}\n` +
@@ -706,7 +737,7 @@ export function buildProductionGraph(deps: PipelineDeps, checkpointer: BaseCheck
       let failure: string | undefined;
       const judged = await gateway.structured({ purpose: "pipeline.evaluate", name: "evaluation", schema: evaluationSchema, signal, stream: true,
         requirements: { vision: frames.length > 0, role: frames.length ? "vision" : "evaluation" }, maxTokens: 8_000,
-        messages: [{ role: "system", content: "You are an exacting, independent reviewer of learning media. Judge only the evidence." + skills }, { role: "user", content }] })
+        messages: [{ role: "system", content: "You are an exacting, independent reviewer of visual media (art direction, cinematography, animation, accuracy and usability). Judge only the evidence." + skills }, { role: "user", content }] })
         .then((r) => r.value as ModelEvaluation, (error: unknown) => {
           // A failed review must not discard a finished draft: record it and rely on objective evidence.
           if (fatal(error)) throw error;
@@ -738,22 +769,53 @@ export function buildProductionGraph(deps: PipelineDeps, checkpointer: BaseCheck
         else flagged.push({ index, acceptable: false, problems: [error.split("\n")[0] + " — declare it, e.g. destructure it from the component props."] });
       }
     }
+    // Objective frame evidence, with its diagnosis, is attributed to the scene it came from.
+    for (const frame of s.render?.flagged ?? []) {
+      if (frame.scene === null || frame.scene >= (s.storyboard?.scenes.length ?? 0)) continue;
+      const problem = `Rendered frame ${frame.frame} is ${frame.verdict}` + (frame.diagnosis ? `: ${frame.diagnosis}` : ".") +
+        (frame.checks?.length ? ` Likely causes to check: ${frame.checks.join(" | ")}` : "");
+      const existing = flagged.find((scene) => scene.index === frame.scene);
+      if (existing) { if (!existing.problems.some((p) => p.startsWith(`Rendered frame ${frame.frame} `))) existing.problems.unshift(problem); }
+      else flagged.push({ index: frame.scene, acceptable: false, problems: [problem] });
+    }
     return flagged;
   };
+  /** A coarse signature of why a scene fails, to notice when a correction did not change anything. */
+  const signature = (s: PipelineState, index: number) => [
+    ...(s.render?.flagged ?? []).filter((f) => f.scene === index).map((f) => `${f.verdict}/${f.level ?? ""}`),
+    ...(s.render?.errors ?? []).map((e) => e.split("\n")[0].replace(/\d+/g, "#").slice(0, 80)),
+  ].sort().join(";");
 
   async function correct(s: PipelineState) {
     return stage("correct", async () => {
       const aliases = s.resources.map((r) => r.alias);
       const code = [...s.code];
       const targets = failing(s).slice(0, 4);
+      const attempts = { ...s.attempts };
+      const strategies: string[] = [];
       await mapLimit(targets.map((t) => t.index), async (index) => {
         const problems = [...targets.find((t) => t.index === index)!.problems, ...(s.render?.errors ?? []).slice(0, 3)];
-        const source = await writeCode("correct", await scenePrompt(s, index), aliases, sceneMode(s, index), { source: code[index].source, problems });
+        const sig = signature(s, index);
+        const repeated = !!sig && (attempts[index] ?? []).includes(sig);
+        attempts[index] = [...(attempts[index] ?? []), sig];
+        let source: string | null;
+        if (repeated) {
+          // The same failure survived a correction: patching again is speculation. Redesign the scene.
+          strategies.push(`scene ${index + 1}: redesign (same failure repeated: ${sig})`);
+          source = await writeCode("correct", await scenePrompt(s, index) + `\n\nA previous implementation of this scene failed twice in the same way ` +
+            `(${problems.slice(0, 3).join(" | ")}). Write a NEW implementation with a simpler, more robust approach (it may use a different technique) ` +
+            `that is guaranteed to draw visible content on the first render.`, aliases, sceneMode(s, index));
+        } else {
+          strategies.push(`scene ${index + 1}: targeted fix`);
+          source = await writeCode("correct", await scenePrompt(s, index), aliases, sceneMode(s, index), { source: code[index].source,
+            problems: [...problems, "Fix the diagnosed cause with the smallest change that resolves it; keep the composition and everything that works identical."] });
+        }
         if (source) code[index] = { source, issues: [] };
         await ctx.store.putArtifact(ctx.jobId, "production-draft", `scene:${index}`, code[index], s.iteration + 1);
       });
-      return { code, iteration: s.iteration + 1 };
-    }, (v) => `iteration ${v.iteration}`);
+      await ctx.store.putArtifact(ctx.jobId, "plan", `correction:${s.iteration + 1}`, { strategies, attempts }).catch(() => {});
+      return { code, iteration: s.iteration + 1, attempts, strategies };
+    }, (v) => `iteration ${v.iteration}: ${v.strategies.join("; ")}`).then(({ code, iteration, attempts }) => ({ code, iteration, attempts }));
   }
 
   async function finalize(s: PipelineState) {

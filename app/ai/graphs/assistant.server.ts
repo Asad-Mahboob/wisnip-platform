@@ -9,7 +9,7 @@ import { Annotation, END, interrupt, START, StateGraph, type BaseCheckpointSaver
 import type { ModelGateway } from "../gateway";
 import { pinSkills, renderSkill, restorePinned, type PinnedSkill } from "../skills/catalog";
 import { loadSkillCatalog, recordSkillUsage } from "../skills/store.server";
-import { authorizeCall, executeTool, requiresApproval, stableHash, ToolDenied, truncate, type ToolContext, type ToolImage, type ToolRegistry } from "../tools/registry";
+import { authorizeCall, executeTool, forModel, requiresApproval, stableHash, ToolDenied, truncate, type ToolContext, type ToolImage, type ToolRegistry } from "../tools/registry";
 import type { AiMode, AiPageContext, ChatMessage, ContentPart, ToolCall } from "../types";
 
 export type ApprovalRequest = { kind: "approval"; callId: string; tool: string; risk: "sensitive" | "destructive"; arguments: unknown; preview: unknown; argumentsHash: string };
@@ -27,7 +27,18 @@ const State = Annotation.Root({
   images: Annotation<{ tool: string; ref: string; labels: string[] }[]>({ reducer: (_current, update) => update, default: () => [] }),
   calls: Annotation<CallRecord[]>({ reducer: (_current, update) => update, default: () => [] }),
   stalled: Annotation<number>({ reducer: (_current, update) => update, default: () => 0 }),
+  /** Corrective re-prompts used in this turn (empty reply, announced-but-not-executed action, cut-off reply). */
+  nudges: Annotation<number>({ reducer: (_current, update) => update, default: () => 0 }),
+  retry: Annotation<boolean>({ reducer: (_current, update) => update, default: () => false }),
 });
+
+const MAX_NUDGES = 2;
+/** A reply that announces work it has not done ("I'll now fix…", "Let me render…") instead of doing it. */
+export function announcesAction(text: string): boolean {
+  const tail = text.trim().slice(-400);
+  if (!tail || /\?\s*$/.test(tail)) return false; // a question to the administrator is a legitimate stop
+  return /\b(I['’]ll|I will|I am going to|I['’]m going to|let me|now I['’]ll|next,? I['’]ll|I['’]ll now|proceeding to|I['’]m now going to|going to (?:fix|repair|update|patch|render|apply))\b/i.test(tail);
+}
 export type AssistantState = typeof State.State;
 
 const modeInstructions: Record<AiMode, string> = {
@@ -159,21 +170,43 @@ export function buildAssistantGraph(deps: AssistantDeps, checkpointer: BaseCheck
           deps.guidance!().map((text) => "- " + text).join("\n") }] : [])],
       tools: specs,
       stream: true,
-      maxTokens: 6000,
+      // Reasoning models spend part of this on hidden reasoning; too small a limit yields empty replies.
+      maxTokens: state.nudges ? 16_000 : 12_000,
       signal: ctx.signal,
       onDelta: (delta) => {
         if (delta.text) ctx.emit({ type: "delta", text: delta.text });
       },
     });
     const assistant: ChatMessage = { role: "assistant", content: result.content, toolCalls: result.toolCalls.length ? result.toolCalls : undefined };
-    const base = { skills: pinned, steps: state.steps + 1 };
+    const base = { skills: pinned, steps: state.steps + 1, retry: false };
     if (!result.toolCalls.length) {
+      // Never end a turn silently or with a promise instead of the work.
+      const empty = !result.content.trim();
+      const cut = !empty && (result.finishReason === "length" || result.finishReason === "stalled" || result.finishReason === "timeout");
+      const promised = !empty && !cut && mode === "agent" && specs.length > 0 && announcesAction(result.content);
+      if ((empty || cut || promised) && state.nudges < MAX_NUDGES) {
+        const reason = empty ? "empty" : cut ? "cut-off" : "announced-without-acting";
+        ctx.emit({ type: "retry", model: result.model, attempt: state.nudges + 1, delayMs: 0, reason: "assistant:" + reason });
+        const nudge = empty
+          ? "Your previous reply was empty. Continue the task: call the next tool you need, or give your answer. If something prevents you, state the concrete blocker."
+          : cut ? "Your previous reply was cut off. Continue exactly where you stopped."
+          : "You described an action but did not perform it. If it is within this request and authorized, call the tool now. " +
+            "If something blocks you (missing information, approval, a failing tool), state the concrete blocker instead. Do not announce future actions without performing them.";
+        return { ...base, retry: true, nudges: state.nudges + 1, pending: [],
+          messages: [...(empty ? [] : [assistant]), { role: "user" as const, content: nudge }] };
+      }
+      if (empty) {
+        const final = `The model (${result.model}) returned no answer (finish reason: ${result.finishReason ?? "unknown"}) after ${state.nudges + 1} attempt(s). ` +
+          "Nothing else was changed in this turn beyond the tool results above. Ask me to continue, or choose a different model in this panel.";
+        ctx.emit({ type: "message", role: "assistant", content: final, model: result.model });
+        return { ...base, messages: [{ role: "assistant", content: final }], final, pending: [], nudges: 0 };
+      }
       ctx.emit({ type: "message", role: "assistant", content: result.content, model: result.model });
       if (mode === "plan") {
         const steps = [...result.content.matchAll(/^\s*\d+[.)]\s+(.+)$/gm)].map((match) => ({ title: match[1].trim() })).slice(0, 30);
         if (steps.length) ctx.emit({ type: "plan", steps });
       }
-      return { ...base, messages: [assistant], final: result.content, pending: [] };
+      return { ...base, messages: [assistant], final: result.content, pending: [], nudges: 0 };
     }
     return { ...base, messages: [assistant], pending: result.toolCalls };
   }
@@ -223,7 +256,7 @@ export function buildAssistantGraph(deps: AssistantDeps, checkpointer: BaseCheck
         data: definition.risk === "read" ? undefined : truncate(result.data, 2000) });
       const repeat = previous && previous.resultHash === resultHash
         ? { note: "This call repeated an earlier one and the result is unchanged; do not call it again." } : {};
-      content = JSON.stringify({ ok: result.ok, summary: result.summary, data: truncate(result.data), ...imageNote, ...repeat });
+      content = JSON.stringify({ ok: result.ok, summary: result.summary, data: forModel(result.data), ...imageNote, ...repeat });
     } catch (error) {
       if (!(error instanceof ToolDenied)) throw error;
       ctx.emit({ type: "tool.end", callId: call.id, tool: call.name, ok: false, summary: error.message });
@@ -262,7 +295,7 @@ export function buildAssistantGraph(deps: AssistantDeps, checkpointer: BaseCheck
     .addNode("tool", tool)
     .addNode("give_up", stalledNode)
     .addEdge(START, "model")
-    .addConditionalEdges("model", (state) => state.pending.length ? "tool" : END, ["tool", END])
+    .addConditionalEdges("model", (state) => state.pending.length ? "tool" : state.retry ? "model" : END, ["tool", "model", END])
     .addConditionalEdges("tool", afterTool, ["tool", "model", "give_up"])
     .addEdge("give_up", END)
     .compile({ checkpointer });

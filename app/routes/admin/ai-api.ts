@@ -150,9 +150,18 @@ function eventStream(request: Request, store: AiStore, jobId: string, after: num
   return new Response(stream, { headers: responseHeaders });
 }
 
-function historyMessages(rows: MessageRow[]): ChatMessage[] {
-  return rows.filter((row) => (row.role === "user" || row.role === "assistant") && row.content)
-    .slice(-30).map((row) => row.role === "user" ? { role: "user", content: row.content } : { role: "assistant", content: row.content });
+/**
+ * Earlier turns for the next request. Assistant turns keep a compact record of the tools they ran and
+ * the outcomes, so a follow-up ("now repair it") builds on the evidence instead of only on prose.
+ */
+export function historyMessages(rows: MessageRow[]): ChatMessage[] {
+  return rows.filter((row) => (row.role === "user" || row.role === "assistant") && row.content && row.content !== "(no response)")
+    .slice(-30).map((row) => {
+      if (row.role === "user") return { role: "user", content: row.content };
+      const tools = (row.parts ?? []).filter((p): p is Extract<typeof p, { type: "tool" }> => p.type === "tool").slice(-15)
+        .map((p) => `- ${p.tool}: ${p.ok ? "ok" : "FAILED"}${p.summary ? " — " + p.summary.slice(0, 200) : ""}`);
+      return { role: "assistant", content: tools.length ? `[Tools run in this turn:\n${tools.join("\n")}]\n\n${row.content}` : row.content };
+    });
 }
 
 export async function action({ request, context }: Route.ActionArgs) {

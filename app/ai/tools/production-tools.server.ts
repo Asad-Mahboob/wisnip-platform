@@ -4,6 +4,7 @@ import { createAudio, createId, createScene, createProduction, validateProductio
 import { loadWorkingProduction, publishProductionRevision, saveProduction, verifyProductionResources } from "../../production/service.server";
 import { isVoiceCompatible, DEFAULT_VOICES } from "../../runtime/audio/narration/voices";
 import { defineTool, type ToolContext } from "./registry";
+import { codeForModel } from "./studio-tools.server";
 import { checkSceneCode, lintSceneRuntime, MAX_SCENE_CODE } from "./scene-code.server";
 import { publicBriefInput } from "../pipeline/production-graph.server";
 import { exportImages, imageExportSchema, saveImageResource } from "../../export/image-export.server";
@@ -116,7 +117,7 @@ export const productionTools = [
       const scene = input.sceneId ? findScene(working.production, input.sceneId) : null;
       return { ok: true, summary: `"${working.production.title}" v${working.version}, ${working.production.scenes.length} scene(s).`,
         data: { ...summarizeProduction(working.production, working.version), publishedRevision: working.publishedRevision,
-          revisions: working.versions.slice(-10), ...(scene ? { sceneCode: scene.code ?? null, sceneProperties: scene.properties } : {}) } };
+          revisions: working.versions.slice(-10), ...(scene ? { sceneCode: codeForModel(scene.code), sceneProperties: scene.properties } : {}) } };
     },
   }),
   defineTool({
@@ -367,10 +368,14 @@ export const productionTools = [
       const summary = [
         result.errors.length ? "Runtime errors:\n" + result.errors.join("\n") : `Rendered ${result.frames.length} frame(s) with no runtime errors.`,
         flagged.length ? `Objective checks flagged ${flagged.length} frame(s): ` + flagged.map((f) => `${label(f)} is ${f.stats!.verdict}`).join("; ") + "." : "",
+        ...flagged.slice(0, 3).filter((f) => f.diagnosis).map((f) => `Diagnosis for ${label(f)}: ${f.diagnosis!.summary}` +
+          (f.diagnosis!.checks.length ? "\n  Check: " + f.diagnosis!.checks.join("\n  Check: ") : "")),
+        ...result.frames.filter((f) => f.diagnosis?.level === "shader-failed").slice(0, 2).map((f) => `${label(f)}: ${f.diagnosis!.summary} ${f.diagnosis!.checks.join(" ")}`),
         "No errors is not proof the frames look right: inspect the images.",
       ].filter(Boolean).join("\n");
       return { ok: result.errors.length === 0 && !flagged.some((f) => f.stats!.verdict === "blank"), summary, images,
-        data: { frames: result.frames.map((f) => ({ frame: f.frame, scene: f.scene, stats: f.stats })), errors: result.errors, metrics: result.metrics } };
+        data: { frames: result.frames.map((f) => ({ frame: f.frame, scene: f.scene, stats: f.stats, drawCalls: f.runtime?.drawCalls,
+          canvases: f.runtime?.canvases, level: f.diagnosis?.level })), errors: result.errors, metrics: result.metrics } };
     },
   }),
 ];

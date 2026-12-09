@@ -22,7 +22,8 @@ export type RenderRequest = {
   actions?: ({ type: "click"; selector: string } | { type: "fill"; selector: string; value: string } | { type: "press"; selector: string; key: string } | { type: "wait"; ms: number })[];
 };
 export type RenderedFrame = { frame: number; dataUrl: string; mimeType?: string;
-  scene?: { index: number; id: string; name: string; frame: number }; stats?: import("../../export/image-analysis.server").FrameStats };
+  scene?: { index: number; id: string; name: string; frame: number }; stats?: import("../../export/image-analysis.server").FrameStats;
+  runtime?: import("../../export/render.server").RuntimeEvidence; diagnosis?: import("../../export/frame-diagnosis").FrameDiagnosis | null };
 export type FrameRenderer = (input: RenderRequest)
   => Promise<{ frames: RenderedFrame[]; contactSheet?: string; errors: string[]; metrics: Record<string, number> }>;
 
@@ -149,6 +150,18 @@ export function truncate(value: unknown, max = 12_000): unknown {
   const text = JSON.stringify(value) ?? "null";
   if (text.length <= max) return value;
   return { truncated: true, preview: text.slice(0, max) };
+}
+
+/**
+ * Bounded tool data for the model. When data is too large, the cut is announced in plain words with
+ * the exact sizes, so the model never treats omitted content (e.g. the rest of a scene's code) as absent.
+ */
+export function forModel(value: unknown, max = 48_000): unknown {
+  const text = JSON.stringify(value) ?? "null";
+  if (text.length <= max) return value;
+  return { OUTPUT_TRUNCATED: `Only the first ${max} of ${text.length} characters of this result are shown; the rest was omitted, NOT missing. ` +
+    "Do not draw conclusions about omitted content. For source code use read_source (paged, with line numbers), outline_source or search_source.",
+    partial: text.slice(0, max) };
 }
 
 export { stableHash } from "../hash";

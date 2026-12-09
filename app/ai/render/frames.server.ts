@@ -2,6 +2,7 @@
 // only inside the existing opaque-origin sandbox, in headless Chromium with no network access beyond
 // a synthetic origin, per-frame deadlines, a capped viewport, a frame cap and one render at a time.
 // This is the same capture path as MP4 export, so what the AI inspects is what viewers see.
+import { diagnoseFrame } from "../../export/frame-diagnosis";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { captureFrames, type CaptureAction } from "../../export/render.server";
 import { collectRenderResources } from "../../export/render-resources.server";
@@ -142,7 +143,8 @@ export function createFrameRendererWith(source: {
     const rendered: RenderedFrame[] = result.frames.map((item) => {
       const span = sceneAt(spans, item.frame);
       return { frame: item.frame, dataUrl: `data:${item.mimeType};base64,` + item.image.toString("base64"), mimeType: item.mimeType,
-        scene: { index: span.index, id: span.id, name: span.name, frame: item.frame - span.start }, stats: item.stats };
+        scene: { index: span.index, id: span.id, name: span.name, frame: item.frame - span.start }, stats: item.stats,
+        runtime: item.runtime, diagnosis: diagnoseFrame(item.stats, item.runtime, result.errors) };
     });
     return {
       frames: rendered,

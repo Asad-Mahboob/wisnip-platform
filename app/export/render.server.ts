@@ -48,6 +48,56 @@ async function deadline<T>(task: Promise<T>, ms: number, message: string): Promi
   }
 }
 
+const RUNTIME_PROBE = `(() => {
+  if (window.__wisnipProbe) return;
+  const probe = window.__wisnipProbe = { draws: 0, clears: 0, contexts: [], shaderErrors: [], programErrors: [] };
+  const wrap = (proto) => {
+    if (!proto || proto.__wisnipWrapped) return;
+    proto.__wisnipWrapped = true;
+    for (const name of ["drawArrays", "drawElements", "drawArraysInstanced", "drawElementsInstanced", "drawRangeElements"]) {
+      const original = proto[name]; if (!original) continue;
+      proto[name] = function () { probe.draws++; return original.apply(this, arguments); };
+    }
+    const clear = proto.clear; proto.clear = function () { probe.clears++; return clear.apply(this, arguments); };
+    const compile = proto.compileShader;
+    proto.compileShader = function (shader) { compile.call(this, shader);
+      if (!this.isContextLost() && this.getShaderParameter(shader, this.COMPILE_STATUS) === false && probe.shaderErrors.length < 8)
+        probe.shaderErrors.push(String(this.getShaderInfoLog(shader) || "unknown").slice(0, 600)); };
+    const link = proto.linkProgram;
+    proto.linkProgram = function (program) { link.call(this, program);
+      if (!this.isContextLost() && this.getProgramParameter(program, this.LINK_STATUS) === false && probe.programErrors.length < 8)
+        probe.programErrors.push(String(this.getProgramInfoLog(program) || "unknown").slice(0, 600)); };
+  };
+  if (window.WebGLRenderingContext) wrap(WebGLRenderingContext.prototype);
+  if (window.WebGL2RenderingContext) wrap(WebGL2RenderingContext.prototype);
+  const getContext = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (type, options) {
+    const ctx = getContext.call(this, type, options);
+    if (ctx && probe.contexts.length < 16 && !probe.contexts.some((c) => c.canvas === this)) probe.contexts.push({ canvas: this, type: String(type) });
+    return ctx;
+  };
+})();`;
+
+/** Evidence gathered from the sandbox for the frame just captured; counters reset after reading. */
+export type RuntimeEvidence = { drawCalls: number; clears: number; shaderErrors: string[]; programErrors: string[];
+  canvases: { type: string; width: number; height: number; cssWidth: number; cssHeight: number; visible: boolean }[]; elements: number; svgElements: number };
+
+async function readRuntimeEvidence(page: import("playwright-core").Page): Promise<RuntimeEvidence | undefined> {
+  const frame = page.frames().find((candidate) => candidate !== page.mainFrame());
+  if (!frame) return undefined;
+  return frame.evaluate(() => {
+    const p = (window as unknown as { __wisnipProbe?: { draws: number; clears: number; contexts: { canvas: HTMLCanvasElement; type: string }[]; shaderErrors: string[]; programErrors: string[] } }).__wisnipProbe;
+    if (!p) return undefined;
+    const result = { drawCalls: p.draws, clears: p.clears, shaderErrors: [...p.shaderErrors], programErrors: [...p.programErrors],
+      canvases: p.contexts.filter((c) => c.canvas.isConnected).map((c) => { const box = c.canvas.getBoundingClientRect(); const style = getComputedStyle(c.canvas);
+        return { type: c.type, width: c.canvas.width, height: c.canvas.height, cssWidth: Math.round(box.width), cssHeight: Math.round(box.height),
+          visible: box.width > 0 && box.height > 0 && style.visibility !== "hidden" && style.display !== "none" && Number(style.opacity) > 0 }; }),
+      elements: document.body.querySelectorAll("*").length, svgElements: document.querySelectorAll("svg *").length };
+    p.draws = 0; p.clears = 0; p.shaderErrors.length = 0; p.programErrors.length = 0;
+    return result;
+  }).catch(() => undefined);
+}
+
 type RenderSession = {
   page: import("playwright-core").Page;
   diagnostics: string[];
@@ -88,10 +138,17 @@ async function openRenderSession(production: Production, viewport: { width: numb
     const context = await browser.newContext({ viewport, serviceWorkers: "block", acceptDownloads: false,
       ...(options.colorScheme ? { colorScheme: options.colorScheme } : {}), deviceScaleFactor: options.deviceScaleFactor ?? 1 });
     await context.routeWebSocket("**/*", (socket) => socket.close());
+    // Runtime evidence for every frame of the sandbox: WebGL draw calls, canvases, shader compile and
+    // link failures. Read per captured frame (runtimeProbe) so a black frame can be told apart from
+    // "nothing was drawn", "drawn off-screen/unlit" or "shader failed".
+    await context.addInitScript(RUNTIME_PROBE);
     const page = await context.newPage();
     const diagnostics: string[] = [];
     page.on("console", (entry) => {
-      if (entry.type() === "error" && diagnostics.length < 12) diagnostics.push(entry.text());
+      const type = entry.type();
+      // three.js reports shader, context and resource problems as warnings, not only errors.
+      if ((type === "error" || (type === "warning" && /THREE\.|WebGL|shader|GL_/i.test(entry.text()) && !/GL Driver Message .*Performance|GPU stall/i.test(entry.text()))) && diagnostics.length < 20)
+        diagnostics.push((type === "warning" ? "warning: " : "") + entry.text().slice(0, 1500));
     });
     page.on("pageerror", (error) => {
       if (diagnostics.length < 12) diagnostics.push(error.message);
@@ -201,7 +258,7 @@ export type CaptureOptions = {
   maxFrames?: number;
 };
 
-export type CapturedFrame = { frame: number; image: Buffer; mimeType: string; renderMs: number; stats?: FrameStats;
+export type CapturedFrame = { frame: number; image: Buffer; mimeType: string; renderMs: number; stats?: FrameStats; runtime?: RuntimeEvidence;
   /** Present when svg was requested: the serialized vector frame, or why the frame is not pure vector. */
   svg?: { ok: true; markup: string } | { ok: false; reason: string } };
 
@@ -240,6 +297,7 @@ export async function captureFrames(production: Production, frames: number[], vi
           : await session.page.screenshot({ type: "jpeg", quality: options.quality ?? 72, timeout: 20_000 });
         captured.push({ frame, image, mimeType: "image/" + format, renderMs: Date.now() - begin,
           ...(png && options.analyze ? { stats: analyzePng(png) } : {}),
+          ...(options.analyze ? { runtime: await readRuntimeEvidence(session.page) } : {}),
           ...(options.svg ? { svg: await vectorFrame(session.page) } : {}) });
       } catch (error) {
         errors.push(error instanceof Error ? error.message : String(error));

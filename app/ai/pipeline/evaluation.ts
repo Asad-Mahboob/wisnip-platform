@@ -36,7 +36,7 @@ export type Evidence = {
   frames: number;                                     // images the evaluator actually saw
   renderSkipped?: string | null;
   runtimeErrors: string[];
-  flaggedFrames: { scene: number | null; verdict: string; frame: number }[];  // objective image checks
+  flaggedFrames: { scene: number | null; verdict: string; frame: number; level?: string; diagnosis?: string }[];  // objective image checks
   codeIssues: { scene: number; issue: string }[];     // placeholder scenes etc.
   requirementViolations: string[];
   interactionVerified?: boolean | null;               // interactive: did captured states differ?
@@ -52,12 +52,16 @@ export type FinalEvaluation = {
   evidence: { frames: number; runtimeErrors: number; flaggedFrames: number };
 };
 
+const f_label = (f: { verdict: string; level?: string }) => f.level === "shader-failed" ? "broken (shader failed)"
+  : f.verdict === "dark" ? "black" : f.verdict === "near-empty" ? "empty" : f.verdict === "washed-out" ? "blank white" : f.verdict;
+
 /** Combines the reviewer's judgment with objective evidence. Evidence can only lower or nullify scores, never raise them. */
 export function finalizeEvaluation(model: ModelEvaluation | null, evidence: Evidence, failure?: string): FinalEvaluation {
   const blocking: FinalEvaluation["blocking"] = [];
   for (const error of evidence.runtimeErrors) blocking.push({ scene: null, issue: "Runtime error: " + error.split("\n")[0].slice(0, 300), source: "evidence" });
-  for (const flagged of evidence.flaggedFrames.filter((f) => f.verdict === "blank"))
-    blocking.push({ scene: flagged.scene, issue: `Frame ${flagged.frame} is blank.`, source: "evidence" });
+  // Black, empty or shader-failed frames are objective failures: no reviewer opinion can outweigh them.
+  for (const flagged of evidence.flaggedFrames.filter((f) => f.verdict !== "ok" || f.level === "shader-failed"))
+    blocking.push({ scene: flagged.scene, issue: `Frame ${flagged.frame} is ${f_label(flagged)}.` + (flagged.diagnosis ? " " + flagged.diagnosis : ""), source: "evidence" });
   for (const issue of evidence.codeIssues) blocking.push({ scene: issue.scene, issue: issue.issue, source: "evidence" });
   for (const violation of evidence.requirementViolations) blocking.push({ scene: null, issue: "Requirement violated: " + violation, source: "evidence" });
   for (const item of model?.blocking ?? []) blocking.push({ ...item, source: "reviewer" });

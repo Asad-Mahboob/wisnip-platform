@@ -29,6 +29,15 @@ function findLayer(elements: VisualElement[], id: string): { layer: VisualElemen
   return null;
 }
 
+/** Small sources inline; large ones as a pointer to the paged source tools (never silently cut). */
+export function codeForModel(code: { language: string; source: string } | undefined, include = true) {
+  if (!code) return null;
+  const lines = code.source.split("\n").length;
+  if (include && code.source.length <= 12_000) return { language: code.language, lines, source: code.source };
+  return { language: code.language, lines, bytes: code.source.length, sourceOmitted: true,
+    note: `Source not included here (${lines} lines). Read it completely with read_source (paged) or outline_source/search_source.` };
+}
+
 const layerSummary = (element: VisualElement): unknown => ({ id: element.id, name: element.name, enabled: element.enabled,
   startFrame: element.startFrame, durationInFrames: element.durationInFrames, resourceAlias: element.resourceRefId ?? null,
   codeBytes: element.code?.source.length ?? 0, properties: Object.keys(element.properties), children: element.children.map(layerSummary) });
@@ -68,7 +77,7 @@ export const studioTools = [
       const fps = production.settings.fps;
       return { ok: true, summary: `Scene ${index + 1} "${scene.name}" (${(scene.durationInFrames / fps).toFixed(2)} s, global frames ${start}–${start + scene.durationInFrames - 1}).`,
         data: { version, index, id: scene.id, name: scene.name, durationInFrames: scene.durationInFrames, fps, globalStartFrame: start,
-          properties: scene.properties, code: input.includeCode ? scene.code ?? null : { bytes: scene.code?.source.length ?? 0 },
+          properties: scene.properties, code: codeForModel(scene.code, input.includeCode),
           layers: scene.visuals.map(layerSummary),
           audio: scene.audio.map((clip) => ({ id: clip.id, name: clip.name, category: clip.category, enabled: clip.enabled, source: clip.source.type,
             text: clip.source.type === "narration" ? clip.source.text : undefined, voice: clip.source.type === "narration" ? clip.source.voice : undefined,

@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { ModelGateway } from "../app/ai/gateway";
-import { buildAssistantGraph } from "../app/ai/graphs/assistant.server";
+import { announcesAction, buildAssistantGraph } from "../app/ai/graphs/assistant.server";
+import { historyMessages } from "../app/routes/admin/ai-api";
+import { applyEdits, outline, sourceHash } from "../app/ai/tools/source-tools.server";
+import { diagnoseFrame } from "../app/export/frame-diagnosis";
+import type { RuntimeEvidence } from "../app/export/render.server";
 import { ModelHealth } from "../app/ai/models/router";
 import { StoreCheckpointSaver } from "../app/ai/persistence/checkpointer";
 import { MemoryAiStore } from "../app/ai/persistence/memory-store";
@@ -9,7 +13,7 @@ import { analyzeNarration, syncNarration } from "../app/ai/pipeline/narration-ti
 import { spokenSeconds } from "../app/ai/pipeline/timing";
 import type { CompletionRequest, CompletionResult } from "../app/ai/providers/openai-compatible";
 import { lintSceneRuntime } from "../app/ai/tools/scene-code.server";
-import { defineTool, ToolRegistry, type AiCapability, type ToolContext } from "../app/ai/tools/registry";
+import { defineTool, forModel, ToolRegistry, type AiCapability, type ToolContext } from "../app/ai/tools/registry";
 import { wisnipTools } from "../app/ai/tools/index.server";
 import type { AiEvent, ModelDescriptor } from "../app/ai/types";
 import { createAudio, createProduction, createScene } from "../app/production";
@@ -103,7 +107,7 @@ const result = (content: string, toolCalls: CompletionResult["toolCalls"] = [], 
   content, reasoning: "", toolCalls, usage: { promptTokens: 1, completionTokens: 1 }, finishReason: "stop", model: name, latencyMs: 1 });
 const RED = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEklEQVR4nGP4z8CAFWEXHbQSACj/P8Fu7N9hAAAAAElFTkSuQmCC";
 
-async function runAssistant(models: ModelDescriptor[], script: (request: CompletionRequest, model: string) => CompletionResult, tools: ToolRegistry) {
+async function runAssistant(models: ModelDescriptor[], script: (request: CompletionRequest, model: string) => CompletionResult, tools: ToolRegistry, mode: "ask" | "agent" = "ask") {
   const store = new MemoryAiStore();
   const job = await store.createJob({ kind: "assistant", mode: "ask", title: "t", input: {} });
   const events: AiEvent[] = [];
@@ -112,7 +116,7 @@ async function runAssistant(models: ModelDescriptor[], script: (request: Complet
     completeFn: async (_c, request) => { requests.push({ model: request.model, request }); return script(request, request.model); } });
   const ctx: ToolContext = { db: {} as never, userId: store.userId, jobId: job.id, store, signal: new AbortController().signal,
     capabilities: new Set<AiCapability>(["ai.use"]), emit: (e) => events.push(e) };
-  const graph = buildAssistantGraph({ gateway, tools, ctx, mode: "ask" }, new StoreCheckpointSaver(store));
+  const graph = buildAssistantGraph({ gateway, tools, ctx, mode }, new StoreCheckpointSaver(store));
   const state = await graph.invoke({ messages: [{ role: "user", content: "Render scene 2 and tell me what you see." }] } as never,
     { configurable: { thread_id: job.id } }) as { final: string };
   return { state, events, requests };
@@ -120,6 +124,92 @@ async function runAssistant(models: ModelDescriptor[], script: (request: Complet
 
 const renderTool = new ToolRegistry([defineTool({ name: "render_frames", description: "Render", risk: "read", capability: "ai.use", input: z.strictObject({}),
   async run() { return { ok: true, summary: "Rendered 1 frame.", images: [{ label: "scene 2 frame 10", dataUrl: RED }] }; } })]);
+
+describe("agent execution reliability", () => {
+  const all = { chat: true, tools: true, json: true, stream: true, vision: true };
+  it("detects announce-only replies but not questions or reports", () => {
+    expect(announcesAction("The camera is behind the moon. I'll fix the camera position now.")).toBe(true);
+    expect(announcesAction("Let me patch the shader and re-render.")).toBe(true);
+    expect(announcesAction("Should I fix the camera position?")).toBe(false);
+    expect(announcesAction("I fixed the camera; frame 0 now shows the Moon (mean luminance 74).")).toBe(false);
+  });
+
+  it("never ends with an empty answer: an empty reply is retried, and a persistent one is explained", async () => {
+    let calls = 0;
+    const recovered = await runAssistant([model("m", all)], () => (++calls === 1 ? result("") : result("Scene 2 is a red field.")), renderTool);
+    expect(recovered.state.final).toBe("Scene 2 is a red field.");
+    expect(recovered.events.some((e) => e.type === "retry")).toBe(true);
+    const silent = await runAssistant([model("m", all)], () => result(""), renderTool);
+    expect(silent.state.final.trim().length).toBeGreaterThan(0);
+    expect(silent.state.final).not.toBe("(no response)");
+    expect(silent.requests.length).toBeLessThanOrEqual(3); // bounded nudges, no infinite loop
+  });
+
+  it("in Agent mode, an announcement without a tool call is pushed to actually act", async () => {
+    let acted = false;
+    const { state, requests } = await runAssistant([model("m", all)], (request) => {
+      if (request.messages.some((m) => m.role === "tool")) { acted = true; return result("Rendered: the frame is red."); }
+      const nudged = request.messages.some((m) => m.role === "user" && typeof m.content === "string" && m.content !== "Render scene 2 and tell me what you see.");
+      return nudged ? result("", [{ id: "c1", name: "render_frames", arguments: "{}" }]) : result("I'll render scene 2 now.");
+    }, renderTool, "agent");
+    expect(acted).toBe(true);
+    expect(state.final).toBe("Rendered: the frame is red.");
+    expect(requests.length).toBe(3);
+  });
+
+  it("marks truncated tool output explicitly instead of cutting it silently", () => {
+    const small = { a: 1 };
+    expect(forModel(small)).toBe(small);
+    const big = forModel({ code: "x".repeat(60_000) }) as { OUTPUT_TRUNCATED: string; partial: string };
+    expect(big.OUTPUT_TRUNCATED).toMatch(/omitted, NOT missing/);
+    expect(big.partial.length).toBe(48_000);
+  });
+
+  it("keeps tool evidence across turns and drops empty replies from history", () => {
+    const rows = [{ role: "user", content: "fix it", parts: [] }, { role: "assistant", content: "(no response)", parts: [] },
+      { role: "assistant", content: "Fixed the camera.", parts: [{ type: "tool", tool: "patch_source", ok: true, summary: "1 edit, hash ab12" }] }] as never;
+    const history = historyMessages(rows);
+    expect(history).toHaveLength(2);
+    expect(history[1].content).toMatch(/patch_source: ok — 1 edit/);
+  });
+});
+
+describe("source tools", () => {
+  const code = "import React from \"react\";\nexport default function Scene({ frame }) {\n  const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 10);\n" +
+    "  camera.position.set(0, 0, -5);\n  renderer.render(scene, camera);\n  return <canvas />;\n}\n";
+  it("patches by unique text or by line range and refuses ambiguous edits", () => {
+    expect(applyEdits(code, [{ oldText: "position.set(0, 0, -5)", newText: "position.set(0, 1, 6)" }])).toContain("position.set(0, 1, 6)");
+    expect(applyEdits(code, [{ startLine: 4, endLine: 4, newText: "  camera.position.set(0, 2, 8);" }]).split("\n")[3]).toBe("  camera.position.set(0, 2, 8);");
+    expect(() => applyEdits(code, [{ oldText: "camera", newText: "cam" }])).toThrow();
+    expect(() => applyEdits(code, [{ oldText: "not in the file", newText: "x" }])).toThrow();
+  });
+  it("outlines the landmarks a visual bug usually hides in", () => {
+    const kinds = outline(code).landmarks.map((l) => l.kind);
+    expect(kinds).toEqual(expect.arrayContaining(["import", "export", "camera", "render-call"]));
+    expect(sourceHash(code)).toHaveLength(16);
+  });
+});
+
+describe("frame diagnosis", () => {
+  const stats = (verdict: "ok" | "dark") => ({ meanLuminance: verdict === "ok" ? 90 : 1, luminanceStdDev: 1, distinctColors: 2, dominantShare: 0.9,
+    edgeDensity: 0, transparentShare: 0, verdict });
+  const gl = { type: "webgl2", width: 640, height: 360, cssWidth: 640, cssHeight: 360, visible: true };
+  const ev = (drawCalls: number, extra: Partial<RuntimeEvidence> = {}): RuntimeEvidence => ({ drawCalls, clears: 1, shaderErrors: [], programErrors: [], canvases: [gl],
+    elements: 10, svgElements: 0, ...extra });
+  it("separates not drawn, drawn but invisible, shader failure and visible", () => {
+    expect(diagnoseFrame(stats("dark"), ev(0))!.level).toBe("not-drawn");
+    expect(diagnoseFrame(stats("dark"), ev(14))!.level).toBe("drawn-invisible");
+    expect(diagnoseFrame(stats("dark"), ev(14))!.checks.join(" ")).toMatch(/Lighting/);
+    expect(diagnoseFrame(stats("dark"), ev(3, { shaderErrors: ["ERROR: 0:12: 'vUv' undeclared"] }))!.level).toBe("shader-failed");
+    expect(diagnoseFrame(stats("ok"), ev(5))!.level).toBe("visible");
+  });
+  it("makes black frames blocking in the evaluation", () => {
+    const value = finalizeEvaluation(null, { frames: 1, runtimeErrors: [], codeIssues: [], requirementViolations: [],
+      flaggedFrames: [{ scene: 0, verdict: "dark", frame: 0, diagnosis: "12 draw calls but black" }] });
+    expect(value.verdict).toBe("blocked");
+    expect(value.blocking[0].issue).toMatch(/black/);
+  });
+});
 
 describe("assistant visual perception", () => {
   it("shows rendered images to a vision-capable model after the tool result", async () => {
@@ -329,7 +419,7 @@ describe("job lifecycle", () => {
 // ---------------------------------------------------------------------------
 // Requirements contract, evaluation rules, Library term links
 // ---------------------------------------------------------------------------
-import { checkRequirements, defaultRequirements, explicitFromText, resolveRequirements } from "../app/ai/pipeline/requirements";
+import { checkRequirements, defaultRequirements, describeRequirements, explicitFromText, resolveRequirements } from "../app/ai/pipeline/requirements";
 import { compareEvaluations, finalizeEvaluation, type ModelEvaluation } from "../app/ai/pipeline/evaluation";
 import { linkTerms } from "../app/ai/pipeline/production-graph.server";
 
@@ -339,8 +429,29 @@ describe("requirements contract", () => {
       { productionMode: "interactive", narration: false, music: false });
     expect(explicitFromText("A cinematic narrated film with an interactive section, 2 minutes, vertical")).toMatchObject(
       { productionMode: "hybrid", narration: true, targetSeconds: 120, orientation: "portrait" });
-    expect(explicitFromText("A Flow about tides")).toEqual({ contentType: "flow" });
+    expect(explicitFromText("A Flow about tides")).toEqual({ contentType: "flow", purpose: "educational" });
     expect(explicitFromText("A silent 45-second film")).toMatchObject({ narration: false, music: false, targetSeconds: 45 });
+  });
+
+  it("adapts to the deliverable: a single-frame artwork is a still with no audio, research or Library", () => {
+    const lunar = "Create an exceptionally beautiful cinematic illustration of the Moon over a quiet mountain landscape, as a single-frame production without narration or music.";
+    const explicit = explicitFromText(lunar);
+    expect(explicit).toMatchObject({ exactFrames: 1, purpose: "artistic", factual: false, narration: false, music: false, subtitles: false });
+    const resolved = resolveRequirements(defaultRequirements(lunar, {}), explicit);
+    expect(resolved).toMatchObject({ exactFrames: 1, productionMode: "timeline", targetSeconds: null, narration: false, music: false,
+      subtitles: false, libraryEntries: false, purpose: "artistic", factual: false });
+    const production = createProduction("Lunar", { fps: 30 });
+    production.scenes = [createScene("Moon", 300)];
+    expect(checkRequirements(resolved, production).find((c) => c.requirement === "frames")).toMatchObject({ status: "violated" });
+    production.scenes[0].durationInFrames = 1;
+    expect(checkRequirements(resolved, production).find((c) => c.requirement === "frames")).toMatchObject({ status: "met" });
+    expect(describeRequirements(resolved)).toMatch(/SINGLE STILL IMAGE/);
+  });
+
+  it("separates purposes: anime is entertainment, explanations are educational and factual", () => {
+    expect(explicitFromText("An original anime sequence: a girl races a storm across rooftops")).toMatchObject({ purpose: "entertainment", factual: false });
+    expect(explicitFromText("Explain how vaccines train the immune system, a beautiful 60 second film")).toMatchObject({ purpose: "educational", targetSeconds: 60 });
+    expect(explicitFromText("exactly 48 frames of rain on glass").exactFrames).toBe(48);
   });
 
   it("lets explicit settings override the model and removes forced audio from interactive work", () => {
