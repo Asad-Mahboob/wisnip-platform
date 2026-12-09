@@ -35,7 +35,7 @@ export type CheckpointWriteRow = { threadId: string; ns: string; checkpointId: s
   idx: number; channel: string; value: string; encoding: "json" | "base64" };
 
 export type ArtifactKind = "production-draft" | "research" | "objectives" | "storyboard" | "direction" | "frames"
-  | "evaluation" | "plan" | "narration" | "score" | "report";
+  | "evaluation" | "plan" | "narration" | "score" | "report" | "requirements" | "skills" | "creative" | "library" | "visual" | "benchmark";
 
 export type ModelUpsert = { providerId: string; model: string; probe?: ModelProbe; label?: string };
 export type ModelPatch = Partial<{ enabled: boolean; roles: ModelRole[]; priority: number; declared: ModelDescriptor["declared"];

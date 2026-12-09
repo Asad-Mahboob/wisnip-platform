@@ -55,3 +55,44 @@ it.runIf(configured)("captures deterministic frames and reports runtime errors f
   const failed = await captureFrames(broken, [10], { width: 320, height: 180 }, [], {}, signal, { frameTimeoutMs: 8000 });
   expect(failed.errors.join("\n")).toMatch(/shader exploded|Visual rendering failed|timed out/);
 }, 180_000);
+
+it.runIf(configured)("renders the skill reference scenes with visible content on every captured frame, including first frames", async () => {
+  const { builtinSkills } = await import("../app/ai/skills/catalog");
+  const { analyzePng, pngDifference } = await import("../app/export/image-analysis.server");
+  const skills = builtinSkills();
+  const production = createProduction("References", { width: 480, height: 270, fps: 30 });
+  const lattice = createScene("Lattice", 90);
+  lattice.code = { language: "jsx", source: skills.get("threejs-runtime")!.files["references/scene-template.jsx"] };
+  const field = createScene("Field", 60);
+  field.code = { language: "jsx", source: skills.get("glsl-shaders")!.files["references/fullscreen-template.jsx"] };
+  const empty = createScene("Empty", 30);
+  empty.code = { language: "jsx", source: `export default () => <div style={{ position: "absolute", inset: 0, background: "#000" }} />;` };
+  production.scenes = [lattice, field, empty];
+  const signal = AbortSignal.timeout(150_000);
+  // First frame of each scene (fresh mount), then later frames.
+  const result = await captureFrames(production, [0, 89, 90, 140, 150], { width: 480, height: 270 }, [], {}, signal,
+    { format: "png", analyze: true, contactSheet: { columns: 3, labels: ["lattice 0", "lattice 89", "field 0", "field 50", "empty"] } });
+  expect(result.errors).toEqual([]);
+  const verdicts = result.frames.map((f) => [f.frame, f.stats?.verdict]);
+  expect(verdicts).toEqual([[0, "ok"], [89, "ok"], [90, "ok"], [140, "ok"], [150, "blank"]]);
+  expect(pngDifference(result.frames[0].image, result.frames[1].image)).toBeGreaterThan(2); // the lattice actually moves
+  expect(result.contactSheet?.subarray(0, 2).toString("hex")).toBe("ffd8");
+  expect(analyzePng(result.frames[3].image).distinctColors).toBeGreaterThan(8);
+
+  // An unlit physically based material renders black: compiles cleanly, shows nothing. Must be flagged.
+  const unlit = createProduction("Unlit", { width: 320, height: 180, fps: 30 });
+  unlit.scenes[0].durationInFrames = 30;
+  unlit.scenes[0].code = { language: "jsx", source: `import React, { useLayoutEffect, useRef } from "react"; import * as THREE from "three";
+    export default function S({ width, height, frame }) { const h = useRef(null);
+      useLayoutEffect(() => { const r = new THREE.WebGLRenderer(); r.setSize(width, height); h.current.appendChild(r.domElement);
+        const s = new THREE.Scene(); const c = new THREE.PerspectiveCamera(50, width / height, 0.1, 50); c.position.z = 4;
+        s.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial({ color: "#ff0000" }))); r.render(s, c);
+        return () => { r.dispose(); r.domElement.remove(); }; }, [width, height, frame]);
+      return <div ref={h} style={{ position: "absolute", inset: 0 }} />; }` };
+  const dark = await captureFrames(unlit, [10], { width: 320, height: 180 }, [], {}, signal, { format: "jpeg", analyze: true });
+  expect(dark.errors).toEqual([]);
+  expect(["blank", "dark"]).toContain(dark.frames[0].stats?.verdict);
+
+  const webp = await captureFrames(production, [30], { width: 480, height: 270 }, [], {}, signal, { format: "webp", quality: 85 });
+  expect(webp.frames[0].image.subarray(8, 12).toString("latin1")).toBe("WEBP");
+}, 200_000);

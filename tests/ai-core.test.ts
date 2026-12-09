@@ -208,7 +208,7 @@ async function settle(store: MemoryAiStore, jobId: string, statuses: string[], m
   for (;;) {
     const job = await store.getJob(jobId);
     if (job && statuses.includes(job.status)) return job;
-    if (Date.now() > until) throw new Error("Job stuck in " + job?.status);
+    if (Date.now() > until) throw new Error("Job stuck in " + job?.status + (job?.error ? ": " + job.error : ""));
     await new Promise((r) => setTimeout(r, 5));
   }
 }

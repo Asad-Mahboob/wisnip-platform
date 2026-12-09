@@ -1,0 +1,35 @@
+---
+name: performance-optimization
+description: "Keeping Wisnip productions smooth on phones and fast to export: adaptive quality props, draw-call and triangle budgets, instancing, texture and render-target sizes, disposal, avoiding per-frame allocation, shader cost on SwiftShader export, and measuring render time. Use when productions are heavy, export is slow, frames time out, or quality must adapt."
+compatibility: Wisnip Visual Runtime adaptive quality (low/medium/high/ultra) and the render worker
+metadata:
+  version: "1.0.0"
+  stages: "program,correct,evaluate"
+  triggers: "performance,slow,fps,lag,heavy,optimize,memory,leak,dispose,mobile,export speed,timeout,particles,instancing,draw call"
+  depends: "threejs-runtime"
+---
+
+# Performance optimization
+
+## Use the quality prop
+`quality.level` (`low|medium|high|ultra`), `quality.particleScale`, `quality.shadowMapSize`, `quality.effects`, `quality.renderScale`. Scale particle counts and shader steps from these, but **build** geometry at construction (keyed on size and level), never per frame. The sandbox already scales renderer pixel ratio.
+
+## Budgets (per scene, quality high)
+- Draw calls ≤ 150; use `InstancedMesh` for repeated objects and merge static geometry.
+- Triangles ≤ 200k on screen; sphere segments 16–32 are enough below 10 % of screen height.
+- Textures ≤ 2048²; render targets at ≤ display resolution; one shadow map ≤ `quality.shadowMapSize`.
+- Fragment shaders: no more than one full-screen ray-march pass; ≤ 64 steps.
+
+## Per-frame rules
+- No allocation in the frame effect: reuse `Vector3`, `Matrix4`, `Object3D`, `Color` instances.
+- Update only what changes; set `needsUpdate` only on changed attributes.
+- Avoid `scene.traverse` per frame on large graphs; keep references.
+
+## Lifecycle and memory
+Dispose geometries, materials, textures and render targets in cleanup; call `renderer.dispose()`. A scene that recreates its renderer on each render leaks GPU contexts and eventually loses rendering entirely.
+
+## Export
+Export renders each frame deterministically in headless Chromium (SwiftShader, CPU). Heavy shaders that are fine on a GPU can take seconds per frame there. Measure with the render tool's `averageFrameMs`; anything above ~1500 ms per frame at 640 px will make long exports slow — reduce shader steps or resolution-dependent work for the `ultra` export path only if the visual result is equivalent.
+
+## Measuring
+Use `render_production_frames` metrics (`openMs`, `averageFrameMs`) before and after changes. Report measured numbers; never claim real-time performance without measurement.

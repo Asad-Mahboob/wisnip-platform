@@ -10,8 +10,21 @@ import type { AiEvent, AiMode, ToolRisk } from "../types";
 export type AiCapability = "ai.use" | "ai.agent" | "ai.configure" | "ai.jobs" | "database.inspect" | "database.cleanup"
   | "config.manage" | "users.manage" | "audit.read" | "content.publish" | "resources.manage";
 
-export type FrameRenderer = (input: { productionId?: string; production?: unknown; frames?: number[]; width?: number; signal: AbortSignal })
-  => Promise<{ frames: { frame: number; dataUrl: string }[]; errors: string[]; metrics: Record<string, number> }>;
+export type RenderRequest = {
+  productionId?: string; production?: unknown; signal: AbortSignal;
+  /** Explicit global frames; otherwise `plan` decides. */
+  frames?: number[];
+  plan?: "representative" | "scenes" | "transitions" | "sequence";
+  sceneIds?: string[]; perScene?: number; sequence?: { start?: number; count?: number; step?: number };
+  width?: number; height?: number; viewport?: "desktop" | "mobile";
+  format?: "png" | "jpeg" | "webp"; quality?: number; transparent?: boolean; colorScheme?: "light" | "dark";
+  subtitles?: string | null; analyze?: boolean; contactSheet?: boolean | { columns?: number }; maxFrames?: number;
+  actions?: ({ type: "click"; selector: string } | { type: "fill"; selector: string; value: string } | { type: "press"; selector: string; key: string } | { type: "wait"; ms: number })[];
+};
+export type RenderedFrame = { frame: number; dataUrl: string; mimeType?: string;
+  scene?: { index: number; id: string; name: string; frame: number }; stats?: import("../../export/image-analysis.server").FrameStats };
+export type FrameRenderer = (input: RenderRequest)
+  => Promise<{ frames: RenderedFrame[]; contactSheet?: string; errors: string[]; metrics: Record<string, number> }>;
 
 export type ToolContext = {
   db: SupabaseClient;
@@ -27,7 +40,9 @@ export type ToolContext = {
   startJob?: (input: { kind: "production"; title: string; input: Record<string, unknown> }) => Promise<{ id: string }>;
 };
 
-export type ToolResult = { ok: boolean; summary: string; data?: unknown };
+/** Images a tool returns for the model to look at (rendered frames, contact sheets). Kept out of `data`. */
+export type ToolImage = { label: string; dataUrl: string };
+export type ToolResult = { ok: boolean; summary: string; data?: unknown; images?: ToolImage[] };
 
 export type ToolDefinition<I = any> = {
   name: string;
