@@ -104,6 +104,17 @@ export function captureViewport(production: Production, request: Pick<RenderRequ
 }
 
 export function createFrameRenderer(db: SupabaseClient, options: { timeoutMs?: number } = {}): FrameRenderer {
+  return createFrameRendererWith({
+    async load(id) { return (await loadWorkingProduction(db, id))?.production ?? null; },
+    collect: (production, signal) => collectRenderResources(db, production, signal),
+  }, options);
+}
+
+/** The renderer with pluggable production loading and resource collection (used by tests and offline runs). */
+export function createFrameRendererWith(source: {
+  load(id: string): Promise<Production | null>;
+  collect(production: Production, signal: AbortSignal): Promise<{ resources: import("../../resources").Resource[]; signedAssets: Record<string, string> }>;
+}, options: { timeoutMs?: number } = {}): FrameRenderer {
   return (input) => exclusive(async () => {
     if (!renderingAvailable()) throw new Error("Rendering is not configured. Set WISNIP_EXPORT_CHROMIUM to a Chrome or Chromium executable.");
     let production: Production;
@@ -112,15 +123,15 @@ export function createFrameRenderer(db: SupabaseClient, options: { timeoutMs?: n
       if (!parsed.success) throw new Error("The production to render is invalid.");
       production = parsed.production;
     } else if (input.productionId) {
-      const working = await loadWorkingProduction(db, input.productionId);
-      if (!working) throw new Error("Production not found.");
-      production = working.production;
+      const loaded = await source.load(input.productionId);
+      if (!loaded) throw new Error("Production not found.");
+      production = loaded;
     } else throw new Error("Choose a production to render.");
     const signal = AbortSignal.any([input.signal, AbortSignal.timeout(options.timeoutMs ?? 240_000)]);
     const viewport = captureViewport(production, input);
     const spans = sceneSpans(production);
     const frames = planFrames(production, input, input.maxFrames ?? 24);
-    const { resources, signedAssets } = await collectRenderResources(db, production, signal);
+    const { resources, signedAssets } = await source.collect(production, signal);
     const result = await captureFrames(production, frames, viewport, resources, signedAssets, signal, {
       format: input.format ?? "jpeg", quality: input.quality ?? (input.format === "png" ? undefined : 72), analyze: input.analyze ?? true,
       transparent: input.transparent, colorScheme: input.colorScheme, subtitles: input.subtitles ?? null,
