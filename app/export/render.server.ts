@@ -44,23 +44,30 @@ async function deadline<T>(task: Promise<T>, ms: number, message: string): Promi
   }
 }
 
-export async function renderMp4(production: Production, options: ExportOptions,
+type RenderSession = {
+  page: import("playwright-core").Page;
+  diagnostics: string[];
+  close: () => Promise<void>;
+};
+
+/**
+ * Opens the exact sandboxed export runtime in headless Chromium. Network access is limited to a
+ * synthetic origin that serves the runtime, signed resource assets and (optionally) an audio sink;
+ * every other request and WebSocket is refused.
+ */
+async function openRenderSession(production: Production, viewport: { width: number; height: number },
   resources: Resource[], signedAssets: Record<string, string>, signal: AbortSignal,
-  progress: (value: ExportProgress) => void): Promise<ExportArtifact> {
-  const plan = planVideoExport(production, options);
+  options: { subtitles: string | null; audioSink?: (bytes: Buffer) => Promise<boolean> }): Promise<RenderSession> {
   const executablePath = process.env.WISNIP_EXPORT_CHROMIUM;
-  if (!executablePath || !process.env.WISNIP_EXPORT_FFMPEG)
-    throw new Error("Configure WISNIP_EXPORT_CHROMIUM and WISNIP_EXPORT_FFMPEG on the export server.");
-  const directory = await mkdtemp(join(tmpdir(), "wisnip-export-"));
-  const dispose = () => rm(directory, { recursive: true, force: true });
+  if (!executablePath) throw new Error("Configure WISNIP_EXPORT_CHROMIUM on the render server.");
   let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
-  let audioFile: Awaited<ReturnType<typeof open>> | undefined;
-  let video: ReturnType<typeof encoder> | undefined;
   const closeBrowser = () => { void browser?.close().catch(() => {}); };
   signal.addEventListener("abort", closeBrowser, { once: true });
+  const close = async () => {
+    signal.removeEventListener("abort", closeBrowser);
+    await browser?.close().catch(() => {});
+  };
   try {
-    signal.throwIfAborted();
-    progress({ phase: "preparing", rendered: 0, total: plan.frames });
     const loadRuntimeScript = (filename: string) =>
       readFile(resolve("public/runtime", filename)).catch(() => readFile(resolve("build/client/runtime", filename)));
     const [hostScript, sandboxScript] = await Promise.all([
@@ -72,8 +79,7 @@ export async function renderMp4(production: Production, options: ExportOptions,
     browser = await chromium.launch({ executablePath, headless: true, chromiumSandbox: true,
       args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"], timeout: 20_000 });
     signal.throwIfAborted();
-    const context = await browser.newContext({ viewport: { width: plan.width, height: plan.height },
-      serviceWorkers: "block", acceptDownloads: false });
+    const context = await browser.newContext({ viewport, serviceWorkers: "block", acceptDownloads: false });
     await context.routeWebSocket("**/*", (socket) => socket.close());
     const page = await context.newPage();
     const diagnostics: string[] = [];
@@ -87,11 +93,6 @@ export async function renderMp4(production: Production, options: ExportOptions,
       if (diagnostics.length < 12 && request.url().startsWith(renderOrigin))
         diagnostics.push(new URL(request.url()).pathname + ": " + request.failure()?.errorText);
     });
-    const pcm = join(directory, "audio.f32");
-    const hasAudio = options.audio && production.scenes.some((scene) => scene.audio.some((item) => item.enabled));
-    const maximumPcmBytes = Math.round(plan.duration * 48_000) * 8;
-    let pcmBytes = 0;
-    if (hasAudio) audioFile = await open(pcm, "wx");
     const assetUrls: Record<string, string> = Object.create(null);
     const assets = new Map<string, { url: string; source: Extract<Resource["source"], { type: "asset" }> }>();
     for (const resource of resources) {
@@ -110,12 +111,9 @@ export async function renderMp4(production: Production, options: ExportOptions,
         return route.fulfill({ contentType: "text/html", body: host });
       if (main && request.method() === "GET" && url.pathname === "/runtime/export-renderer.js")
         return route.fulfill({ contentType: "text/javascript", body: hostScript });
-      if (main && request.method() === "POST" && url.pathname === "/audio-pcm" && audioFile) {
+      if (main && request.method() === "POST" && url.pathname === "/audio-pcm" && options.audioSink) {
         const bytes = request.postDataBuffer();
-        if (!bytes || bytes.length > 384_000 || pcmBytes + bytes.length > maximumPcmBytes)
-          return route.fulfill({ status: 400 });
-        pcmBytes += bytes.length;
-        await audioFile.writeFile(bytes);
+        if (!bytes || !(await options.audioSink(bytes))) return route.fulfill({ status: 400 });
         return route.fulfill({ status: 204 });
       }
       const asset = assets.get(url.pathname);
@@ -149,13 +147,87 @@ export async function renderMp4(production: Production, options: ExportOptions,
 
     await page.goto(renderOrigin);
     const snapshot = structuredClone(production);
-    snapshot.settings.width = plan.width;
-    snapshot.settings.height = plan.height;
+    snapshot.settings.width = viewport.width;
+    snapshot.settings.height = viewport.height;
     await deadline(page.evaluate(async (input) => {
       if (!window.wisnipRenderer) throw new Error("Unable to initialize the export renderer.");
       await window.wisnipRenderer.open(JSON.parse(input));
     }, JSON.stringify({ production: snapshot, resources, assetUrls, subtitles: options.subtitles, inlineRuntime })),
-    90_000, "Export renderer preparation timed out.");
+    90_000, "Export renderer preparation timed out.").catch((error) => {
+      throw diagnostics.length ? new Error(String(error instanceof Error ? error.message : error) + "\n" + diagnostics.join("\n")) : error;
+    });
+    return { page, diagnostics, close };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}
+
+
+/**
+ * Renders selected frames deterministically and returns screenshots, console diagnostics and
+ * timing. Used by AI evaluation. Bounded by per-frame deadlines and a frame cap.
+ */
+export async function captureFrames(production: Production, frames: number[], viewport: { width: number; height: number },
+  resources: Resource[], signedAssets: Record<string, string>, signal: AbortSignal,
+  options: { format?: "png" | "jpeg"; quality?: number; frameTimeoutMs?: number } = {}) {
+  const total = production.scenes.reduce((sum, scene) => sum + scene.durationInFrames, 0);
+  const selected = [...new Set(frames.map((frame) => Math.max(0, Math.min(total - 1, Math.round(frame)))))].slice(0, 12);
+  const started = Date.now();
+  const session = await openRenderSession(production, viewport, resources, signedAssets, signal, { subtitles: null });
+  const openMs = Date.now() - started;
+  const captured: { frame: number; image: Buffer; renderMs: number }[] = [];
+  const errors: string[] = [];
+  try {
+    for (const frame of selected) {
+      signal.throwIfAborted();
+      const begin = Date.now();
+      try {
+        await deadline(session.page.evaluate((value) => window.wisnipRenderer!.frame(value), frame),
+          options.frameTimeoutMs ?? 20_000, `Frame ${frame} timed out.`);
+        const image = await session.page.screenshot({ type: options.format ?? "jpeg", quality: options.format === "png" ? undefined : options.quality ?? 72, timeout: 20_000 });
+        captured.push({ frame, image, renderMs: Date.now() - begin });
+      } catch (error) {
+        errors.push(error instanceof Error ? error.message : String(error));
+        if (/timed out|Target closed|crashed/i.test(String(error))) break;
+      }
+    }
+  } finally {
+    await session.close();
+  }
+  return { frames: captured, errors: [...new Set([...session.diagnostics, ...errors])].slice(0, 20),
+    metrics: { openMs, totalMs: Date.now() - started, averageFrameMs: captured.length ? Math.round(captured.reduce((a, f) => a + f.renderMs, 0) / captured.length) : 0 } };
+}
+
+export async function renderMp4(production: Production, options: ExportOptions,
+  resources: Resource[], signedAssets: Record<string, string>, signal: AbortSignal,
+  progress: (value: ExportProgress) => void): Promise<ExportArtifact> {
+  const plan = planVideoExport(production, options);
+  if (!process.env.WISNIP_EXPORT_CHROMIUM || !process.env.WISNIP_EXPORT_FFMPEG)
+    throw new Error("Configure WISNIP_EXPORT_CHROMIUM and WISNIP_EXPORT_FFMPEG on the export server.");
+  const directory = await mkdtemp(join(tmpdir(), "wisnip-export-"));
+  const dispose = () => rm(directory, { recursive: true, force: true });
+  let session: RenderSession | undefined;
+  let audioFile: Awaited<ReturnType<typeof open>> | undefined;
+  let video: ReturnType<typeof encoder> | undefined;
+  try {
+    signal.throwIfAborted();
+    progress({ phase: "preparing", rendered: 0, total: plan.frames });
+    const pcm = join(directory, "audio.f32");
+    const hasAudio = options.audio && production.scenes.some((scene) => scene.audio.some((item) => item.enabled));
+    const maximumPcmBytes = Math.round(plan.duration * 48_000) * 8;
+    let pcmBytes = 0;
+    if (hasAudio) audioFile = await open(pcm, "wx");
+    session = await openRenderSession(production, { width: plan.width, height: plan.height }, resources, signedAssets, signal, {
+      subtitles: options.subtitles,
+      audioSink: hasAudio ? async (bytes) => {
+        if (!audioFile || bytes.length > 384_000 || pcmBytes + bytes.length > maximumPcmBytes) return false;
+        pcmBytes += bytes.length;
+        await audioFile.writeFile(bytes);
+        return true;
+      } : undefined,
+    });
+    const { page, diagnostics } = session;
 
     if (hasAudio) {
       progress({ phase: "audio", rendered: 0, total: plan.frames });
@@ -201,7 +273,6 @@ export async function renderMp4(production: Production, options: ExportOptions,
     await dispose();
     throw error;
   } finally {
-    signal.removeEventListener("abort", closeBrowser);
-    await browser?.close().catch(() => {});
+    await session?.close();
   }
 }

@@ -6,13 +6,13 @@ import { getSceneStartFrame } from "../../production/timing";
 import { createResource } from "../../resources";
 import { MEDIA_BUCKET } from "../../resources/media.server";
 import { saveResource } from "../../resources/service.server";
+import { collectRenderResources } from "../../export/render-resources.server";
 import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import { Readable } from "node:stream";
 import type { Route } from "./+types/export-api";
 import { requireAdmin } from "../../lib/admin.server";
 import { validateProduction } from "../../production";
-import { ResourceRegistry, prepareResources, type ResolvedResource } from "../../resources";
 import { renderMp4, type ExportArtifact, type ExportProgress } from "../../export/render.server";
 import { exportOptionsSchema, planVideoExport } from "../../export/settings";
 
@@ -134,38 +134,15 @@ export async function action({ request }: Route.ActionArgs) {
     jobs.set(id, job);
     const timeout = setTimeout(() => controller.abort(), 45 * 60_000);
     timeout.unref();
-    const registry = new ResourceRegistry(async ({ resourceId, revisionId }) => {
-      const { data, error } = await supabase.from("resource_revisions").select("document")
-        .eq("resource_id", resourceId).eq("id", revisionId).abortSignal(controller.signal).maybeSingle();
-      if (error || !data) throw new Error(`Missing resource ${resourceId}, revision ${revisionId}.`);
-      return data.document;
-    });
     void (async () => {
       try {
-        const prepared = await prepareResources(production, registry, { signal: controller.signal });
-        const resources = new Map<string, ResolvedResource["resource"]>();
-        const visit = (entry: ResolvedResource) => {
-          if (resources.has(entry.resource.revisionId)) return;
-          resources.set(entry.resource.revisionId, entry.resource);
-          for (const dependency of Object.values(entry.dependencies)) visit(dependency);
-        };
-        for (const entry of prepared.getAll()) visit(entry.resolved);
-        const urls: Record<string, string> = Object.create(null);
-        for (const resource of resources.values()) {
-          controller.signal.throwIfAborted();
-          if (resource.source.type !== "asset") continue;
-          const { bucket, path } = resource.source;
-          const { data, error } = await supabase.storage.from(bucket).createSignedUrl(path, 900);
-          if (error || !data) throw new Error(`Cannot access "${resource.name}".`);
-          urls[resource.revisionId] = data.signedUrl;
-        }
-        job.artifact = await renderMp4(production, options, [...resources.values()], urls,
+        const { resources, signedAssets } = await collectRenderResources(supabase, production, controller.signal);
+        job.artifact = await renderMp4(production, options, resources, signedAssets,
           controller.signal, (progress) => { job.progress = progress; });
       } catch (error) {
         if (controller.signal.aborted) job.cancelled = true;
         else job.error = error instanceof Error ? error.message : String(error);
       } finally {
-        registry.dispose();
         clearTimeout(timeout);
         active = false;
         setTimeout(() => {
