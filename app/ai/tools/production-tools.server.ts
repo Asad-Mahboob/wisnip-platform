@@ -1,0 +1,286 @@
+// Production, scene, narration, subtitle and score tools over the shared production service.
+import { z } from "zod";
+import { createAudio, createId, createScene, createProduction, validateProduction, type Production, type ProductionScene } from "../../production";
+import { loadWorkingProduction, publishProductionRevision, saveProduction, verifyProductionResources } from "../../production/service.server";
+import { isVoiceCompatible, DEFAULT_VOICES } from "../../runtime/audio/narration/voices";
+import { defineTool, type ToolContext } from "./registry";
+import { checkSceneCode } from "./scene-code.server";
+
+const uuid = z.uuid();
+const code = z.strictObject({ language: z.enum(["javascript", "jsx", "typescript", "tsx"]).default("jsx"), source: z.string().min(1).max(120_000) });
+const sceneInput = z.strictObject({
+  name: z.string().trim().min(1).max(120),
+  durationInFrames: z.int().min(1).max(30 * 60 * 60),
+  code: code.optional(),
+  properties: z.record(z.string(), z.any()).optional(),
+});
+
+export function summarizeProduction(production: Production, version?: number) {
+  return {
+    id: production.id, title: production.title, description: production.description, version,
+    settings: production.settings,
+    resources: production.resources.map((ref) => ({ alias: ref.id, resourceId: ref.resourceId, revisionId: ref.revisionId })),
+    scenes: production.scenes.map((scene) => ({
+      id: scene.id, name: scene.name, durationInFrames: scene.durationInFrames, codeBytes: scene.code?.source.length ?? 0,
+      visuals: scene.visuals.length, audio: scene.audio.map((clip) => ({ id: clip.id, name: clip.name, category: clip.category,
+        source: clip.source.type, prepared: clip.source.type === "narration" ? !!clip.source.preparedResourceRefId : undefined })),
+      subtitles: scene.subtitles.map((track) => ({ language: track.language, cues: track.cues.length })),
+    })),
+  };
+}
+
+export function codeIssues(production: Production): string[] {
+  const aliases = production.resources.map((ref) => ref.id);
+  return production.scenes.flatMap((scene) => {
+    if (!scene.code) return [];
+    const check = checkSceneCode(scene.code, aliases);
+    return check.ok ? [] : check.errors.map((error) => `${scene.name}: ${error}`);
+  });
+}
+
+/** Loads, mutates, validates and saves the working draft. The pre-change draft is kept once per job. */
+export async function mutateProduction(ctx: ToolContext, id: string, mutate: (production: Production) => void | string) {
+  const working = await loadWorkingProduction(ctx.db, id);
+  if (!working) throw new Error("Production not found or not editable.");
+  const before = `before:${id}`;
+  if (!(await ctx.store.getArtifact(ctx.jobId, "production-draft", before)))
+    await ctx.store.putArtifact(ctx.jobId, "production-draft", before, { production: working.production, version: working.version });
+  const next = structuredClone(working.production);
+  const problem = mutate(next);
+  if (typeof problem === "string") throw new Error(problem);
+  const parsed = validateProduction(next);
+  if (!parsed.success) throw new Error("Invalid production: " + parsed.issues.slice(0, 6).map((i) => `${i.path} ${i.message}`).join("; "));
+  const issues = codeIssues(parsed.production);
+  if (issues.length) throw new Error("Scene code problems:\n" + issues.slice(0, 10).join("\n"));
+  await verifyProductionResources(ctx.db, parsed.production, ctx.signal);
+  const saved = await saveProduction(ctx.db, parsed.production, working.version);
+  ctx.emit({ type: "artifact", kind: "production", name: parsed.production.title, summary: `Draft v${saved.version}` });
+  return { production: parsed.production, version: saved.version };
+}
+
+function findScene(production: Production, sceneId: string): ProductionScene {
+  const scene = production.scenes.find((item) => item.id === sceneId);
+  if (!scene) throw new Error(`Scene ${sceneId} does not exist. Scenes: ${production.scenes.map((s) => `${s.id} (${s.name})`).join(", ")}`);
+  return scene;
+}
+
+export function buildProduction(input: { title: string; description: string; mode: Production["settings"]["mode"];
+  width?: number; height?: number; fps?: number; scenes: z.infer<typeof sceneInput>[] }): Production {
+  const production = createProduction(input.title, { mode: input.mode, width: input.width ?? 1920, height: input.height ?? 1080, fps: input.fps ?? 30 });
+  production.description = input.description;
+  production.scenes = input.scenes.map((spec) => {
+    const scene = createScene(spec.name, spec.durationInFrames);
+    if (spec.code) scene.code = { language: spec.code.language, source: spec.code.source };
+    scene.properties = spec.properties ?? {};
+    return scene;
+  });
+  return production;
+}
+
+export const productionTools = [
+  defineTool({
+    name: "list_productions", risk: "read", capability: "ai.use",
+    description: "List productions (title, mode, scene count, published state). Supports a text query.",
+    input: z.strictObject({ query: z.string().max(160).optional(), archived: z.boolean().optional(), offset: z.int().min(0).max(10_000).optional() }),
+    async run(input, ctx) {
+      const { data, error } = await ctx.db.rpc("admin_production_list", { p_archived: input.archived ?? false, p_mode: "", p_query: input.query ?? "", p_offset: input.offset ?? 0 });
+      if (error) throw new Error(error.message);
+      const rows = (data ?? []) as { id: string; title: string; version: number; updated_at: string; published_revision_id: string | null;
+        settings: { mode?: string } | null; scene_count: number; total: number }[];
+      return { ok: true, summary: `${rows[0]?.total ?? 0} production(s).`, data: rows.map((row) => ({ id: row.id, title: row.title,
+        mode: row.settings?.mode, scenes: Number(row.scene_count), version: row.version, published: !!row.published_revision_id, updatedAt: row.updated_at })) };
+    },
+  }),
+  defineTool({
+    name: "get_production", risk: "read", capability: "ai.use",
+    description: "Read a production's working draft: settings, resources and scenes. Pass sceneId to include that scene's code.",
+    input: z.strictObject({ id: uuid, sceneId: z.string().max(100).optional() }),
+    async run(input, ctx) {
+      const working = await loadWorkingProduction(ctx.db, input.id);
+      if (!working) return { ok: false, summary: "Production not found." };
+      const scene = input.sceneId ? findScene(working.production, input.sceneId) : null;
+      return { ok: true, summary: `"${working.production.title}" v${working.version}, ${working.production.scenes.length} scene(s).`,
+        data: { ...summarizeProduction(working.production, working.version), publishedRevision: working.publishedRevision,
+          revisions: working.versions.slice(-10), ...(scene ? { sceneCode: scene.code ?? null, sceneProperties: scene.properties } : {}) } };
+    },
+  }),
+  defineTool({
+    name: "create_production", risk: "draft", capability: "ai.use",
+    description: "Create a new production draft (Unified Studio contract) with scenes and optional scene code.",
+    input: z.strictObject({
+      title: z.string().trim().min(1).max(180), description: z.string().max(4000).default(""),
+      mode: z.enum(["timeline", "interactive", "hybrid"]).default("timeline"),
+      width: z.int().min(64).max(4096).optional(), height: z.int().min(64).max(4096).optional(), fps: z.int().min(1).max(120).optional(),
+      scenes: z.array(sceneInput).min(1).max(40),
+    }),
+    async run(input, ctx) {
+      const production = buildProduction(input);
+      const issues = codeIssues(production);
+      if (issues.length) return { ok: false, summary: "Scene code problems:\n" + issues.join("\n") };
+      const saved = await saveProduction(ctx.db, production, 0);
+      ctx.emit({ type: "artifact", kind: "production", name: production.title, summary: "Created" });
+      return { ok: true, summary: `Created "${production.title}" (${production.id}).`,
+        data: { id: production.id, version: saved.version, studio: "/admin/studio?id=" + production.id, scenes: production.scenes.map((s) => ({ id: s.id, name: s.name })) } };
+    },
+  }),
+  defineTool({
+    name: "add_scene", risk: "draft", capability: "ai.use",
+    description: "Add a scene to a production draft, optionally at a position.",
+    input: z.strictObject({ productionId: uuid, scene: sceneInput, position: z.int().min(0).optional() }),
+    async run(input, ctx) {
+      const scene = createScene(input.scene.name, input.scene.durationInFrames);
+      if (input.scene.code) scene.code = input.scene.code;
+      scene.properties = input.scene.properties ?? {};
+      const { version } = await mutateProduction(ctx, input.productionId, (p) => {
+        p.scenes.splice(Math.min(input.position ?? p.scenes.length, p.scenes.length), 0, scene);
+      });
+      return { ok: true, summary: `Added scene "${scene.name}" (${scene.id}); draft v${version}.`, data: { sceneId: scene.id, version } };
+    },
+  }),
+  defineTool({
+    name: "update_scene", risk: "draft", capability: "ai.use",
+    description: "Update a scene's name, duration, code or properties in a production draft.",
+    input: z.strictObject({ productionId: uuid, sceneId: z.string().max(100), name: z.string().trim().min(1).max(120).optional(),
+      durationInFrames: z.int().min(1).max(30 * 60 * 60).optional(), code: code.optional(), properties: z.record(z.string(), z.any()).optional() }),
+    async run(input, ctx) {
+      const { version } = await mutateProduction(ctx, input.productionId, (p) => {
+        const scene = findScene(p, input.sceneId);
+        if (input.name) scene.name = input.name;
+        if (input.durationInFrames) scene.durationInFrames = input.durationInFrames;
+        if (input.code) scene.code = { language: input.code.language, source: input.code.source };
+        if (input.properties) scene.properties = input.properties;
+      });
+      return { ok: true, summary: `Updated scene ${input.sceneId}; draft v${version}.`, data: { version } };
+    },
+  }),
+  defineTool({
+    name: "remove_scene", risk: "destructive", capability: "ai.use",
+    description: "Remove a scene from a production draft.",
+    input: z.strictObject({ productionId: uuid, sceneId: z.string().max(100) }),
+    async preview(input, ctx) {
+      const working = await loadWorkingProduction(ctx.db, input.productionId);
+      const scene = working && findScene(working.production, input.sceneId);
+      return { production: working?.production.title, removes: scene ? { id: scene.id, name: scene.name, durationInFrames: scene.durationInFrames } : null,
+        note: "The working draft changes. Saved revisions are unaffected." };
+    },
+    async run(input, ctx) {
+      const { version } = await mutateProduction(ctx, input.productionId, (p) => {
+        if (p.scenes.length === 1) return "A production needs at least one scene.";
+        p.scenes = p.scenes.filter((scene) => scene.id !== input.sceneId);
+      });
+      return { ok: true, summary: `Removed scene; draft v${version}.` };
+    },
+  }),
+  defineTool({
+    name: "set_scene_narration", risk: "draft", capability: "ai.use",
+    description: "Replace a scene's narration clip with new text. Narration audio is prepared in Unified Studio before publishing.",
+    input: z.strictObject({ productionId: uuid, sceneId: z.string().max(100), text: z.string().trim().min(1).max(8000),
+      language: z.enum(["en", "hi"]).default("en"), voice: z.string().max(40).optional(), startFrame: z.int().min(0).optional(),
+      durationInFrames: z.int().min(1).optional() }),
+    async run(input, ctx) {
+      const voice = input.voice ?? DEFAULT_VOICES[input.language];
+      if (!isVoiceCompatible(voice, input.language)) return { ok: false, summary: `Voice ${voice} does not support ${input.language}.` };
+      const { version } = await mutateProduction(ctx, input.productionId, (p) => {
+        const scene = findScene(p, input.sceneId);
+        const start = input.startFrame ?? 0;
+        const clip = createAudio({ type: "narration", text: input.text, language: input.language, voice }, "Narration", "narration",
+          Math.min(input.durationInFrames ?? scene.durationInFrames - start, scene.durationInFrames - start));
+        clip.startFrame = start;
+        scene.audio = [...scene.audio.filter((item) => item.category !== "narration"), clip];
+      });
+      return { ok: true, summary: `Narration set; draft v${version}. Prepare narration audio in Studio before publishing.` };
+    },
+  }),
+  defineTool({
+    name: "set_scene_subtitles", risk: "draft", capability: "ai.use",
+    description: "Replace a scene's subtitle track for a language with timed cues.",
+    input: z.strictObject({ productionId: uuid, sceneId: z.string().max(100), language: z.string().regex(/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/),
+      label: z.string().max(60).optional(),
+      cues: z.array(z.strictObject({ text: z.string().trim().min(1).max(500), startFrame: z.int().min(0), durationInFrames: z.int().min(1) })).min(1).max(400) }),
+    async run(input, ctx) {
+      const { version } = await mutateProduction(ctx, input.productionId, (p) => {
+        const scene = findScene(p, input.sceneId);
+        const existing = scene.subtitles.find((track) => track.language === input.language);
+        const track = { id: existing?.id ?? createId(), language: input.language, label: input.label ?? existing?.label ?? input.language.toUpperCase(),
+          style: existing?.style ?? {}, cues: input.cues.map((cue) => ({ id: createId(), ...cue,
+            durationInFrames: Math.max(1, Math.min(cue.durationInFrames, scene.durationInFrames - cue.startFrame)) }))
+            .filter((cue) => cue.startFrame < scene.durationInFrames) };
+        scene.subtitles = [...scene.subtitles.filter((item) => item.language !== input.language), track];
+      });
+      return { ok: true, summary: `${input.cues.length} subtitle cue(s) set; draft v${version}.` };
+    },
+  }),
+  defineTool({
+    name: "set_scene_score", risk: "draft", capability: "ai.use",
+    description: "Set an original procedural score for a scene as timed notes (seconds relative to the clip start).",
+    input: z.strictObject({ productionId: uuid, sceneId: z.string().max(100), name: z.string().max(80).default("Score"),
+      volume: z.number().min(0).max(1).default(0.35),
+      notes: z.array(z.strictObject({ startTime: z.number().min(0), frequency: z.number().min(20).max(8000), duration: z.number().min(0.02).max(30),
+        waveform: z.enum(["sine", "square", "sawtooth", "triangle"]).optional(), volume: z.number().min(0).max(1).optional(), pan: z.number().min(-1).max(1).optional(),
+        envelope: z.strictObject({ attack: z.number().min(0).max(10).optional(), decay: z.number().min(0).max(10).optional(),
+          sustain: z.number().min(0).max(1).optional(), release: z.number().min(0).max(10).optional() }).optional() })).min(1).max(4000) }),
+    async run(input, ctx) {
+      const { version } = await mutateProduction(ctx, input.productionId, (p) => {
+        const scene = findScene(p, input.sceneId);
+        const clip = createAudio({ type: "code", code: { language: "javascript", source: JSON.stringify({ notes: input.notes, volume: 0.8 }) } },
+          input.name, "score", scene.durationInFrames);
+        clip.volume = input.volume;
+        clip.fadeOutFrames = Math.min(p.settings.fps, scene.durationInFrames);
+        scene.audio = [...scene.audio.filter((item) => item.category !== "score"), clip];
+      });
+      return { ok: true, summary: `Score with ${input.notes.length} note(s) set; draft v${version}.` };
+    },
+  }),
+  defineTool({
+    name: "save_production_checkpoint", risk: "draft", capability: "ai.use",
+    description: "Record an explicit checkpoint revision of the current draft for review. Identical content reuses the previous revision.",
+    input: z.strictObject({ productionId: uuid, label: z.string().trim().min(1).max(200), description: z.string().max(2000).default("") }),
+    async run(input, ctx) {
+      const working = await loadWorkingProduction(ctx.db, input.productionId);
+      if (!working) return { ok: false, summary: "Production not found." };
+      const saved = await saveProduction(ctx.db, working.production, working.version, { label: input.label, kind: "ai", description: input.description });
+      return { ok: true, summary: saved.deduplicated ? "The draft is identical to the latest revision; reused it." : `Checkpoint ${saved.revision} recorded.`,
+        data: { revision: saved.revision, deduplicated: saved.deduplicated } };
+    },
+  }),
+  defineTool({
+    name: "publish_production_revision", risk: "sensitive", capability: "content.publish",
+    description: "Publish a saved production revision so Flows and Journeys can reference it.",
+    input: z.strictObject({ productionId: uuid, revisionId: uuid }),
+    async preview(input, ctx) {
+      const { data } = await ctx.db.from("productions").select("title,published_revision_id").eq("id", input.productionId).maybeSingle();
+      const { data: revision } = await ctx.db.from("production_revisions").select("label,version,created_at").eq("id", input.revisionId).eq("production_id", input.productionId).maybeSingle();
+      return { production: data?.title, currentlyPublished: data?.published_revision_id ?? null, publishes: revision };
+    },
+    async run(input, ctx) {
+      await publishProductionRevision(ctx.db, input.productionId, input.revisionId);
+      return { ok: true, summary: "Revision published." };
+    },
+  }),
+  defineTool({
+    name: "archive_production", risk: "destructive", capability: "ai.use",
+    description: "Archive (reversibly remove) a production. Referenced productions are protected by the database.",
+    input: z.strictObject({ productionId: uuid }),
+    async preview(input, ctx) {
+      const { data } = await ctx.db.from("productions").select("title,published_revision_id").eq("id", input.productionId).maybeSingle();
+      return { archives: data?.title ?? input.productionId, published: !!data?.published_revision_id, reversible: true };
+    },
+    async run(input, ctx) {
+      const { error } = await ctx.db.from("productions").update({ archived_at: new Date().toISOString() }).eq("id", input.productionId).is("archived_at", null);
+      if (error) throw new Error(error.message);
+      return { ok: true, summary: "Production archived." };
+    },
+  }),
+  defineTool({
+    name: "render_production_frames", risk: "read", capability: "ai.use",
+    description: "Render representative frames of a production draft in the isolated headless renderer and report console errors and timing.",
+    input: z.strictObject({ productionId: uuid, frames: z.array(z.int().min(0)).max(8).optional(), width: z.int().min(160).max(1280).optional() }),
+    async run(input, ctx) {
+      if (!ctx.render) return { ok: false, summary: "No render worker is configured (set WISNIP_EXPORT_CHROMIUM)." };
+      const result = await ctx.render({ productionId: input.productionId, frames: input.frames, width: input.width ?? 640, signal: ctx.signal });
+      ctx.emit({ type: "frames", images: result.frames });
+      return { ok: result.errors.length === 0, summary: result.errors.length ? "Render errors:\n" + result.errors.join("\n") : `Rendered ${result.frames.length} frame(s).`,
+        data: { frames: result.frames.map((f) => f.frame), errors: result.errors, metrics: result.metrics } };
+    },
+  }),
+];

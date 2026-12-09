@@ -165,9 +165,25 @@ describe("mutation boundaries", () => {
       headers: { Origin: source, "Content-Type": "application/json" },
       body: JSON.stringify({ production, expected: 1, label: null }),
     });
+    mocks.rpc.mockResolvedValueOnce({ data: { version: 2, revision: null, deduplicated: false, unchanged: false }, error: null });
     const response = await studio({ request } as Parameters<typeof studio>[0]);
     expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ version: 2 });
     expect(mocks.capability).toHaveBeenCalledWith(expect.anything(), "edit");
-    expect(mocks.rpc).toHaveBeenCalledWith("studio_save", expect.objectContaining({ p_expected: 1 }));
+    expect(mocks.rpc).toHaveBeenCalledWith("studio_save_v2", expect.objectContaining({ p_expected: 1, p_label: null }));
+  });
+
+  it("falls back to the original save function before the revision lifecycle migration", async () => {
+    vi.stubEnv("APP_ORIGIN", "http://localhost:5173");
+    mocks.rpc.mockResolvedValueOnce({ data: null, error: { code: "PGRST202", message: "missing" } });
+    const request = new Request(origin + "/admin/studio-api", {
+      method: "POST",
+      headers: { Origin: origin, "Content-Type": "application/json" },
+      body: JSON.stringify({ production: createProduction(), expected: 1, label: null }),
+    });
+    const response = await studio({ request } as Parameters<typeof studio>[0]);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ version: 2 });
+    expect(mocks.rpc).toHaveBeenLastCalledWith("studio_save", expect.objectContaining({ p_expected: 1 }));
   });
 });

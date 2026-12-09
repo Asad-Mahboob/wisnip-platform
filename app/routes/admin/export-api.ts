@@ -5,6 +5,7 @@ import { sceneFingerprint } from "../../production/prerender";
 import { getSceneStartFrame } from "../../production/timing";
 import { createResource } from "../../resources";
 import { MEDIA_BUCKET } from "../../resources/media.server";
+import { saveResource } from "../../resources/service.server";
 import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import { Readable } from "node:stream";
@@ -78,10 +79,12 @@ export async function action({ request }: Route.ActionArgs) {
         type: "asset", bucket: MEDIA_BUCKET, path, mimeType: "video/mp4", checksum, byteSize: bytes.length,
       });
       resource.metadata = { assetScope: "production", sceneFingerprint: job.association.fingerprint };
-      const { error } = await supabase.rpc("studio_save_resource", { p_document: resource, p_new: true });
-      if (error) throw new Error("Unable to save the video asset revision.");
+      const saved = await saveResource(supabase, resource, true).catch(() => {
+        throw new Error("Unable to save the video asset revision.");
+      });
+      // Attaching a byte-identical export reuses the existing prerender resource.
       return Response.json({ sceneId: job.association.sceneId, prerender: {
-        resourceId: resource.id, revisionId: resource.revisionId, fingerprint: job.association.fingerprint, mode: "coded",
+        resourceId: saved.resourceId, revisionId: saved.revisionId, fingerprint: job.association.fingerprint, mode: "coded",
       } }, { headers });
     } catch (error) {
       return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 400, headers });

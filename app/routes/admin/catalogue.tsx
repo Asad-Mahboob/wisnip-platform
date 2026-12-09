@@ -12,7 +12,8 @@ import { z } from "zod";
 import type { Route } from "./+types/catalogue";
 import { requireAdmin } from "../../lib/admin.server";
 import { drafts, editionActive, sections, type Draft, type Entry, type Kind, type ProductionLink, type Section } from "../../catalogue/model";
-import { draftError, productionChoices, publishedProductionChoices, publicationManifest, readCatalogue, readForm, validateRelationships, validateArtwork, validateProductionChoices } from "../../catalogue/store.server";
+import { draftError, productionChoices, publishedProductionChoices, readCatalogue, readForm } from "../../catalogue/store.server";
+import { changeCatalogueState, publishCatalogueEntry, saveCatalogueEntry } from "../../catalogue/service.server";
 import { supportsProductionField, type ProductionField, type ProductionOption as PublishedProduction } from "../../catalogue/production-options";
 
 function sectionOf(section: string | undefined): Section {
@@ -97,41 +98,17 @@ export async function action({ request, params }: Route.ActionArgs) {
         .eq("id", current.id).eq("version", current.version).select("id").maybeSingle();
       if (error || !row) throw new Error(error?.message ?? "The Edition changed. Reload before retrying.");
     } else if (intent === "publish" && current) {
-      const previous = current.published_id && kind !== "edition" ? await supabase.from("catalogue_publications")
-        .select("metadata:snapshot->metadata").eq("entry_id", current.id).eq("id", current.published_id).maybeSingle() : null;
-      if (previous?.error) throw previous.error;
-      await validateProductionChoices(supabase, current.draft, previous?.data?.metadata as Draft | undefined);
-      const manifest = await publicationManifest(supabase, current, entries);
-      const { error } = await supabase.rpc("catalogue_publish", { p_id: current.id, p_expected: current.version, p_manifest: manifest });
-      if (error) throw new Error(error.message);
+      await publishCatalogueEntry(supabase, current.id, current.version, entries);
     } else if (intent !== "save" && current) {
-      if (intent === "archive" && (current.kind === "subject" || current.kind === "topic") &&
-          entries.some((entry) => !entry.archived_at && (entry.parent_id === current.id ||
-            ("subject" in entry.draft && entry.draft.subject === current.id))))
-        throw new Error("Move or archive the entries associated with this subject or topic first.");
-      const update = intent === "unpublish" ? { published_id: null } :
-        intent === "archive" ? { archived_at: new Date().toISOString(), published_id: null } : { archived_at: null };
-      const { data: row, error } = await supabase.from("catalogue_entries")
-        .update({ ...update, version: current.version + 1, updated_at: new Date().toISOString() })
-        .eq("id", current.id).eq("version", current.version).select("id").maybeSingle();
-      if (error || !row) throw new Error(error?.message ?? "The entry changed. Reload before retrying.");
+      await changeCatalogueState(supabase, current.id, intent as "unpublish" | "archive" | "restore", current.version, entries);
     } else if (intent === "save") {
-      if (current?.archived_at) throw new Error("Restore the entry before editing it.");
       const next = readForm(kind, form);
-      validateRelationships({ ...next, kind, id: current?.id }, entries);
-      await Promise.all([validateArtwork(supabase, next.draft), validateProductionChoices(supabase, next.draft, current?.draft)]);
-      const saved = current
-        ? await supabase.from("catalogue_entries")
-          .update({ ...next, updated_at: new Date().toISOString(), version: current.version + 1 })
-          .eq("id", current.id).eq("version", current.version).select("id").maybeSingle()
-        : await supabase.from("catalogue_entries").insert({ ...next, kind }).select("id").single();
-      if (saved.error || !saved.data)
-        throw new Error(saved.error?.code === "23505" ? "That slug is already in use." : saved.error?.message ?? "The entry changed. Reload before retrying.");
+      const saved = await saveCatalogueEntry(supabase, { ...next, kind }, current, entries);
       if (kind === "subject" || kind === "topic") return redirect(listingUrl(request, "save"), { headers });
       const query = new URLSearchParams(new URL(request.url).search);
       query.set("feedback", "save");
-      query.set("id", kind === "journey-item" ? next.parent_id! : saved.data.id);
-      if (kind === "journey-item") query.set("item", saved.data.id);
+      query.set("id", kind === "journey-item" ? next.parent_id! : saved.id);
+      if (kind === "journey-item") query.set("item", saved.id);
       return redirect(`/admin/${section}?${query}`, { headers });
     } else throw new Error("Save a draft before changing its publication status.");
     if (form.get("listing") === "1" || kind === "subject" || kind === "topic") return redirect(listingUrl(request, intent), { headers });
