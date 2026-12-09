@@ -18,13 +18,16 @@ create table storage.objects (id uuid primary key default gen_random_uuid(), buc
 alter table storage.objects enable row level security;
 grant usage on schema storage to anon, authenticated;
 grant select, insert, delete on storage.objects to authenticated;
+grant select on storage.objects to anon; -- as on Supabase: access is decided by RLS policies
 grant select on storage.buckets to authenticated;
 
 create table public.admin_roles (user_id uuid references auth.users(id), role text, primary key (user_id, role));
 alter table public.admin_roles enable row level security;
 create function public.wisnip_current_admin_role() returns text language sql stable security definer set search_path = '' as $$
   select role from public.admin_roles where user_id = auth.uid() order by role limit 1 $$;
-grant execute on function public.wisnip_current_admin_role() to authenticated, anon;
+-- Mirrors the live project before 20261210100000: anon lacked EXECUTE (the public narration regression).
+grant execute on function public.wisnip_current_admin_role() to authenticated;
+revoke execute on function public.wisnip_current_admin_role() from public, anon;
 
 create table public.productions (
   id uuid primary key default gen_random_uuid(), title text not null default '', description text not null default '',

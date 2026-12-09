@@ -257,3 +257,81 @@ describe("platform analytics", () => {
     expect(Array.isArray(result.a.topFlows)).toBe(true);
   });
 });
+
+describe("public media access (regression: anonymous narration playback)", () => {
+  const pinned = "a".repeat(64) + ".ogg", privateFile = "b".repeat(64) + ".ogg";
+  beforeAll(async () => {
+    const resource = "00000000-0000-4000-8000-0000000000f1", revision = "00000000-0000-4000-8000-0000000000f2";
+    await db.query("insert into public.resources(id) values ($1)", [resource]);
+    await db.query("insert into public.resource_revisions(id, resource_id, document) values ($1, $2, $3)", [revision, resource,
+      JSON.stringify({ source: { type: "asset", bucket: "wisnip-stage8-media", path: pinned } })]);
+    const entry = await db.query<{ id: string }>("insert into public.catalogue_entries(kind, slug, draft) values ('flow', 'salt', '{}') returning id");
+    const publication = await db.query<{ id: string }>("insert into public.catalogue_publications(entry_id, draft_version, snapshot, created_by) values ($1, 1, $2, $3) returning id",
+      [entry.rows[0].id, JSON.stringify({ metadata: { title: "Salt" }, dependencies: { resources: [{ resourceId: resource, revisionId: revision }] } }), users.admin]);
+    await db.query("update public.catalogue_entries set published_id = $1 where id = $2", [publication.rows[0].id, entry.rows[0].id]);
+    await db.query("insert into storage.objects(bucket_id, name) values ('wisnip-stage8-media', $1), ('wisnip-stage8-media', $2)", [pinned, privateFile]);
+  });
+  const objects = async (user: keyof typeof users | "anon") => (await as(user === "anon" ? null : user, async q => {
+    if (user === "anon") await q("set local role anon");
+    return q<{ name: string }>("select name from storage.objects where bucket_id = 'wisnip-stage8-media' order by name");
+  })).rows.map((row) => row.name);
+
+  it("lets anonymous callers evaluate the admin-role helper used by public policies (returns null)", async () => {
+    expect((await one<{ ok: boolean }>(null, "select has_function_privilege('anon', 'public.wisnip_current_admin_role()', 'execute') ok")).ok).toBe(true);
+    const anon = await as(null, async q => { await q("set local role anon"); return q<{ role: string | null }>("select public.wisnip_current_admin_role() as role"); });
+    expect(anon.rows[0].role).toBeNull();
+  });
+
+  it("serves published media to anonymous and signed-in members, and private media only to administrators", async () => {
+    expect(await objects("anon")).toEqual([pinned]);
+    expect(await objects("outsider")).toEqual([pinned]);
+    expect(await objects("admin")).toEqual([pinned, privateFile]);
+  });
+
+  it("does not let anonymous callers use administrative helpers", async () => {
+    await expect(as(null, async q => { await q("set local role anon"); await q("select public.wisnip_has_capability('ai.use')"); }))
+      .rejects.toThrow(/permission denied/);
+  });
+});
+
+describe("agent skills and creative standards", () => {
+  const skill = (version: string, text: string) => JSON.stringify({ skill: text, files: {} });
+  const hash = (seed: string) => seed.repeat(64).slice(0, 64);
+
+  it("keeps skill versions immutable, pending until a human decision, and activates only approved versions", async () => {
+    const pending = await one<{ id: string; status: string }>("admin",
+      "insert into public.ai_skill_versions(skill_slug, version, content, content_hash, origin) values ('threejs-runtime', '1.1.0', $1, $2, 'ai') returning id, status",
+      [skill("1.1.0", "---\nname: threejs-runtime\n---\nbody"), hash("1")]);
+    expect(pending.status).toBe("pending");
+    await expect(as("admin", q => q("insert into public.ai_skill_versions(skill_slug, version, content, content_hash, origin, status) values ('x', '1.0.0', '{}', $1, 'ai', 'approved')", [hash("2")])))
+      .rejects.toThrow(/row-level security/);
+    await expect(as("admin", q => q("insert into public.ai_skills(slug, active_version_id) values ('threejs-runtime', $1)", [pending.id])))
+      .rejects.toThrow(/approved version/);
+    await expect(as("admin", q => q("update public.ai_skill_versions set content = '{}' where id = $1", [pending.id]))).rejects.toThrow();
+    await as("admin", q => q("select public.ai_decide_skill_version($1, true, 'reviewed')", [pending.id]));
+    await as("admin", q => q("insert into public.ai_skills(slug, active_version_id, source) values ('threejs-runtime', $1, 'generated')", [pending.id]));
+    await expect(as("admin", q => q("select public.ai_decide_skill_version($1, false)", [pending.id]))).rejects.toThrow(/not pending/);
+    await expect(as("creator", q => q("select * from public.ai_skill_versions"))).resolves.toMatchObject({ rows: [] });
+    const audit = await one<{ n: number }>("admin", "select count(*)::int n from public.wisnip_audit_log where action = 'ai.skill.approve'");
+    expect(audit.n).toBe(1);
+  });
+
+  it("separates proposed creative references from human-approved standards and requires rejection reasons", async () => {
+    const candidate = await one<{ id: string }>("admin",
+      "insert into public.creative_references(kind, origin, title, content) values ('scene', 'ai', 'Salt lattice', '{}') returning id");
+    await expect(as("admin", q => q("insert into public.creative_references(kind, origin, status, title) values ('scene', 'ai', 'approved', 'x')")))
+      .rejects.toThrow(/row-level security/);
+    await expect(as("admin", q => q("select public.ai_decide_creative_reference($1, 'rejected', '')", [candidate.id]))).rejects.toThrow(/reason/);
+    await as("admin", q => q("select public.ai_decide_creative_reference($1, 'rejected', 'Blank frames in scene 2')", [candidate.id]));
+    await expect(as("admin", q => q("update public.creative_references set title = 'y' where id = $1", [candidate.id]))).rejects.toThrow();
+    expect((await as("outsider", q => q("select * from public.creative_references"))).rows).toHaveLength(0);
+  });
+
+  it("allows paused and incomplete jobs to resume", async () => {
+    const job = await one<{ id: string }>("admin", "insert into public.ai_jobs(kind, mode) values ('production', 'agent') returning id");
+    await as("admin", q => q("update public.ai_jobs set status = 'incomplete' where id = $1", [job.id]));
+    await as("admin", q => q("update public.ai_jobs set status = 'queued' where id = $1", [job.id]));
+    await as("admin", q => q("update public.ai_jobs set status = 'paused' where id = $1", [job.id]));
+    await as("admin", q => q("insert into public.ai_job_artifacts(job_id, kind, name, content) values ($1, 'requirements', 'current', '{}')", [job.id]));
+  });
+});
