@@ -16,12 +16,14 @@ const MODELS = (process.env.WISNIP_BENCH_MODELS ?? [
   "nvidia/nemotron-3.5-lightning-30b-a3b", "minimaxai/minimax-m3.1-flash", "mistralai/mistral-large-4-1t-a52b", "z-ai/glm-5.3-flash",
   "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
 ].join(",")).split(",").map((m) => m.trim()).filter(Boolean);
+const TASKS = process.env.WISNIP_BENCH_TASKS ? BENCHMARK_TASKS.filter((t) => process.env.WISNIP_BENCH_TASKS!.split(",").includes(t)) : BENCHMARK_TASKS;
+const OUT = process.env.WISNIP_BENCH_OUT ?? "build/ai-bench/results";
 
 it.runIf(live)("benchmarks models on Wisnip task types", { timeout: 45 * 60_000 }, async () => {
   const connection = providerConnection({ baseUrl: process.env.NVIDIA_BASE_URL || "https://integrate.api.nvidia.com/v1", apiKeyEnv: "NVIDIA_API_KEY", enabled: true })!;
   const results: (BenchmarkResult & { variant?: string })[] = [];
   await Promise.all(MODELS.map(async (model) => {
-    for (const task of BENCHMARK_TASKS) {
+    for (const task of TASKS) {
       const result = await runTask(connection, model, task, { stream: true });
       results.push(result);
       console.log(`${model} ${task}: ${result.ok ? "ok" : "FAIL"} ${result.latencyMs} ms ttft=${result.firstTokenMs} finish=${result.finishReason} ${result.errorKind ?? ""} ${JSON.stringify(result.details).slice(0, 160)}`);
@@ -29,7 +31,7 @@ it.runIf(live)("benchmarks models on Wisnip task types", { timeout: 45 * 60_000 
   }));
   // Kimi investigation: previous path (non-streaming, 240 s total) vs streaming with watchdogs, same task.
   const kimi = MODELS.find((m) => /kimi/i.test(m));
-  if (kimi) {
+  if (kimi && process.env.WISNIP_BENCH_KIMI !== "0") {
     for (let i = 0; i < 2; i++) {
       const old = await runTask(connection, kimi, "code", { stream: false, timeoutMs: 240_000 });
       results.push({ ...old, variant: "non-streaming 240s total" });
@@ -39,14 +41,14 @@ it.runIf(live)("benchmarks models on Wisnip task types", { timeout: 45 * 60_000 
     }
   }
   await mkdir("build/ai-bench", { recursive: true });
-  await writeFile("build/ai-bench/results.json", JSON.stringify({ at: new Date().toISOString(), results }, null, 2));
+  await writeFile(OUT + ".json", JSON.stringify({ at: new Date().toISOString(), results }, null, 2));
   const rows = MODELS.map((model) => {
     const mine = results.filter((r) => r.model === model && !r.variant);
     const cell = (task: string) => { const r = mine.find((x) => x.task === task); return r ? `${r.ok ? "✓" : "✗"} ${(r.latencyMs / 1000).toFixed(1)}s${r.errorKind ? " " + r.errorKind : ""}` : "–"; };
     const ttft = mine.map((r) => r.firstTokenMs).filter((x): x is number => x !== null).sort((a, b) => a - b);
-    return `| ${model} | ${BENCHMARK_TASKS.map(cell).join(" | ")} | ${ttft.length ? (ttft[Math.floor(ttft.length / 2)] / 1000).toFixed(1) + "s" : "–"} |`;
+    return `| ${model} | ${TASKS.map(cell).join(" | ")} | ${ttft.length ? (ttft[Math.floor(ttft.length / 2)] / 1000).toFixed(1) + "s" : "–"} |`;
   });
-  await writeFile("build/ai-bench/results.md", [`| Model | ${BENCHMARK_TASKS.join(" | ")} | median TTFT |`, `|---|${BENCHMARK_TASKS.map(() => "---").join("|")}|---|`, ...rows,
+  await writeFile(OUT + ".md", [`| Model | ${TASKS.join(" | ")} | median TTFT |`, `|---|${TASKS.map(() => "---").join("|")}|---|`, ...rows,
     "", "Kimi variants:", ...results.filter((r) => r.variant).map((r) => `- ${r.variant}: ${r.ok ? "ok" : "failed (" + (r.errorKind ?? "invalid") + ")"} in ${(r.latencyMs / 1000).toFixed(1)} s, ` +
       `first token ${r.firstTokenMs === null ? "–" : (r.firstTokenMs / 1000).toFixed(1) + " s"}, ${r.completionTokens} tokens, ${r.tokensPerSecond ?? "–"} tok/s, finish ${r.finishReason}`)].join("\n"));
   expect(results.length).toBeGreaterThan(0);

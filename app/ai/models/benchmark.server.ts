@@ -83,7 +83,7 @@ export async function runTask(connection: ProviderConnection, model: string, tas
   try {
     switch (task) {
       case "chat": {
-        const t = await timed(connection, { ...base, maxTokens: 200, messages: [{ role: "user", content: "In one sentence, why is the sky blue?" }] }, fn);
+        const t = await timed(connection, { ...base, maxTokens: 2000, messages: [{ role: "user", content: "In one sentence, why is the sky blue?" }] }, fn);
         const ok = /scatter/i.test(t.result.content);
         return finish(t, ok, ok ? 10 : 0, { reply: t.result.content.slice(0, 300) });
       }
@@ -98,7 +98,7 @@ export async function runTask(connection: ProviderConnection, model: string, tas
         return finish(t, ok, ok ? 10 : 0, { reply: t.result.content.slice(0, 400) });
       }
       case "tools": {
-        const t = await timed(connection, { ...base, maxTokens: 400, messages: [{ role: "user", content: "What is the melting point of sodium chloride? Use the tool." }],
+        const t = await timed(connection, { ...base, maxTokens: 2000, messages: [{ role: "user", content: "What is the melting point of sodium chloride? Use the tool." }],
           tools: [{ name: "lookup_property", description: "Look up a physical property of a substance.", parameters: { type: "object", additionalProperties: false,
             required: ["substance", "property"], properties: { substance: { type: "string" }, property: { type: "string", enum: ["melting_point", "boiling_point", "density"] } } } }] }, fn);
         const call = t.result.toolCalls.find((c) => c.name === "lookup_property");
@@ -117,25 +117,29 @@ export async function runTask(connection: ProviderConnection, model: string, tas
       }
       case "long-output": {
         // Deliberately capped below what the task needs: measures whether continuation completes it.
-        let t = await timed(connection, { ...base, maxTokens: 1200, messages: [{ role: "user", content: LONG_PROMPT }] }, fn);
+        // The cap leaves room for hidden reasoning (reasoning models spend part of every round on it).
+        let t = await timed(connection, { ...base, maxTokens: 4000, messages: [{ role: "user", content: LONG_PROMPT }] }, fn);
         let content = t.result.content;
         const usage = { ...t.result.usage };
         let continuations = 0;
-        while (["length", "stalled", "timeout"].includes(t.result.finishReason ?? "") && continuations < 6) {
+        while (["length", "stalled", "timeout"].includes(t.result.finishReason ?? "") && continuations < 6 && content.trim()) {
           continuations++;
-          const next = await timed(connection, { ...base, maxTokens: 1200, messages: [{ role: "user", content: LONG_PROMPT }, { role: "assistant", content },
+          const next = await timed(connection, { ...base, maxTokens: 4000, messages: [{ role: "user", content: LONG_PROMPT }, { role: "assistant", content },
             { role: "user", content: "Your previous reply was cut off. Continue exactly from the last character you wrote. Do not repeat anything and do not open a new code fence." }] }, fn);
+          const before = content.length;
           content = joinContinuation(content, next.result.content);
+          if (content.length === before) { t = { result: { ...next.result, content }, firstTokenMs: t.firstTokenMs }; break; } // no progress
           usage.promptTokens += next.result.usage.promptTokens; usage.completionTokens += next.result.usage.completionTokens;
           t = { result: { ...next.result, content }, firstTokenMs: t.firstTokenMs };
         }
         const fences = (content.match(/```/g) ?? []).length;
-        const functions = (content.match(/export\s+(?:function|const)\s+\w+/g) ?? []).length;
+        // Definitions in any style (export function, function + export list, const arrow).
+        const functions = new Set([...content.matchAll(/(?:^|\n)\s*(?:export\s+)?(?:function\s+(\w+)|const\s+(\w+)\s*=\s*(?:\([^)]*\)|\w+)\s*=>)/g)].map((m) => m[1] ?? m[2])).size;
         const ok = fences >= 2 && fences % 2 === 0 && functions >= 30;
         return finish(t, ok, Math.min(10, Math.round(functions / 4)), { functions, fences, bytes: content.length }, continuations, usage);
       }
       case "vision": {
-        const t = await timed(connection, { ...base, maxTokens: 300, messages: [{ role: "user", content: [
+        const t = await timed(connection, { ...base, maxTokens: 2000, messages: [{ role: "user", content: [
           { type: "text", text: "Describe this image precisely: the colour of the left half, the colour of the right half, and where the small white shape is. Answer as JSON {\"left\":string,\"right\":string,\"shape\":string}." },
           { type: "image", url: VISION_TEST_IMAGE }] }] }, fn);
         const text = t.result.content.toLowerCase();
@@ -145,7 +149,9 @@ export async function runTask(connection: ProviderConnection, model: string, tas
         const right = /yellow|gold/.test((parsed.right ?? text).toLowerCase());
         const shape = /(top|upper).*(right)|right.*(top|upper)/.test((parsed.shape ?? text).toLowerCase());
         const score = (left ? 4 : 0) + (right ? 4 : 0) + (shape ? 2 : 0);
-        return finish(t, left && right, score, { reply: t.result.content.slice(0, 300), left, right, shape });
+        // An empty reply with no tokens at all means the endpoint silently dropped the image input.
+        const unsupported = !t.result.content && !t.result.usage.completionTokens;
+        return finish(t, left && right, score, { reply: t.result.content.slice(0, 300), left, right, shape }, 0, t.result.usage, unsupported ? "unsupported" : null);
       }
     }
   } catch (raw) {

@@ -425,6 +425,16 @@ export async function renderMp4(production: Production, options: ExportOptions,
     // Frames are written without waiting for FFmpeg to consume each one (respecting backpressure),
     // so rendering the next frame overlaps encoding the previous one.
     const stdin = video.child.stdin;
+    // Lossless capture with Chromium's fast PNG encoder (same pixels, much less compression work);
+    // falls back to Playwright's screenshot if the DevTools session is unavailable.
+    const cdp = await page.context().newCDPSession(page).catch(() => null);
+    const capturePng = async (_frame: number): Promise<Buffer> => {
+      if (cdp) {
+        const shot = await deadline(cdp.send("Page.captureScreenshot", { format: "png", optimizeForSpeed: true }), 30_000, "Frame capture timed out.");
+        return Buffer.from(shot.data, "base64");
+      }
+      return page.screenshot({ type: "png", timeout: 30_000 });
+    };
     let captureTotal = 0, frameTotal = 0;
     for (let frame = 0; frame < plan.frames; frame++) {
       signal.throwIfAborted();
@@ -435,7 +445,7 @@ export async function renderMp4(production: Production, options: ExportOptions,
         throw new Error(String(error) + "\n" + diagnostics.join("\n"));
       });
       const captureBegin = Date.now();
-      const png = await page.screenshot({ type: "png", timeout: 30_000 });
+      const png = await capturePng(frame);
       captureTotal += Date.now() - captureBegin;
       if (!stdin.write(png)) await deadline(Promise.race([
         new Promise<void>((resolve) => stdin.once("drain", resolve)),

@@ -170,6 +170,7 @@ import { Budget, BudgetExceeded, normalizeBudget } from "../app/ai/budget";
 import { joinContinuation } from "../app/ai/gateway";
 import { JobRunner, type Executor } from "../app/ai/jobs/runner";
 import { complete } from "../app/ai/providers/openai-compatible";
+import { ProviderError } from "../app/ai/providers/errors";
 
 /** An SSE response that emits the given chunks with delays, then optionally hangs. */
 function sse(chunks: { delay: number; text: string }[], hang: boolean) {
@@ -223,6 +224,26 @@ describe("streaming watchdog and continuation", () => {
     expect(out.continuations).toBe(1);
     expect(budget.usage.modelCalls).toBe(2);
     budget.dispose();
+  });
+});
+
+describe("continuation failures", () => {
+  it("keeps partial output when a continuation round fails or makes no progress", async () => {
+    for (const second of ["throw", "empty"] as const) {
+      let call = 0;
+      const gateway = new ModelGateway({ models: async () => [model("m", { chat: true, tools: true, json: true, stream: true, vision: false }), model("other", { chat: true, tools: true, json: true, stream: true, vision: false })],
+        connection: () => ({ baseUrl: "x", apiKey: "k" }), health: new ModelHealth(),
+        completeFn: async (_c, request) => {
+          const i = call++;
+          if (i === 0) return { ...result("```jsx\nexport default function Scene() {"), finishReason: "length" };
+          if (second === "throw") throw new ProviderError("invalid", "Provider rejected the request (400)", 400);
+          return { ...result(""), finishReason: "length", model: request.model };
+        } });
+      const out = await gateway.complete({ purpose: "code", messages: [{ role: "user", content: "write" }], continuation: true });
+      expect(out.content).toBe("```jsx\nexport default function Scene() {");
+      expect(out.modelId).toBe("m"); // no fail-over that would discard the work
+      expect(call).toBe(2);
+    }
   });
 });
 
@@ -406,6 +427,14 @@ describe("model benchmarks", () => {
     expect(long.firstTokenMs).not.toBeNull();
     const vision = await runTask({ baseUrl: "x", apiKey: "k" }, "m", "vision", { completeFn: fake as never });
     expect(vision).toMatchObject({ ok: true, score: 10 });
+    const blind = await runTask({ baseUrl: "x", apiKey: "k" }, "m", "vision", { completeFn: (async () => ({ ...result(""), usage: { promptTokens: 0, completionTokens: 0 } })) as never });
+    expect(blind).toMatchObject({ ok: false, errorKind: "unsupported" });
+    // Reasoning models: a round that adds nothing ends the loop instead of burning six more calls.
+    let rounds = 0;
+    const thinker = await runTask({ baseUrl: "x", apiKey: "k" }, "m", "long-output", { completeFn: (async () => { rounds++;
+      return { ...result(rounds === 1 ? "```js\nfunction a() {}\n" : ""), finishReason: "length" }; }) as never });
+    expect(thinker.ok).toBe(false);
+    expect(rounds).toBe(2);
     const failing = await runTask({ baseUrl: "x", apiKey: "k" }, "m", "json", { completeFn: (async () => { throw new Error("socket hang up"); }) as never });
     expect(failing).toMatchObject({ ok: false, errorKind: "network" });
   });

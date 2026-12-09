@@ -141,11 +141,25 @@ export class ModelGateway {
           continuations++;
           this.deps.emit?.({ type: "retry", model: model.model, attempt: continuations, delayMs: 0, reason: "continuation:" + result.finishReason });
           this.deps.budget?.chargeModel();
-          const next = await call([...request.messages, { role: "assistant", content: result.content }, { role: "user", content: CONTINUE_PROMPT }]);
+          let next: CompletionResult;
+          try {
+            next = await call([...request.messages, { role: "assistant", content: result.content }, { role: "user", content: CONTINUE_PROMPT }]);
+          } catch (raw) {
+            // A failed continuation must not discard the work already generated: return the partial
+            // result (its finishReason still says it is incomplete) and let the caller decide.
+            if (raw instanceof Error && (raw.name === "CredentialsUnavailable" || raw.name === "BudgetExceeded")) throw raw;
+            if (request.signal?.aborted) throw raw;
+            const error = toProviderError(raw, request.signal);
+            this.deps.emit?.({ type: "retry", model: model.model, attempt: continuations, delayMs: 0, reason: "continuation-failed:" + error.kind });
+            break;
+          }
           record(next, request.purpose + ".continuation");
-          result = { ...next, content: joinContinuation(result.content, next.content), reasoning: "",
+          const joined = joinContinuation(result.content, next.content);
+          const progressed = joined.length > result.content.length;
+          result = { ...next, content: joined, reasoning: "",
             usage: { promptTokens: result.usage.promptTokens + next.usage.promptTokens, completionTokens: result.usage.completionTokens + next.usage.completionTokens },
             latencyMs: result.latencyMs + next.latencyMs };
+          if (!progressed) break; // e.g. a reasoning model spent the whole round thinking
         }
         return { ...result, modelId: model.id, providerId: model.providerId, continuations };
       } catch (raw) {
