@@ -45,6 +45,14 @@ export async function loader({ request, context }: Route.LoaderArgs) {
     }
   }
   const productionId = url.searchParams.get("id");
+  if (url.searchParams.has("autosave")) {
+    if (!z.uuid().safeParse(productionId).success) return Response.json({ error: "Invalid production." }, { headers, status: 400 });
+    const { data: row, error } = await supabase.from("studio_autosaves").select("document,base_version,updated_at")
+      .eq("production_id", productionId!).maybeSingle();
+    // Without the lifecycle migration there is simply nothing to restore.
+    if (error) return Response.json({ autosave: null }, { headers });
+    return Response.json({ autosave: row ? { production: row.document, baseVersion: Number(row.base_version), updatedAt: row.updated_at } : null }, { headers });
+  }
   const revision = url.searchParams.get("productionRevision");
   if (revision) {
     if (!z.uuid().safeParse(productionId).success || !z.uuid().safeParse(revision).success)

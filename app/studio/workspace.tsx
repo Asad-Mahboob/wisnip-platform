@@ -9,7 +9,7 @@ import { StudioMixer, readMix, type Mix } from "./studio-mixer";
 import type { ProductionRuntime } from "../runtime/production-runtime";
 import { updateAudio, removeAudio } from "./commands";
 import type { AudioElement } from "../production/types";
-import { loadArchive, loadSavedProduction, publishSavedProduction, saveArchive, type SavedVersion, type StudioOpening } from "./persistence";
+import { autosaveWorking, discardAutosave, loadArchive, loadAutosave, loadSavedProduction, publishSavedProduction, saveArchive, type SavedVersion, type StoredAutosave, type StudioOpening } from "./persistence";
 import {
   lazy,
   Suspense,
@@ -290,6 +290,30 @@ function Workspace({
   const [busy, setBusy] = useState(false);
   const [history, setHistory] = useState(false);
   const [saveStatus, setSaveStatus] = useState("");
+  // Autosave: dirty drafts go to this user's autosave slot after a quiet period. Autosaves never
+  // create revisions and are cleared when a version is saved.
+  const autosavedRevision = useRef<unknown>(null);
+  const [recovery, setRecovery] = useState<StoredAutosave | null>(null);
+  useEffect(() => {
+    if (!canEdit || loadedVersion < 1) return;
+    let active = true;
+    loadAutosave(snapshot.production.id).then((stored) => {
+      if (active && stored && JSON.stringify(stored.production) !== JSON.stringify(doc.getSnapshot().production)) setRecovery(stored);
+    }, () => {});
+    return () => { active = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    if (!canEdit || loadedVersion < 1 || !snapshot.dirty || recovery || autosavedRevision.current === snapshot.revision) return;
+    const timer = setTimeout(() => {
+      const current = doc.getSnapshot();
+      autosaveWorking(current.production, expectedVersion.current).then(() => {
+        autosavedRevision.current = current.revision;
+        setSaveStatus("Draft autosaved " + new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
+      }, () => setSaveStatus("Autosave unavailable"));
+    }, 20_000);
+    return () => clearTimeout(timer);
+  }, [snapshot.dirty, snapshot.revision, canEdit, loadedVersion, recovery, doc]);
   const p: Production = timelineDraft ?? tool ?? snapshot.production;
   // Applied revisions only; draft typing must not recreate the runtime.
   const [settledTimelineDraft, setSettledTimelineDraft] = useState<Production | null>(null);
@@ -598,17 +622,20 @@ function Workspace({
       : versions;
     setBusy(true);
     try {
-      const { version, revision } = await saveArchive(
+      const { version, revision, deduplicated } = await saveArchive(
         { production: current.production, versions: next },
         named,
         expectedVersion.current,
       );
       expectedVersion.current = version;
       setSaved(current.production);
-      if (named && revision) setVersions([...versions, { ...next.at(-1)!, id: revision, production: undefined }]);
+      // Identical content reuses the existing revision instead of adding a duplicate version.
+      if (named && revision && versions.some((v) => v.id === revision)) setSaveStatus("No changes since that version; reused it");
+      else if (named && revision) setVersions([...versions, { ...next.at(-1)!, id: revision, production: undefined }]);
       else if (named) setVersions(next);
       doc.markSaved(current.revision);
-      setSaveStatus("Saved to Supabase");
+      autosavedRevision.current = current.revision;
+      if (!(named && deduplicated)) setSaveStatus(named ? "Version saved" : "Saved to Supabase");
     } catch (e) {
       setSaveStatus(String(e));
     } finally {
@@ -1706,6 +1733,11 @@ function Workspace({
         <span role="status" className="text-xs">
           {saveStatus}
         </span>
+        {recovery && <span role="alert" className="flex flex-wrap items-center gap-1 rounded border border-amber-500/50 px-2 py-0.5 text-xs">
+          Unsaved autosave from {new Date(recovery.updatedAt).toLocaleString()}{recovery.baseVersion !== expectedVersion.current ? " (based on an older draft)" : ""}
+          <button className={button} onClick={() => { restoreProduction(recovery.production, true); setRecovery(null); setSaveStatus("Autosave restored — save to keep it"); }}>Restore</button>
+          <button className={button} onClick={() => { void discardAutosave(snapshot.production.id).catch(() => {}); setRecovery(null); }}>Discard</button>
+        </span>}
         <div className="ml-auto flex flex-wrap gap-1">
           {(["Visual", "Code", "Split"] as const).map(view => (
             <button key={view} className={button}

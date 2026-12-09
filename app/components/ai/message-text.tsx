@@ -6,7 +6,7 @@ import { Link } from "react-router";
 
 function inline(text: string, keyBase: string): ReactNode[] {
   const parts: ReactNode[] = [];
-  const pattern = /(`[^`]+`)|(\*\*[^*]+\*\*)|(\[[^\]]+\]\(([^)\s]+)\))/g;
+  const pattern = /(`[^`]+`)|(\*\*[^*]+\*\*)|(\[[^\]]+\]\(([^)\s]+)\))|(\*[^*\s][^*]*\*)/g;
   let last = 0;
   let match: RegExpExecArray | null;
   let index = 0;
@@ -22,6 +22,7 @@ function inline(text: string, keyBase: string): ReactNode[] {
       else if (/^https:\/\//.test(href)) parts.push(<a key={key} href={href} target="_blank" rel="noreferrer noopener" className="text-accent underline underline-offset-2">{label}</a>);
       else parts.push(label);
     }
+    else if (match[5]) parts.push(<em key={key}>{match[5].slice(1, -1)}</em>);
     last = match.index + match[0].length;
   }
   if (last < text.length) parts.push(text.slice(last));
