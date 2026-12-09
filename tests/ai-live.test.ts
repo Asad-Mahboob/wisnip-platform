@@ -44,6 +44,25 @@ type Outcome = { jobs: AiJob[]; productions: Map<string, { production: Productio
   report: Record<string, any> | null; childReport: Record<string, any> | null };
 
 const scenarios: Scenario[] = [
+  // B: the Lunar Nocturne request shape — a single still, artistic, no audio, no research.
+  { name: "still", via: "pipeline",
+    request: "Create an exceptionally beautiful, original cinematic illustration of the Moon rising over a quiet mountain landscape at night, as a single-frame production without narration or music.",
+    check({ report, productions }) {
+      const draft = productions.get(report!.productionId)!.production;
+      expect(report!.requirements).toMatchObject({ exactFrames: 1, narration: false, music: false });
+      expect(draft.scenes.reduce((n, s) => n + s.durationInFrames, 0)).toBe(1);
+      expect(draft.scenes.flatMap((s) => s.audio)).toHaveLength(0);
+      expect(report!.timings.stages.research).toBeUndefined(); // skipped stages are not timed
+      expect(report!.timings.stages.verify).toBeUndefined();
+    } },
+  // E: original cinematic animation (entertainment, not a lesson).
+  { name: "cinematic", via: "pipeline",
+    request: "An original 20-second cinematic animation: a paper boat drifts down a rain-soaked street at dusk, neon reflections in the puddles, ending as it passes under a lit window. No narration, no music.",
+    check({ report, productions }) {
+      const draft = productions.get(report!.productionId)!.production;
+      expect(report!.requirements.purpose).not.toBe("educational");
+      expect(draft.scenes.flatMap((s) => s.audio)).toHaveLength(0);
+    } },
   { name: "interactive", via: "pipeline",
     request: "Build an interactive exploration where a student drags a temperature slider and watches water molecules move faster or slower, with the current temperature shown. No narration and no music.",
     check({ report, productions }) {
@@ -112,6 +131,15 @@ for (const scenario of scenarios) {
     });
 
     const started = Date.now();
+    // Partial artifacts are written even when the scenario fails or times out.
+    const dump = async () => {
+      const jobs = (await store.listJobs({ limit: 20 })).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+      await writeFile(join(out, "events.json"), JSON.stringify(store.events.filter((e) => e.type !== "frames" && e.type !== "delta"), null, 2));
+      await writeFile(join(out, "partial.json"), JSON.stringify({ minutes: +((Date.now() - started) / 60_000).toFixed(1), memoryMb: Math.round(process.memoryUsage().rss / 1e6),
+        jobs: jobs.map((j) => ({ kind: j.kind, status: j.status, error: j.error })), modelCalls: usage,
+        productions: [...productions.values()].map((p) => p.production) }, null, 2));
+    };
+    try {
     if (scenario.via === "assistant") {
       const conversation = await store.createConversation({ title: scenario.name, mode: "agent" });
       await store.appendMessage({ conversationId: conversation.id, role: "user", content: scenario.request, parts: [], model: null, jobId: null });
@@ -139,6 +167,7 @@ for (const scenario of scenarios) {
       if (Date.now() - started > 75 * 60_000) throw new Error("Scenario exceeded 75 minutes");
       await new Promise((r) => setTimeout(r, 3000));
     }
+    } finally { await dump().catch(() => {}); }
 
     const jobs = (await store.listJobs({ limit: 20 })).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     const productionJobs = jobs.filter((j) => j.kind === "production");
@@ -147,7 +176,7 @@ for (const scenario of scenarios) {
     const childReport = (child?.result ?? null) as Record<string, any> | null;
     for (const [i, job] of productionJobs.entries()) {
       const frames = await store.getArtifact<{ frames: { frame: number; dataUrl: string }[] }>(job.id, "frames", "current");
-      for (const frame of frames?.frames ?? []) await writeFile(join(out, "frames", `${i ? "exploration" : "main"}-${frame.frame}.jpg`), Buffer.from(frame.dataUrl.split(",")[1], "base64"));
+      for (const frame of frames?.frames ?? []) await writeFile(join(out, "frames", `${i ? "exploration" : "main"}-${frame.frame}.${frame.dataUrl.startsWith("data:image/png") ? "png" : "jpg"}`), Buffer.from(frame.dataUrl.split(",")[1], "base64"));
       await writeFile(join(out, `${i ? "exploration" : "main"}-production.json`), JSON.stringify(productions.get((job.result as { productionId?: string } | null)?.productionId ?? "")?.production ?? null, null, 2));
     }
     const summary = { scenario: scenario.name, request: scenario.request, minutes: +((Date.now() - started) / 60_000).toFixed(1),

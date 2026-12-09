@@ -575,7 +575,7 @@ export function buildProductionGraph(deps: PipelineDeps, checkpointer: BaseCheck
       const text = scene.narration.replace(/\s+/g, " ").trim();
       const frames = sceneFrames(scene.seconds, text, fps, leadFor(index));
       return { text, cues: text && req(s).subtitles ? subtitleCues(text, frames, fps, leadFor(index)) : [] };
-    }), (v) => `${v.filter((x) => x.text).length} narrated scene(s), ${v.reduce((n, x) => n + x.cues.length, 0)} cues`);
+    }), (v) => `${v.filter((x) => x.text).length} narrated scene(s), ${v.reduce((n, x) => n + x.cues.length, 0)} cues; timing ESTIMATED from word count (audio not prepared)`);
     await ctx.store.putArtifact(ctx.jobId, "narration", "current", value);
     return { narration: value };
   }
@@ -861,6 +861,8 @@ export function buildProductionGraph(deps: PipelineDeps, checkpointer: BaseCheck
         productionId: s.productionId, version: saved.version, revision: saved.revision, flowId, flowLink, explorationJob,
         title: s.objectives!.title, mode: req(s).productionMode, scenes: s.storyboard!.scenes.length, iterations: s.iteration, restoredBest: restored,
         concept: s.concept?.name ?? null, requirements: req(s), compliance,
+        // Kokoro runs in the administrator's browser: the pipeline writes the script and estimates timing, it never prepares audio.
+        narration: req(s).narration ? { scripted: s.narration.filter((n) => n.text).length, audioPrepared: false, timing: "estimated" } : null,
         complete: !compliance.some((c) => c.status === "violated") && evaluation?.verdict !== "blocked",
         evaluation: evaluation ? { verdict: evaluation.verdict, mean: evaluation.mean, summary: evaluation.summary, blocking: evaluation.blocking,
           dimensions: evaluation.dimensions } : null,
