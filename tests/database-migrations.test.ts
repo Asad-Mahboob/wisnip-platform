@@ -218,3 +218,42 @@ describe("dependency-aware cleanup", () => {
     await expect(as("outsider", q => q("select public.admin_db_overview()"))).rejects.toThrow(/forbidden/);
   });
 });
+
+describe("cluster moderation", () => {
+  it("hides posts reversibly, audits decisions and restricts the queue to super administrators", async () => {
+    const post = (await one<{ id: string }>(null, "insert into public.wisnip_posts(user_id, body) values ($1, 'Spam link') returning id", [users.outsider])).id;
+    const visible = async (user: keyof typeof users) =>
+      (await as(user, q => q<{ id: string }>("select id from public.wisnip_posts where id = $1", [post]))).rows.length;
+    const discussions = async () =>
+      (await as("second", q => q<{ id: string }>("select id from public.wisnip_discussions(null, $1, null, null, null, null, 0)", [post]))).rows.length;
+    expect(await visible("second")).toBe(1);
+    await expect(as("creator", q => q("select public.admin_moderate_post($1, true, 'spam')", [post]))).rejects.toThrow(/restricted/);
+    await expect(as("second", q => q("select * from public.admin_moderation_queue()"))).rejects.toThrow(/restricted/);
+
+    await as("admin", q => q("select public.admin_moderate_post($1, true, 'spam')", [post]));
+    expect(await visible("second")).toBe(0);
+    expect(await discussions()).toBe(0);
+    expect(await visible("outsider")).toBe(1); // the author still sees their own post
+    const queue = await as("admin", q => q<{ id: string; hidden_reason: string }>("select * from public.admin_moderation_queue('spam', 'hidden')"));
+    expect(queue.rows).toEqual([expect.objectContaining({ id: post, hidden_reason: "spam" })]);
+
+    await as("admin", q => q("select public.admin_moderate_post($1, false)", [post]));
+    expect(await visible("second")).toBe(1);
+    expect(await discussions()).toBe(1);
+    const audit = await as("admin", q => q<{ action: string; actor_id: string }>(
+      "select action, actor_id from public.wisnip_audit_log where target_id = $1 order by id", [post]));
+    expect(audit.rows).toEqual([{ action: "moderation.hide", actor_id: users.admin }, { action: "moderation.restore", actor_id: users.admin }]);
+  });
+});
+
+describe("platform analytics", () => {
+  it("returns aggregates to super administrators only", async () => {
+    await expect(as("creator", q => q("select public.admin_platform_analytics(7)"))).rejects.toThrow(/restricted/);
+    const result = await one<{ a: { members: number; days: number; daily: unknown[]; catalogue: object; topFlows: unknown[] } }>(
+      "admin", "select public.admin_platform_analytics(7) a");
+    expect(result.a.members).toBe(4);
+    expect(result.a.days).toBe(7);
+    expect(result.a.daily.length).toBeGreaterThanOrEqual(7);
+    expect(Array.isArray(result.a.topFlows)).toBe(true);
+  });
+});

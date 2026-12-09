@@ -15,17 +15,23 @@ export type AssistantJobInput = {
 
 export function toolContext(x: JobExecution, capabilities: ReadonlySet<AiCapability>): ToolContext {
   return { db: x.db, userId: x.store.userId, jobId: x.job.id, store: x.store, signal: x.signal, capabilities, emit: x.emit,
-    budget: x.budget, render: x.render };
+    budget: x.budget, render: x.render, startJob: x.startJob };
 }
 
-/** Builds the resume input for a graph paused at an approval, from the decision stored in the database. */
+/**
+ * Builds the resume input for a graph paused at an approval. Only the job's most recent approval
+ * can answer the pending request, and only if it was decided for exactly these arguments.
+ */
 export async function resumeInput(x: JobExecution, pending: ApprovalRequest | undefined) {
   if (!pending) return null;
-  const approvals = await x.store.listApprovals(x.job.id);
-  const decided = approvals.filter((a) => a.status !== "pending" && a.tool === pending.tool).at(-1);
-  if (!decided) return { reRequest: pending };
-  const decision: ApprovalDecision = { approved: decided.status === "approved", note: decided.note,
-    argumentsHash: decided.status === "approved" ? stableHash(decided.arguments) : "" };
+  const latest = (await x.store.listApprovals(x.job.id)).at(-1);
+  if (!latest || latest.status === "pending" || latest.tool !== pending.tool || stableHash(latest.arguments) !== pending.argumentsHash)
+    return { reRequest: pending };
+  // Each decision answers one request: record it as consumed before resuming.
+  const consumed = (await x.store.getArtifact<string[]>(x.job.id, "plan", "consumed-approvals")) ?? [];
+  if (consumed.includes(latest.id)) return { reRequest: pending };
+  await x.store.putArtifact(x.job.id, "plan", "consumed-approvals", [...consumed, latest.id].slice(-200));
+  const decision: ApprovalDecision = { approved: latest.status === "approved", note: latest.note, argumentsHash: pending.argumentsHash };
   return { command: new Command({ resume: decision }) };
 }
 

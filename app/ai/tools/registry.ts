@@ -23,6 +23,8 @@ export type ToolContext = {
   emit: (event: AiEvent) => void;
   budget?: Budget;
   render?: FrameRenderer;
+  /** Starts a durable background job owned by the same user (e.g. the production pipeline). */
+  startJob?: (input: { kind: "production"; title: string; input: Record<string, unknown> }) => Promise<{ id: string }>;
 };
 
 export type ToolResult = { ok: boolean; summary: string; data?: unknown };
@@ -134,9 +136,4 @@ export function truncate(value: unknown, max = 12_000): unknown {
   return { truncated: true, preview: text.slice(0, max) };
 }
 
-export function stableHash(value: unknown): string {
-  const sort = (input: unknown): unknown => Array.isArray(input) ? input.map(sort)
-    : input && typeof input === "object" ? Object.fromEntries(Object.keys(input).sort().map((key) => [key, sort((input as Record<string, unknown>)[key])]))
-    : input;
-  return JSON.stringify(sort(value));
-}
+export { stableHash } from "../hash";

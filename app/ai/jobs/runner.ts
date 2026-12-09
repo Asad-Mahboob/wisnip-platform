@@ -7,11 +7,13 @@ import { Budget, BudgetExceeded, normalizeBudget, type BudgetLimits } from "../b
 import type { ApprovalRequest } from "../graphs/assistant.server";
 import { StoreCheckpointSaver } from "../persistence/checkpointer";
 import type { AiStore, JobRow } from "../persistence/store";
-import type { FrameRenderer } from "../tools/registry";
+import { stableHash, type FrameRenderer } from "../tools/registry";
 import type { AiEvent, JobKind } from "../types";
 import { FINISHED_STATUSES } from "../types";
 
 export type JobEnvironment = { store: AiStore; db: SupabaseClient; render?: FrameRenderer };
+
+export type StartJob = (input: { kind: "production"; title: string; input: Record<string, unknown> }) => Promise<{ id: string }>;
 
 export type JobExecution = JobEnvironment & {
   job: JobRow;
@@ -19,6 +21,7 @@ export type JobExecution = JobEnvironment & {
   budget: Budget;
   checkpointer: StoreCheckpointSaver;
   emit: (event: AiEvent) => void;
+  startJob: StartJob;
 };
 
 export type ExecutionOutcome =
@@ -107,7 +110,8 @@ export class JobRunner {
   /** Re-queues the owner's unfinished jobs whose worker disappeared. */
   async recover(userId: string, store: AiStore): Promise<number> {
     await store.recoverJobs();
-    const jobs = await store.listJobs({ limit: 20, statuses: ["queued", "waiting_for_worker"] });
+    const jobs = (await store.listJobs({ limit: 20, statuses: ["queued", "waiting_for_worker"] }))
+      .filter((job) => job.ownerId === userId && !job.cancelRequested);
     for (const job of jobs.reverse()) this.start(userId, job.id);
     return jobs.length;
   }
@@ -151,11 +155,20 @@ export class JobRunner {
       const budget = new Budget(limits, Date.parse(job.startedAt ?? job.createdAt), (job.usage as { budget?: object }).budget);
       emit({ type: "status", status: "running", message: job.attempts > 1 ? `Resumed (attempt ${job.attempts})` : undefined });
       try {
-        const outcome = await executor({ ...environment, job, signal: controller.signal, budget, emit,
+        const startJob: StartJob = async (spec) => {
+          const child = await store.createJob({ kind: spec.kind, mode: job!.mode, title: spec.title,
+            input: { ...spec.input, conversationId: job!.conversationId }, conversationId: job!.conversationId });
+          this.start(userId, child.id);
+          return { id: child.id };
+        };
+        const outcome = await executor({ ...environment, job, signal: controller.signal, budget, emit, startJob,
           checkpointer: new StoreCheckpointSaver(store) });
         if (outcome.status === "interrupted") {
-          const approval = await store.createApproval({ jobId, tool: outcome.request.tool, risk: outcome.request.risk,
-            arguments: outcome.request.arguments, preview: outcome.request.preview });
+          const latest = (await store.listApprovals(jobId)).at(-1);
+          const approval = latest?.status === "pending" && latest.tool === outcome.request.tool
+            && stableHash(latest.arguments) === outcome.request.argumentsHash ? latest
+            : await store.createApproval({ jobId, tool: outcome.request.tool, risk: outcome.request.risk,
+              arguments: outcome.request.arguments, preview: outcome.request.preview });
           emit({ type: "approval", approvalId: approval.id, tool: outcome.request.tool, risk: outcome.request.risk,
             arguments: outcome.request.arguments, preview: outcome.request.preview });
           emit({ type: "status", status: "waiting_approval" });

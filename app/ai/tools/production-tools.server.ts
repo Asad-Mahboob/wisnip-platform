@@ -272,6 +272,26 @@ export const productionTools = [
     },
   }),
   defineTool({
+    name: "start_production_pipeline", risk: "draft", capability: "ai.agent",
+    description: "Start the full AI production pipeline as a background job: research and fact verification, storyboard, art direction, " +
+      "resource reuse, scene programming, narration, subtitles, score, browser render, evaluation and correction. Produces a Studio draft " +
+      "and (optionally) an unpublished Flow draft for review. Use this for requests to create a new film, Flow or production from a topic.",
+    input: z.strictObject({
+      request: z.string().trim().min(10).max(8000).describe("The full creative and educational brief in the administrator's words."),
+      language: z.enum(["en", "hi"]).default("en"), audience: z.string().max(200).optional(),
+      targetSeconds: z.int().min(20).max(900).default(90), orientation: z.enum(["landscape", "portrait"]).default("landscape"),
+      createFlow: z.boolean().default(true), subjectId: uuid.nullable().default(null), topicId: uuid.nullable().default(null),
+    }),
+    async run(input, ctx) {
+      if (!ctx.startJob) return { ok: false, summary: "Background jobs are not available here." };
+      const title = input.request.slice(0, 80);
+      const job = await ctx.startJob({ kind: "production", title, input: { ...input, conversationId: undefined } });
+      ctx.emit({ type: "artifact", kind: "job", name: title, summary: job.id });
+      return { ok: true, summary: `Started production job ${job.id}. Progress is visible in the AI panel; the result is a draft for review.`,
+        data: { jobId: job.id } };
+    },
+  }),
+  defineTool({
     name: "render_production_frames", risk: "read", capability: "ai.use",
     description: "Render representative frames of a production draft in the isolated headless renderer and report console errors and timing.",
     input: z.strictObject({ productionId: uuid, frames: z.array(z.int().min(0)).max(8).optional(), width: z.int().min(160).max(1280).optional() }),

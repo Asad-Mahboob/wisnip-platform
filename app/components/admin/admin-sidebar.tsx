@@ -4,7 +4,6 @@ import {
   Network,
   BookOpen,
   CalendarDays,
-  FolderOpen,
   Clapperboard,
   Boxes,
   Zap,
@@ -13,68 +12,60 @@ import {
   Settings,
   ArrowUpRight,
   X,
+  MessagesSquare,
+  Users,
+  UserCog,
+  BarChart3,
+  Sparkles,
+  Database,
+  Activity,
+  ScrollText,
+  SlidersHorizontal,
 } from "lucide-react";
 
 export const adminNavigation = [
   {
     label: "Workspace",
     items: [
-      {
-        label: "Dashboard",
-        to: "/admin",
-        icon: LayoutDashboard,
-        available: true,
-      },
-      {
-        label: "Productions",
-        to: "/admin/productions",
-        icon: FolderOpen,
-        available: true,
-      },
-      {
-        label: "Resources",
-        to: "/admin/resources",
-        icon: Boxes,
-        available: true,
-      },
+      { label: "Overview", to: "/admin", icon: LayoutDashboard, available: true },
+      { label: "Productions", to: "/admin/productions", icon: Clapperboard, available: true },
+      { label: "Resources", to: "/admin/resources", icon: Boxes, available: true },
     ],
   },
   {
-    label: "Content",
+    label: "Learning content",
     items: [
+      { label: "Flow", to: "/admin/flow", icon: Zap, available: true },
+      { label: "Journeys", to: "/admin/journeys", icon: Compass, available: true },
+      { label: "Library", to: "/admin/library", icon: Library, available: true },
       { label: "Subjects", to: "/admin/subjects", icon: BookOpen, available: true },
       { label: "Topics", to: "/admin/topics", icon: Network, available: true },
-      {
-        label: "Flow",
-        to: "/admin/flow",
-        icon: Zap,
-        available: true,
-      },
-      {
-        label: "Journeys",
-        to: "/admin/journeys",
-        icon: Compass,
-        available: true,
-      },
-      {
-        label: "Library",
-        to: "/admin/library",
-        icon: Library,
-        available: true,
-      },
+      { label: "Release editions", to: "/admin/editions", icon: CalendarDays, available: true },
     ],
   },
   {
-    label: "System",
+    label: "Community and people",
     items: [
-      { label: "Team", to: "/admin/team", icon: Network, available: true },
-      { label: "Release editions", to: "/admin/editions", icon: CalendarDays, available: true },
-      {
-        label: "Settings",
-        to: "/admin/settings",
-        icon: Settings,
-        available: true,
-      },
+      { label: "Clusters and moderation", to: "/admin/moderation", icon: MessagesSquare, available: true },
+      { label: "Users and permissions", to: "/admin/users", icon: Users, available: true },
+      { label: "Production team", to: "/admin/team", icon: UserCog, available: true },
+    ],
+  },
+  {
+    label: "Insight",
+    items: [
+      { label: "Analytics", to: "/admin/analytics", icon: BarChart3, available: true },
+      { label: "AI administration", to: "/admin/ai", icon: Sparkles, available: true },
+    ],
+  },
+  {
+    label: "Operations",
+    items: [
+      { label: "Database and storage", to: "/admin/database", icon: Database, available: true },
+      { label: "System health", to: "/admin/system", icon: Activity, available: true },
+      { label: "Audit log", to: "/admin/audit", icon: ScrollText, available: true },
+      { label: "Configuration", to: "/admin/configuration", icon: SlidersHorizontal, available: true },
+      { label: "Platform settings", to: "/admin/settings", icon: Settings, available: true },
     ],
   },
 ];
