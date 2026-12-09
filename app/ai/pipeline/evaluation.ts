@@ -102,6 +102,11 @@ export function finalizeEvaluation(model: ModelEvaluation | null, evidence: Evid
 
 /** Positive when `a` is better than `b`: fewer blocking issues first, then more verified dimensions, then a higher mean. */
 export function compareEvaluations(a: FinalEvaluation, b: FinalEvaluation): number {
+  // Objective evidence outranks opinion: a revision that renders beats one that crashes, whatever the reviewer listed.
+  const crashes = (e: FinalEvaluation) => e.evidence.runtimeErrors + (e.evidence.frames ? 0 : 1);
+  if (crashes(a) !== crashes(b)) return crashes(b) - crashes(a);
+  const evidence = (e: FinalEvaluation) => e.blocking.filter((x) => x.source === "evidence").length;
+  if (evidence(a) !== evidence(b)) return evidence(b) - evidence(a);
   if (a.blocking.length !== b.blocking.length) return b.blocking.length - a.blocking.length;
   const verified = (e: FinalEvaluation) => DIMENSIONS.filter((d) => e.dimensions[d].verified).length;
   if (verified(a) !== verified(b)) return verified(a) - verified(b);

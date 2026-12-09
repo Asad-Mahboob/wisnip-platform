@@ -2,6 +2,7 @@
 // opaque-origin sandbox; this catches syntax errors and disallowed imports early so the model can
 // correct them without a render round-trip.
 import type { CodeModule } from "../../production/types";
+import * as THREE_EXPORTS from "three";
 import { transpileVisual } from "../../runtime/visual/typescript-transpiler";
 
 export const SANDBOX_MODULES = ["react", "react/jsx-runtime", "react/jsx-dev-runtime", "three", "@wisnip/assets", "@wisnip/authoring", "@wisnip/models"];
@@ -77,6 +78,12 @@ export function lintSceneRuntime(source: string, mode: "timeline" | "interactive
   if (shaders.some((glsl) => /\b(uniform|attribute)\s+\w+\s+(projectionMatrix|modelViewMatrix|modelMatrix|viewMatrix|cameraPosition|position|normal|uv)\b/.test(glsl))
     && !/RawShaderMaterial/.test(source))
     problems.push("ShaderMaterial already declares three.js built-ins (projectionMatrix, modelViewMatrix, position, normal, uv…); remove the redeclaration or use RawShaderMaterial.");
+  // Observed live: invented classes such as THREE.PointsBasicMaterial crash the scene. Check against the real r187 exports.
+  if (/import\s+\*\s+as\s+THREE\s+from\s+["']three["']/.test(source)) {
+    const missing = [...new Set([...source.matchAll(/\bTHREE\.([A-Za-z_]\w*)/g)].map((m) => m[1]))].filter((name) => !(name in THREE_EXPORTS));
+    if (missing.length) problems.push(`These do not exist in three.js r187: ${missing.map((n) => "THREE." + n).join(", ")}. ` +
+      "Use real classes (e.g. PointsMaterial, MeshBasicMaterial, BufferGeometry); addons are not available.");
+  }
   // Observed live (React error #62): HTML-style string styles crash the whole scene.
   const stringStyles = [...source.matchAll(/\sstyle\s*=\s*["']([^"']*)["']/g)];
   if (stringStyles.length)

@@ -6,6 +6,7 @@ import { historyMessages } from "../app/routes/admin/ai-api";
 import { applyEdits, outline, sourceHash } from "../app/ai/tools/source-tools.server";
 import { diagnoseFrame, explainRuntimeError } from "../app/export/frame-diagnosis";
 import { lintSceneRuntime } from "../app/ai/tools/scene-code.server";
+import { compareEvaluations, finalizeEvaluation, type ModelEvaluation } from "../app/ai/pipeline/evaluation";
 import type { RuntimeEvidence } from "../app/export/render.server";
 import { ModelHealth } from "../app/ai/models/router";
 import { StoreCheckpointSaver } from "../app/ai/persistence/checkpointer";
@@ -196,6 +197,19 @@ describe("live-failure regressions", () => {
     const problems = lintSceneRuntime(`export default () => <svg><rect style="opacity:0.15" /></svg>;`);
     expect(problems.join(" ")).toMatch(/style must be an object/);
     expect(lintSceneRuntime(`export default () => <div style={{ opacity: 0.15 }} />;`).join(" ")).not.toMatch(/style must be/);
+  });
+  it("rejects three.js classes that do not exist (THREE.PointsBasicMaterial in scenario B)", () => {
+    const code = `import * as THREE from "three";\nexport default () => { new THREE.PointsBasicMaterial(); new THREE.PointsMaterial(); new THREE.MathUtils.clamp; return null; };`;
+    const problems = lintSceneRuntime(code).join(" ");
+    expect(problems).toMatch(/THREE\.PointsBasicMaterial/);
+    expect(problems).not.toMatch(/THREE\.PointsMaterial\b|MathUtils/);
+  });
+  it("keeps a revision that renders over one that crashes, even with more reviewer complaints", () => {
+    const crashed = finalizeEvaluation(null, { frames: 0, runtimeErrors: ["TypeError: x is not a constructor"], flaggedFrames: [], codeIssues: [], requirementViolations: [] });
+    const rendered = finalizeEvaluation({ summary: "weak", dimensions: Object.fromEntries(["conceptual", "technical", "artistic", "experiential"]
+      .map((d) => [d, { score: 3, rationale: "r" }])) as never, blocking: ["flat", "dull", "no depth", "moon hidden", "banding"].map((issue) => ({ scene: 0, issue })), scenes: [] },
+      { frames: 1, runtimeErrors: [], flaggedFrames: [], codeIssues: [], requirementViolations: [] });
+    expect(compareEvaluations(rendered, crashed)).toBeGreaterThan(0);
   });
   it("explains minified React errors", () => {
     expect(explainRuntimeError("Error: Minified React error #62; visit https://react.dev/errors/62 for the full message"))
@@ -434,7 +448,7 @@ describe("job lifecycle", () => {
 // Requirements contract, evaluation rules, Library term links
 // ---------------------------------------------------------------------------
 import { checkRequirements, defaultRequirements, describeRequirements, explicitFromText, resolveRequirements } from "../app/ai/pipeline/requirements";
-import { compareEvaluations, finalizeEvaluation, type ModelEvaluation } from "../app/ai/pipeline/evaluation";
+
 import { linkTerms } from "../app/ai/pipeline/production-graph.server";
 
 describe("requirements contract", () => {
