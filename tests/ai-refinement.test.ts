@@ -6,6 +6,7 @@ import { historyMessages } from "../app/routes/admin/ai-api";
 import { applyEdits, outline, sourceHash } from "../app/ai/tools/source-tools.server";
 import { diagnoseFrame, explainRuntimeError } from "../app/export/frame-diagnosis";
 import { lintSceneRuntime } from "../app/ai/tools/scene-code.server";
+import { builtinSkills } from "../app/ai/skills/catalog";
 import { compareEvaluations, finalizeEvaluation, type ModelEvaluation } from "../app/ai/pipeline/evaluation";
 import type { RuntimeEvidence } from "../app/export/render.server";
 import { ModelHealth } from "../app/ai/models/router";
@@ -203,6 +204,17 @@ describe("live-failure regressions", () => {
     const problems = lintSceneRuntime(code).join(" ");
     expect(problems).toMatch(/THREE\.PointsBasicMaterial/);
     expect(problems).not.toMatch(/THREE\.PointsMaterial\b|MathUtils/);
+  });
+  it("rejects methods that do not exist on a constructed three.js object (shape.close() in scenario E)", () => {
+    const code = `import * as THREE from "three";\nexport default () => { const shape = new THREE.Shape(); shape.moveTo(0, 0); shape.lineTo(1, 0); shape.close();\n` +
+      `const m = new THREE.Mesh(); m.position.set(0, 1, 0); m.add(new THREE.Group()); m.updateMatrixWorld();\n` +
+      `const renderer = new THREE.WebGLRenderer(); renderer.setSize(1, 1); renderer.render(); renderer.dispose(); return null; };`;
+    const problems = lintSceneRuntime(code).join(" ");
+    expect(problems).toMatch(/shape\.close\(\)/);
+    expect(problems).not.toMatch(/moveTo|lineTo|m\.add|updateMatrixWorld|position|renderer/);
+    // The verified skill reference scenes must pass the runtime lint cleanly.
+    for (const [, skill] of builtinSkills()) for (const [file, src] of Object.entries(skill.files))
+      if (file.endsWith(".jsx")) expect(lintSceneRuntime(src), file).toEqual([]);
   });
   it("keeps a revision that renders over one that crashes, even with more reviewer complaints", () => {
     const crashed = finalizeEvaluation(null, { frames: 0, runtimeErrors: ["TypeError: x is not a constructor"], flaggedFrames: [], codeIssues: [], requirementViolations: [] });

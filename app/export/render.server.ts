@@ -276,8 +276,15 @@ export async function captureFrames(production: Production, frames: number[], vi
   const selected = [...new Set(frames.map((frame) => Math.max(0, Math.min(total - 1, Math.round(frame)))))].slice(0, options.maxFrames ?? 12);
   const format = options.format ?? "jpeg";
   const started = Date.now();
-  const session = await openRenderSession(production, viewport, resources, signedAssets, signal, { subtitles: options.subtitles ?? null,
+  const open = () => openRenderSession(production, viewport, resources, signedAssets, signal, { subtitles: options.subtitles ?? null,
     transparent: options.transparent, colorScheme: options.colorScheme, deviceScaleFactor: options.deviceScaleFactor, background: options.background });
+  let session = await open();
+  // A scene that throws leaves the page's runtime in an error state. Scenes after it are captured in a
+  // fresh session (the old one is closed first: one browser at a time), so one broken scene does not
+  // hide the rest of the production from inspection and evaluation.
+  const sceneOf = (frame: number) => { let end = 0; for (const [i, scene] of production.scenes.entries()) { end += scene.durationInFrames; if (frame < end) return i; } return production.scenes.length - 1; };
+  let brokenScene = -1, reopens = 0;
+  const earlier: string[] = [];
   const openMs = Date.now() - started;
   const captured: CapturedFrame[] = [];
   const errors: string[] = [];
@@ -285,6 +292,14 @@ export async function captureFrames(production: Production, frames: number[], vi
   try {
     for (const frame of selected) {
       signal.throwIfAborted();
+      if (brokenScene >= 0 && sceneOf(frame) !== brokenScene) {
+        if (reopens >= 4) break;
+        earlier.push(...session.diagnostics);
+        await session.close();
+        session = await open();
+        brokenScene = -1; reopens++;
+      }
+      if (brokenScene >= 0) continue; // same broken scene: its error is already reported once
       const begin = Date.now();
       try {
         await deadline(session.page.evaluate((value) => window.wisnipRenderer!.frame(value), frame),
@@ -301,7 +316,8 @@ export async function captureFrames(production: Production, frames: number[], vi
           ...(options.svg ? { svg: await vectorFrame(session.page) } : {}) });
       } catch (error) {
         errors.push(error instanceof Error ? error.message : String(error));
-        if (/timed out|Target closed|crashed/i.test(String(error))) break;
+        if (/Target closed|crashed/i.test(String(error))) break;
+        brokenScene = sceneOf(frame);
       }
     }
     if (options.contactSheet && captured.length > 1) {
@@ -310,7 +326,7 @@ export async function captureFrames(production: Production, frames: number[], vi
   } finally {
     await session.close();
   }
-  return { frames: captured, contactSheet, errors: [...new Set([...session.diagnostics, ...errors])].slice(0, 20),
+  return { frames: captured, contactSheet, errors: [...new Set([...earlier, ...session.diagnostics, ...errors])].slice(0, 20),
     metrics: { openMs, totalMs: Date.now() - started, averageFrameMs: captured.length ? Math.round(captured.reduce((a, f) => a + f.renderMs, 0) / captured.length) : 0 } };
 }
 

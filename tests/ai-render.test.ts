@@ -108,6 +108,18 @@ it.runIf(configured)("renders the skill reference scenes with visible content on
   expect(lunar.frames[0].runtime?.shaderErrors).toEqual([]);
   if (process.env.WISNIP_KEEP_FRAMES) (await import("node:fs")).writeFileSync(process.env.WISNIP_KEEP_FRAMES + "/still-moonlit-landscape.png", lunar.frames[0].image);
 
+  // One crashing scene must not hide the scenes after it (scenario E: a crash in scene 2 of 5 left only scene 1 captured).
+  const mixed = createProduction("Mixed", { width: 320, height: 180, fps: 30 });
+  const ok = (label: string) => `export default () => <div style={{ position: "absolute", inset: 0, background: "#2a6", color: "#fff" }}>${label}</div>;`;
+  const [a, b, c] = ["A", "B", "C"].map((name) => createScene(name, 30));
+  a.code = { language: "jsx", source: ok("A") };
+  b.code = { language: "jsx", source: `import * as THREE from "three"; export default () => { new THREE.Shape().close(); return null; };` };
+  c.code = { language: "jsx", source: ok("C") };
+  mixed.scenes = [a, b, c];
+  const partial = await captureFrames(mixed, [5, 35, 40, 65], { width: 320, height: 180 }, [], {}, signal, { format: "jpeg", analyze: true });
+  expect(partial.frames.map((f) => f.frame)).toEqual([5, 65]);
+  expect(partial.errors.join(" ")).toMatch(/close is not a function/);
+
   const webp = await captureFrames(production, [30], { width: 480, height: 270 }, [], {}, signal, { format: "webp", quality: 85 });
   expect(webp.frames[0].image.subarray(8, 12).toString("latin1")).toBe("WEBP");
 }, 200_000);

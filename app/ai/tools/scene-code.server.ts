@@ -83,6 +83,19 @@ export function lintSceneRuntime(source: string, mode: "timeline" | "interactive
     const missing = [...new Set([...source.matchAll(/\bTHREE\.([A-Za-z_]\w*)/g)].map((m) => m[1]))].filter((name) => !(name in THREE_EXPORTS));
     if (missing.length) problems.push(`These do not exist in three.js r187: ${missing.map((n) => "THREE." + n).join(", ")}. ` +
       "Use real classes (e.g. PointsMaterial, MeshBasicMaterial, BufferGeometry); addons are not available.");
+    // Methods called on an object constructed in place: `const shape = new THREE.Shape(); shape.close()` (no such method; scenario E).
+    const exports = THREE_EXPORTS as unknown as Record<string, unknown>;
+    const wrong = new Set<string>();
+    for (const [, name, cls] of source.matchAll(/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*new\s+THREE\.([A-Za-z_]\w*)\s*\(/g)) {
+      const ctor = exports[cls];
+      if (typeof ctor !== "function" || !ctor.prototype) continue;
+      const instance = ctor.prototype as Record<string, unknown>;
+      // Classes that assign their methods in the constructor (WebGLRenderer) have a bare prototype: not checkable this way.
+      if (Object.getPrototypeOf(instance) === Object.prototype && Object.getOwnPropertyNames(instance).length <= 3) continue;
+      for (const [, method] of source.matchAll(new RegExp(`(?<![\\w$.])${name.replace(/\$/g, "\\$")}\\.([A-Za-z_$][\\w$]*)\\s*\\(`, "g")))
+        if (!(method in instance)) wrong.add(`${name}.${method}() (${name} is a THREE.${cls})`);
+    }
+    if (wrong.size) problems.push(`These methods do not exist in three.js r187: ${[...wrong].slice(0, 6).join(", ")}. Check the class API (e.g. Shape/Path use closePath(), not close()).`);
   }
   // Observed live (React error #62): HTML-style string styles crash the whole scene.
   const stringStyles = [...source.matchAll(/\sstyle\s*=\s*["']([^"']*)["']/g)];
