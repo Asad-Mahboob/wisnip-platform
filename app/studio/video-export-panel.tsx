@@ -159,7 +159,9 @@ export function VideoExport({ production, sceneId, locked, onAssociate }: {
 
 /** Unified export: video (MP4) and still images share one worker, progress, cancellation and download path. */
 export function ExportPanel(props: Parameters<typeof VideoExport>[0]) {
-  const [tab, setTab] = useState<"video" | "images">("video");
+  // A single-frame production is a still image: it exports as an image, not a video.
+  const still = props.production.scenes.reduce((sum, scene) => sum + scene.durationInFrames, 0) <= 1;
+  const [tab, setTab] = useState<"video" | "images">(still ? "images" : "video");
   return <div className="border-b border-border">
     <div role="tablist" aria-label="Export type" className="flex gap-1 px-3 pt-2 text-xs">
       {(["video", "images"] as const).map((value) => <button key={value} role="tab" aria-selected={tab === value} type="button"
@@ -167,6 +169,7 @@ export function ExportPanel(props: Parameters<typeof VideoExport>[0]) {
         onClick={() => setTab(value)}>{value === "video" ? "Video (MP4)" : "Images"}</button>)}
     </div>
     <div hidden={tab !== "video"}><VideoExport {...props} locked={props.locked || tab !== "video"} /></div>
+    {still && tab === "images" && <p className="px-3 pt-2 text-xs text-muted">This production is a single frame: export it as PNG (with transparency if needed), JPEG, WebP or SVG.</p>}
     <div hidden={tab !== "images"}><ImageExport production={props.production} sceneId={props.sceneId} locked={props.locked || tab !== "images"} /></div>
   </div>;
 }

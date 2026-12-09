@@ -29,6 +29,15 @@ describe("image export planning", () => {
     expect(small.output).toEqual({ width: 960, height: 540 });
   });
 
+  it("exports a single-frame still without any video duration", () => {
+    const still = production();
+    still.scenes = [still.scenes[0]];
+    still.scenes[0].durationInFrames = 1;
+    for (const kind of ["frame", "range", "sequence", "contact-sheet", "states"] as const)
+      expect(planImageExport(still, opts({ kind, frame: 50, count: 9 })).frames).toEqual([0]);
+    expect(planImageExport(still, opts({ kind: "frame", format: "png", transparent: true })).total).toBe(1);
+  });
+
   it("plans ranges, sequences and contact sheets", () => {
     expect(planImageExport(production(), opts({ kind: "range", start: 0, end: 120, every: 30 })).frames).toEqual([0, 30, 60, 90]);
     const sequence = planImageExport(production(), opts({ kind: "sequence", count: 5 })).frames;
@@ -103,6 +112,24 @@ describe.runIf(rendering)("image export (live renderer)", () => {
     expect(sequence.files.map((f) => f.mimeType)).toEqual(["image/webp", "image/webp", "image/webp"]);
     expect(sequence.archive?.data.subarray(0, 2).toString()).toBe("PK");
   }, 180_000);
+
+  it("exports a one-frame three.js still as high-resolution PNG, JPEG and WebP", async () => {
+    const { builtinSkills } = await import("../app/ai/skills/catalog");
+    const { analyzeImage } = await import("../app/export/image-analysis.server");
+    const still = createProduction("Moonlit still", { width: 960, height: 540, fps: 30 });
+    still.scenes[0].durationInFrames = 1;
+    still.scenes[0].code = { language: "jsx", source: builtinSkills().get("threejs-runtime")!.files["references/still-moonlit-landscape.jsx"] };
+    const png = await exportImages(still, opts({ kind: "frame", frame: 0, scale: 2 }), [], {}, never);
+    expect(png.errors).toEqual([]);
+    const image = decodePng(png.files[0].data);
+    expect([image.width, image.height]).toEqual([1920, 1080]);
+    expect(analyzeImage(image).verdict).toBe("ok");
+    for (const format of ["jpeg", "webp"] as const) {
+      const file = (await exportImages(still, opts({ kind: "frame", frame: 0, format }), [], {}, never)).files[0];
+      expect(file.mimeType).toBe("image/" + format);
+      expect(file.data.length).toBeGreaterThan(5_000);
+    }
+  }, 240_000);
 
   it("refuses SVG for raster content instead of wrapping a bitmap", async () => {
     const p = vector();
