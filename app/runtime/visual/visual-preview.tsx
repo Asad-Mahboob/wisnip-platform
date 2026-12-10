@@ -1,5 +1,5 @@
 import { detectInitialQuality, qualityTier, rememberQuality } from "../performance/device-quality";
-import type { CompiledVisual } from "./types";
+import { sceneShaderPrograms, shaderWarmer, type ShaderProgram } from "./shader-warmup";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { ProductionRuntime, RuntimeSnapshot } from "../production-runtime";
@@ -25,6 +25,13 @@ import { presentationTokens, type PresentationTheme } from "./presentation-theme
 import type { TransportMetrics } from "./transport";
 
 const publicVisualAssets = new AssetCache(32 * 1024 * 1024);
+
+// Studio prepares upcoming scenes' shaders as soon as the visible scene has
+// drawn. Driver compilation of a large shader can take longer than the scene
+// before it (39.5 s for one Death of a Star shader on Intel UHD), so a window
+// of several scenes is prepared in timeline order, not only the next one.
+const LOOKAHEAD_SCENES = 4;
+const LOOKAHEAD_SECONDS = 180;
 
 type InlineRuntime = { source: string; sha256: string };
 
@@ -148,11 +155,36 @@ export function VisualPreview(props: VisualPreviewProps) {
   const canRender = useRef(props.canRender);
   canRender.current = props.canRender;
   const suspended = useRef(false);
+  const suspendRequested = useRef(false);
+  const offscreen = useRef(false);
   const resumeRendering = useRef<(() => void) | null>(null);
+  const suspendPreparation = useRef<(() => void) | null>(null);
+  const announceActivity = useRef<(() => void) | null>(null);
+  // Rendering pauses while the host asks for it or while the preview is
+  // scrolled out of view. The clock (and audio) keep running, so resuming
+  // renders the current frame and audio-visual sync is unaffected.
+  const updateSuspension = useRef(() => {
+    const next = suspendRequested.current || offscreen.current;
+    if (next === suspended.current) return;
+    suspended.current = next;
+    announceActivity.current?.();
+    if (next) suspendPreparation.current?.();
+    else resumeRendering.current?.();
+  });
   useEffect(() => {
-    suspended.current = !!suspendRendering;
-    if (!suspended.current) resumeRendering.current?.();
+    suspendRequested.current = !!suspendRendering;
+    updateSuspension.current();
   }, [suspendRendering]);
+  useEffect(() => {
+    const wrapper = wrapperRef.current;
+    if (!wrapper || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver((entries) => {
+      offscreen.current = !entries[entries.length - 1].isIntersecting;
+      updateSuspension.current();
+    }, { rootMargin: "200px" });
+    observer.observe(wrapper);
+    return () => { observer.disconnect(); offscreen.current = false; };
+  }, []);
   const resourceCallback = useRef(onResourceMessage);
   useEffect(() => { resourceCallback.current = onResourceMessage; }, [onResourceMessage]);
   useEffect(() => { frameCallback.current = onFrameRendered; }, [onFrameRendered]);
@@ -201,9 +233,6 @@ export function VisualPreview(props: VisualPreviewProps) {
 
   const compilation = useMemo(() => {
     try {
-      if (!transpilerReady && productionNeedsTranspiler(production)) {
-        return { resources: undefined, error: null, pending: true };
-      }
       return {
         resources: resources ? compileVisualResources(resources) : undefined,
 
@@ -222,6 +251,11 @@ export function VisualPreview(props: VisualPreviewProps) {
       };
     }
   }, [resources, production, transpilerReady]);
+
+  useEffect(() => {
+    if (!hasVisualTranspiler() && productionNeedsTranspiler(production))
+      void loadVisualTranspiler().catch(() => undefined);
+  }, [production]);
 
   useEffect(() => {
     if (!compilation.pending) return;
@@ -281,6 +315,11 @@ export function VisualPreview(props: VisualPreviewProps) {
 
     let sandboxStarted = false;
     let firstFrameAcknowledged = false;
+    let firstFrame: number | undefined;
+    const startupStarted = performance.now();
+    const startup = { sandboxReadyMs: null as number | null, assetsReadyMs: null as number | null,
+      firstRenderedMs: null as number | null, firstAnimatedMs: null as number | null };
+    runtime.performance.visualStartup = startup;
 
     let transport: VisualTransport | null = null;
 
@@ -289,6 +328,92 @@ export function VisualPreview(props: VisualPreviewProps) {
     let sandboxWindow: Window | null = null;
 
     let lastFrameKey = "";
+    let measuringSince = 0;
+    // Shader preparation: a scene is presented only once the programs it
+    // links are compiled, so its own synchronous compile cannot freeze the
+    // sandbox. Until then the previous frame stays on screen.
+    const warmer = shaderWarmer();
+    const sceneProgramCache = new WeakMap<object, ShaderProgram[]>();
+    const programsFor = (scene: Parameters<typeof sceneShaderPrograms>[0]) => {
+      const key = scene;
+      let list = sceneProgramCache.get(key);
+      if (!list) { list = sceneShaderPrograms(scene); sceneProgramCache.set(key, list); }
+      return list;
+    };
+    let shaderRequest: { scene: object; controller: AbortController; priority: number } | undefined;
+    const lookahead = new Map<number, AbortController>();
+    /** Releases look-ahead demand outside the window after the scene at `current`. */
+    function trimLookahead(current: number) {
+      for (const [index, request] of lookahead) {
+        if (index > current && index <= current + LOOKAHEAD_SCENES) continue;
+        lookahead.delete(index);
+        request.abort();
+      }
+    }
+    /** Queues the upcoming scenes' programs, nearest first, within the look-ahead window. */
+    function extendLookahead(scene: NonNullable<RuntimeSnapshot["scene"]>, clock: { frame: number; fps: number }) {
+      let startsIn = (scene.endFrame - clock.frame) / clock.fps;
+      for (let distance = 1; distance <= LOOKAHEAD_SCENES && startsIn <= LOOKAHEAD_SECONDS; distance++) {
+        const index = scene.sceneIndex + distance;
+        const next = production.scenes[index];
+        if (!next) break;
+        startsIn += next.durationInFrames / clock.fps;
+        if (lookahead.has(index)) continue;
+        const request = new AbortController();
+        lookahead.set(index, request);
+        const list = programsFor(next);
+        if (list.length && !warmer.isReady(list))
+          void warmer.prepare(list, distance, AbortSignal.any([controller.signal, request.signal]), runtime);
+      }
+    }
+    let submittedScene: RuntimeSnapshot["scene"];
+    let pausedForShaders = false;
+    let lastAssessment = 0;
+    // GPU-aware pacing. An acknowledgement means the sandbox committed a
+    // frame, not that the GPU finished it. When measured GPU time per frame
+    // exceeds the frame budget, submitting at the clock's rate keeps the GPU
+    // queue full: the page's compositor and main thread then wait behind the
+    // production (host frame p95 116 ms for 60-90 ms shaders). Frames are
+    // therefore submitted no faster than the GPU completes them; the clock and
+    // audio are unaffected and the latest frame is always the one drawn.
+    let gpuEstimate = 0;
+    let lastSubmittedAt = 0;
+    let pacingTimer: number | undefined;
+    function shadersReady(snapshot: RuntimeSnapshot): boolean {
+      const scene = snapshot.scene;
+      const list = scene ? programsFor(scene.scene) : [];
+      if (!list.length || warmer.isReady(list)) {
+        const wasPreparing = !!shaderRequest;
+        shaderRequest?.controller.abort();
+        shaderRequest = undefined;
+        if (wasPreparing) manageDeadline();
+        return true;
+      }
+      const priority = suspended.current ? 2 : -1;
+      if (scene && (shaderRequest?.scene !== scene.scene || shaderRequest.priority !== priority)) {
+        const previous = shaderRequest;
+        const request = { scene: scene.scene, controller: new AbortController(), priority };
+        shaderRequest = request;
+        const scope = AbortSignal.any([controller.signal, request.controller.signal]);
+        const task = warmer.prepare(list, priority, scope, runtime);
+        previous?.controller.abort();
+        manageDeadline();
+        if (!firstFrameAcknowledged) setStatus("Preparing visuals…");
+        // Mid-playback, the clock and audio wait with the picture (hosts that
+        // require visuals); otherwise the previous frame is held.
+        else if (snapshot.clock.status === "playing") { pausedForShaders = true; runtime.setVisualReady(false); }
+        void task.then(() => {
+          if (scope.aborted || shaderRequest !== request || failed) return;
+          shaderRequest = undefined;
+          // The wait was preparation, not rendering cost.
+          measuringSince = performance.now();
+          runtime.quality.resetWindow();
+          manageDeadline();
+          render(runtime.getSnapshot());
+        });
+      }
+      return false;
+    }
 
     let lastMetricsTime = 0;
     let lastReplacementCount = 0;
@@ -332,7 +457,8 @@ export function VisualPreview(props: VisualPreviewProps) {
 
     function manageDeadline() {
       if (!deadline) return;
-      if (document.hidden) {
+      // Shader preparation is progress, not a hang: it does not count against the deadline.
+      if (document.hidden || shaderRequest) {
         if (timeout !== undefined) {
           deadline.remaining -= performance.now() - deadline.started;
           stopTimer();
@@ -425,6 +551,12 @@ export function VisualPreview(props: VisualPreviewProps) {
       }
 
       if (canRender.current && !canRender.current(snapshot)) return;
+      if (!canRender.current) {
+        // Promote the current scene to foreground before dropping look-ahead demand for it.
+        const ready = shadersReady(snapshot);
+        trimLookahead(snapshot.scene?.sceneIndex ?? -1);
+        if (!ready) return;
+      }
       const playing = snapshot.clock.status === "playing";
       if (
         playing &&
@@ -440,7 +572,8 @@ export function VisualPreview(props: VisualPreviewProps) {
         // New scenes compile shaders and allocate GPU resources once; that
         // one-off cost must not be mistaken for a sustained stall.
         lastSceneId = sceneId;
-        runtime.quality.resetWindow();
+        gpuEstimate = 0;
+        runtime.quality.enterScene(performance.now());
       }
       wasPlaying = playing;
       lastPlaybackFrame = snapshot.clock.frame;
@@ -456,24 +589,29 @@ export function VisualPreview(props: VisualPreviewProps) {
         return;
       }
 
+      if (playing && gpuEstimate > 1000 / (snapshot.clock.fps * snapshot.clock.playbackRate)) {
+        const wait = lastSubmittedAt + gpuEstimate - performance.now();
+        if (wait > 1) {
+          if (pacingTimer === undefined) pacingTimer = window.setTimeout(() => {
+            pacingTimer = undefined;
+            render(runtime.getSnapshot());
+          }, wait);
+          return;
+        }
+      }
+
       try {
         const payload = buildRenderRequest(
           production,
           snapshot,
           compilation.resources,
+          runtime.quality.getQuality(),
         );
-
-        const quality = runtime.quality.getQuality();
-        function applyQuality(visual: CompiledVisual): CompiledVisual {
-          return {
-            ...visual,
-            context: { ...visual.context, quality },
-            children: visual.children.map(applyQuality),
-          };
-        }
-        payload.visuals = payload.visuals.map(applyQuality);
         payload.displayScale = displayScale.current;
+        payload.adaptive = !fixedQuality && runtime.quality.getMode() === "auto";
+        submittedScene = snapshot.scene;
         transport.submit(payload, snapshot.clock.frame);
+        lastSubmittedAt = performance.now();
 
         lastFrameKey = frameKey;
 
@@ -508,6 +646,7 @@ export function VisualPreview(props: VisualPreviewProps) {
       lastFrameKey = "";
 
       readyRef.current = true;
+      startup.assetsReadyMs = performance.now() - startupStarted;
 
       setStatus("Waiting for first rendered frame...");
       startTimeout("First visual frame timed out.", 30000);
@@ -582,11 +721,13 @@ export function VisualPreview(props: VisualPreviewProps) {
         if (sandboxStarted) return;
 
         sandboxStarted = true;
+        startup.sandboxReadyMs = performance.now() - startupStarted;
 
         sandboxWindow = iframeRef.current?.contentWindow ?? null;
 
         clearTimeoutTimer();
         if (studioSelection) send({ type: "wisnip:studio-selection", id: selection.current.id });
+        announceActivity.current?.();
         if (themeSurface) {
           syncTheme();
           window.addEventListener("resize", syncTheme);
@@ -623,6 +764,20 @@ export function VisualPreview(props: VisualPreviewProps) {
             message.renderTimeMs,
           );
           if (acknowledged && transport) {
+            const clock = runtime.clock.getSnapshot();
+            if (frame !== undefined)
+              runtime.performance.acknowledgeScene(frame, performance.now(), clock.status === "playing", !message.handover);
+            if (pausedForShaders && frame === clock.frame && !shaderRequest) {
+              pausedForShaders = false;
+              runtime.setVisualReady(true);
+            }
+            if (!firstFrameAcknowledged) {
+              firstFrame = frame;
+              startup.firstRenderedMs = performance.now() - startupStarted;
+            } else if (startup.firstAnimatedMs === null && frame !== undefined && frame !== firstFrame &&
+              clock.status === "playing") {
+              startup.firstAnimatedMs = performance.now() - startupStarted;
+            }
             if (frame !== undefined) frameCallback.current?.(frame);
             const metrics = transport.getMetrics();
             const replacedFrames = Math.max(
@@ -630,23 +785,54 @@ export function VisualPreview(props: VisualPreviewProps) {
               metrics.replacedFrames - lastReplacementCount,
             );
             lastReplacementCount = metrics.replacedFrames;
-            if (runtime.clock.getSnapshot().status === "playing") {
-              const clock = runtime.clock.getSnapshot();
-              if (!document.hidden && !suspended.current)
-                runtime.quality.observe(
+            // A frame sent before a pause, a hidden tab or an off-screen
+            // period was held by the browser (inactive iframes do not
+            // render), not by rendering cost: it is not a measurement.
+            const measurable = !document.hidden && !suspended.current &&
+              performance.now() - metrics.lastRoundTripMs >= measuringSince;
+            if (clock.status === "playing" && measurable) {
+              // About once a second, decide whether reducing quality could help:
+              // only when rendering itself (GPU or sandbox CPU) is the limit.
+              const assessedAt = performance.now();
+              if (assessedAt - lastAssessment > 1000) {
+                lastAssessment = assessedAt;
+                const f = runtime.performance.frames.snapshot();
+                const budget = 1000 / (clock.fps * clock.playbackRate);
+                const cheapCommit = f.samples >= 8 && f.meanRenderMs !== null && f.meanRenderMs < budget * 0.5;
+                const cheapGpu = f.gpuP50Ms != null && f.gpuP50Ms < budget * 0.5;
+                const slowHost = f.hostTickFps != null && f.hostTickFps < clock.fps * clock.playbackRate * .8;
+                const hostLimited = cheapCommit && slowHost && (cheapGpu || tier === "standard");
+                runtime.quality.holdReductions(hostLimited ? "host scheduling is below target" :
+                  cheapCommit && cheapGpu ? "measured rendering is within budget" : null);
+              }
+              runtime.quality.observe(
                   performance.now(),
                   metrics.lastRoundTripMs,
                   replacedFrames,
                   clock.fps,
                   clock.playbackRate,
                 );
+              if (typeof message.gpuTimeMs === "number" && Number.isFinite(message.gpuTimeMs) && message.gpuTimeMs > 0)
+                gpuEstimate = gpuEstimate ? gpuEstimate * 0.8 + Math.min(500, message.gpuTimeMs) * 0.2 : Math.min(500, message.gpuTimeMs);
               runtime.recordVisualFrame({
                 timestampMs: performance.now(),
                 renderTimeMs: Math.max(0, metrics.lastRenderTimeMs),
                 roundTripMs: Math.max(0, metrics.lastRoundTripMs),
                 replacedFrames,
+                ...(typeof message.gpuTimeMs === "number" && Number.isFinite(message.gpuTimeMs) ? { gpuTimeMs: Math.max(0, message.gpuTimeMs) } : {}),
+                ...(typeof message.drawCalls === "number" && Number.isFinite(message.drawCalls) ? { drawCalls: Math.max(0, Math.round(message.drawCalls)) } : {}),
+                ...(typeof message.presentDelayMs === "number" && Number.isFinite(message.presentDelayMs) ? { presentDelayMs: Math.max(0, message.presentDelayMs) } : {}),
               });
             }
+            // Look ahead once the visible scene has drawn, so its own context
+            // creation and first draw are not competing with driver compiles.
+            // Preparation continues while paused: a viewer who has not pressed
+            // Play yet is time the upcoming shaders can use.
+            const scene = submittedScene;
+            if (!canRender.current && scene && frame !== undefined &&
+              frame >= scene.startFrame && frame < scene.endFrame &&
+              !shaderRequest && !suspended.current && !document.hidden)
+              extendLookahead(scene, clock);
           }
 
           if (
@@ -670,6 +856,12 @@ export function VisualPreview(props: VisualPreviewProps) {
         return;
       }
 
+      if (message?.type === "wisnip:scene-presented") {
+        if (typeof message.waitedMs === "number" && Number.isFinite(message.waitedMs))
+          runtime.performance.presentScene(performance.now(), Math.max(0, message.waitedMs));
+        return;
+      }
+
       if (message?.type === "wisnip:error") {
         fail(new Error(message.message));
       }
@@ -677,7 +869,20 @@ export function VisualPreview(props: VisualPreviewProps) {
 
     window.addEventListener("message", handleMessage);
 
-    resumeRendering.current = () => render(runtime.getSnapshot());
+    announceActivity.current = () => {
+      if (sandboxWindow && !cancelled) send({ type: "wisnip:activity", active: !suspended.current });
+    };
+    suspendPreparation.current = () => {
+      trimLookahead(Number.MAX_SAFE_INTEGER);
+      if (!firstFrameAcknowledged && shaderRequest) render(runtime.getSnapshot());
+    };
+    resumeRendering.current = () => {
+      // The pause is not a rendering stall; measure afresh.
+      measuringSince = performance.now();
+      runtime.performance.frames.reset();
+      runtime.quality.resetWindow();
+      render(runtime.getSnapshot());
+    };
     const unsubscribe = runtime.subscribe(render);
     const unsubscribeQuality = runtime.quality.subscribe(() => {
       // Persist automatic decisions so the next production starts at the
@@ -685,8 +890,17 @@ export function VisualPreview(props: VisualPreviewProps) {
       if (!fixedQuality && runtime.quality.getMode() === "auto") rememberQuality(tier, runtime.quality.getQuality().level);
       render(runtime.getSnapshot());
     });
-    const resetQuality = () => { runtime.quality.resetWindow(); manageDeadline(); };
+    const resetQuality = () => {
+      if (document.hidden) suspendPreparation.current?.();
+      if (!document.hidden) { measuringSince = performance.now(); runtime.performance.frames.reset(); }
+      runtime.quality.resetWindow();
+      manageDeadline();
+    };
     document.addEventListener("visibilitychange", resetQuality);
+
+    // The opening scene's driver compilation is independent of sandbox
+    // start-up and asset preparation, so it starts now and overlaps them.
+    if (!canRender.current) shadersReady(runtime.getSnapshot());
 
     setDocument(createSandboxDocument(window.location.origin, inlineRuntime, publicInteractions, fitWidth, studioSelection, inheritTheme));
 
@@ -698,12 +912,15 @@ export function VisualPreview(props: VisualPreviewProps) {
       cancelled = true;
 
       clearTimeoutTimer();
+      window.clearTimeout(pacingTimer);
 
       controller.abort();
 
       assetLoader?.dispose();
 
       resumeRendering.current = null;
+      suspendPreparation.current = null;
+      announceActivity.current = null;
       unsubscribe();
       unsubscribeQuality();
       document.removeEventListener("visibilitychange", resetQuality);

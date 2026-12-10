@@ -1,11 +1,11 @@
 import { validatedMutationOrigin } from "../../lib/request-origin.server";
-import { ResourceRegistry, prepareResources } from "../../resources";
 import type { Route } from "./+types/studio-api";
 import { requireProductionStaff, requireStaffCapability } from "../../lib/admin.server";
 import { validateProduction } from "../../production/validation";
 import { validateResource } from "../../resources/validation";
 import { z } from "zod";
 import { listLibraryRevisions } from "../../resources/admin-library.server";
+import { autosaveProduction, publishProductionRevision, saveProduction, verifyProductionResources } from "../../production/service.server";
 export async function loader({ request, context }: Route.LoaderArgs) {
   const { headers, supabase, superAdmin } = await requireProductionStaff(request, context);
   const url = new URL(request.url);
@@ -45,6 +45,14 @@ export async function loader({ request, context }: Route.LoaderArgs) {
     }
   }
   const productionId = url.searchParams.get("id");
+  if (url.searchParams.has("autosave")) {
+    if (!z.uuid().safeParse(productionId).success) return Response.json({ error: "Invalid production." }, { headers, status: 400 });
+    const { data: row, error } = await supabase.from("studio_autosaves").select("document,base_version,updated_at")
+      .eq("production_id", productionId!).maybeSingle();
+    // Without the lifecycle migration there is simply nothing to restore.
+    if (error) return Response.json({ autosave: null }, { headers });
+    return Response.json({ autosave: row ? { production: row.document, baseVersion: Number(row.base_version), updatedAt: row.updated_at } : null }, { headers });
+  }
   const revision = url.searchParams.get("productionRevision");
   if (revision) {
     if (!z.uuid().safeParse(productionId).success || !z.uuid().safeParse(revision).success)
@@ -74,55 +82,55 @@ export async function action({ request }: Route.ActionArgs) {
       requireStaffCapability(session, "publish");
       const id = z.uuid().parse(body.id);
       const revision = z.uuid().parse(body.revision);
-      const { data, error } = await supabase.from("productions")
-        .update({ published_revision_id: revision }).eq("id", id).is("archived_at", null)
-        .select("published_revision_id").maybeSingle();
-      return data && !error ? Response.json({ publishedRevision: data.published_revision_id }, { headers }) :
-        Response.json({ error: "Choose a saved revision of an active production." }, { headers, status: 409 });
+      try {
+        return Response.json({ publishedRevision: await publishProductionRevision(supabase, id, revision) }, { headers });
+      } catch (error) {
+        return Response.json({ error: error instanceof Error ? error.message : String(error) }, { headers, status: 409 });
+      }
     }
     requireStaffCapability(session, "edit");
+    if (body.intent === "autosave") {
+      const result = validateProduction(body.production);
+      if (!result.success || !Number.isSafeInteger(body.baseVersion) || body.baseVersion < 1)
+        return Response.json({ error: "Invalid autosave request" }, { headers, status: 400 });
+      try {
+        return Response.json(await autosaveProduction(supabase, result.production, body.baseVersion), { headers });
+      } catch (error) {
+        return Response.json({ error: error instanceof Error ? error.message : String(error) }, { headers, status: 409 });
+      }
+    }
+    if (body.intent === "discard-autosave") {
+      const id = z.uuid().parse(body.id);
+      await supabase.from("studio_autosaves").delete().eq("production_id", id).eq("user_id", session.user.id);
+      return Response.json({ ok: true }, { headers });
+    }
     const result = validateProduction(body.production);
     if (
       !result.success ||
       !Number.isSafeInteger(body.expected) ||
       body.expected < 0 ||
-      (body.label !== null && typeof body.label !== "string")
+      (body.label !== null && typeof body.label !== "string") ||
+      (body.description !== undefined && typeof body.description !== "string") ||
+      (body.kind !== undefined && body.kind !== "named" && body.kind !== "checkpoint")
     )
       return Response.json(
         { error: "Invalid save request" },
         { headers, status: 400 },
       );
-    const registry = new ResourceRegistry(async ({ resourceId, revisionId }) => {
-      const { data, error } = await supabase.from("resource_revisions").select("document")
-        .eq("resource_id", resourceId).eq("id", revisionId).maybeSingle();
-      if (error || !data) throw new Error(`Missing resource ${resourceId}, revision ${revisionId}.`);
-      return data.document;
-    });
     try {
-      await prepareResources(result.production, registry, { signal: request.signal });
-      for (const scene of result.production.scenes) {
-        if (!scene.prerender) continue;
-        const resource = await registry.get(scene.prerender);
-        if (resource.source.type !== "asset" || resource.source.mimeType !== "video/mp4" ||
-            resource.metadata.sceneFingerprint !== scene.prerender.fingerprint)
-          throw new Error(`Invalid prerender asset for "${scene.name}".`);
-      }
+      await verifyProductionResources(supabase, result.production, request.signal);
     } catch (error) {
       return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 422, headers });
-    } finally {
-      registry.dispose();
     }
-    const { data: version, error } = await supabase.rpc("studio_save", {
-      p_document: result.production,
-      p_expected: body.expected,
-      p_label: body.label,
-    });
-    if (error) return Response.json({ error: error.message }, { headers, status: 409 });
-    const saved = body.label === null ? null : await supabase.from("production_revisions").select("id")
-      .eq("production_id", result.production.id).eq("version", version).maybeSingle();
-    return Response.json({ version, revision: saved?.data?.id ?? null }, {
-      headers,
-    });
+    try {
+      const saved = await saveProduction(supabase, result.production, body.expected,
+        body.label === null ? undefined : { label: body.label.slice(0, 200), kind: body.kind ?? "named", description: body.description ?? "" });
+      if (saved.revision && !saved.deduplicated)
+        void supabase.from("studio_autosaves").delete().eq("production_id", result.production.id).eq("user_id", session.user.id).then(() => {});
+      return Response.json(saved, { headers });
+    } catch (error) {
+      return Response.json({ error: error instanceof Error ? error.message : String(error) }, { headers, status: 409 });
+    }
   } catch (error) {
     if (error instanceof Response) throw error;
     return Response.json(

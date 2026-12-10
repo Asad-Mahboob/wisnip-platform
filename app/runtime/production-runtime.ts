@@ -176,6 +176,11 @@ export class ProductionRuntime {
   private preparation: Promise<void> | null = null;
 
   private playbackRequest = 0;
+  // Playback was requested (or was running) when scene or audio buffering
+  // held the clock: it resumes as soon as buffering ends, unless paused
+  // meanwhile. Hosts need not observe the (possibly instantaneous) buffering
+  // transition to restart playback.
+  private resumeAfterBuffering = false;
 
   private disposed = false;
   private readonly requireVisual: boolean;
@@ -226,6 +231,7 @@ export class ProductionRuntime {
     }
 
     this.unsubscribeClock = this.clock.subscribe((clock) => {
+      if (clock.status === "playing" && typeof performance !== "undefined") this.performance.frames.tick(performance.now());
       this.emit(clock);
     });
   }
@@ -555,7 +561,24 @@ export class ProductionRuntime {
 
   setSceneBuffering(buffering: boolean): void {
     this.sceneBuffering = buffering;
-    if (buffering) this.pause();
+    if (buffering) this.holdForBuffering();
+    else this.resumeBuffered();
+  }
+
+  /** Pauses for buffering, remembering whether playback should resume. */
+  holdForBuffering(): void {
+    this.assertAvailable();
+    const resume = this.resumeAfterBuffering || this.clock.getSnapshot().status === "playing";
+    this.pause();
+    this.resumeAfterBuffering = resume;
+  }
+
+  /** Resumes playback held by buffering once nothing is buffering. */
+  resumeBuffered(): void {
+    if (this.disposed || !this.resumeAfterBuffering || this.sceneBuffering || this.audioRuntime?.isBuffering()) return;
+    if (this.lifecycle.status !== "ready" || this.clock.getSnapshot().status === "ended") return;
+    this.resumeAfterBuffering = false;
+    this.clock.play();
   }
 
   getSnapshot(): RuntimeSnapshot {
@@ -575,6 +598,9 @@ export class ProductionRuntime {
   private emit(clock: ClockSnapshot): void {
     const version = ++this.snapshotVersion;
     const snapshot = this.resolveSnapshot(clock);
+    const scene = snapshot.scene;
+    if (this.requireVisual && clock.status === "playing" && scene)
+      this.performance.enterScene(scene.scene.id, scene.scene.name, scene.startFrame, scene.endFrame);
 
     for (const listener of [...this.listeners]) {
       if (version !== this.snapshotVersion) break;
@@ -697,6 +723,7 @@ export class ProductionRuntime {
       }
 
       if (!this.sceneBuffering && !this.audioRuntime?.isBuffering()) this.clock.play();
+      else this.resumeAfterBuffering = true;
     } catch (error) {
       if (!this.disposed && request === this.playbackRequest) {
         this.handleError(error);
@@ -708,6 +735,8 @@ export class ProductionRuntime {
 
   pause(): void {
     this.assertAvailable();
+
+    this.resumeAfterBuffering = false;
 
     this.playbackRequest++;
 

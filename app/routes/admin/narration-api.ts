@@ -8,6 +8,7 @@ import type { Resource } from "../../resources";
 import { narrationKey, narrationResourceId, narrationSettingsSchema } from "../../runtime/audio/narration/prepared";
 import { isVoiceCompatible } from "../../runtime/audio/narration/voices";
 import { MEDIA_BUCKET, readBoundedUpload } from "../../resources/media.server";
+import { saveResource } from "../../resources/service.server";
 
 type Supabase = Awaited<ReturnType<typeof requireAdmin>>["supabase"];
 
@@ -67,13 +68,15 @@ export async function action({ request }: Route.ActionArgs) {
     });
     resource.id = narrationResourceId(key);
     resource.metadata = { assetScope: "production", narrationKey: key, duration };
-    const saved = await supabase.rpc("studio_save_resource", { p_document: resource, p_new: !existing });
-    if (saved.error) {
+    try {
+      const saved = await saveResource(supabase, resource, !existing);
+      // Identical regenerated narration reuses the stored revision instead of duplicating it.
+      return Response.json({ resource: saved.deduplicated ? { ...resource, revisionId: saved.revisionId } : resource }, { headers });
+    } catch {
       const recovered = await lookup(supabase, key);
       if (recovered && !existing) return Response.json({ resource: recovered }, { headers });
       throw new Error("The encoded asset could not be associated with a narration revision.");
     }
-    return Response.json({ resource }, { headers });
   } catch (error) {
     return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 400, headers });
   }

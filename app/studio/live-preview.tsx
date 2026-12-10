@@ -18,8 +18,7 @@ import { subtitleStyle } from "./subtitle-designer";
 import { PerformanceInspector } from "../components/admin/performance-inspector";
 import { AdminPlaceholder } from "../components/admin/admin-loading";
 import { AudioBufferCache } from "../runtime/audio/buffer-cache";
-import { compileVisual } from "../runtime/visual/compiler";
-import "../runtime/visual/typescript-transpiler";
+import { compileVisual, hasVisualTranspiler } from "../runtime/visual/compiler";
 import type { EditionStyle, ProductionPresentation } from "../public/theme";
 import "../public/platform.css";
 const button =
@@ -204,6 +203,7 @@ export const LivePreview = memo(function LivePreview({
     }
     let timer: number;
     function warm() {
+      if (!hasVisualTranspiler()) return;
       const candidate = candidates.shift();
       if (!candidate) return;
       compileVisual(candidate);
@@ -212,6 +212,13 @@ export const LivePreview = memo(function LivePreview({
     timer = window.setTimeout(warm, 500);
     return () => window.clearTimeout(timer);
   }, [production, selected, visible]);
+  useEffect(() => {
+    if (!runtime || !visible || life?.status !== "ready" || !wantsPlayback.current) return;
+    if (runtime.clock.getSnapshot().status === "paused")
+      void runtime.play({ silent: true }).catch(error => {
+        if (active.current === runtime) setError(String(error));
+      });
+  }, [runtime, visible, life?.status]);
   function publishResources(r: ProductionRuntime) {
     const resources = r.getPreparedResources();
     if (active.current === r && resources) {
@@ -243,8 +250,7 @@ export const LivePreview = memo(function LivePreview({
           },
         });
       }
-      await r.prepare();
-      publishResources(r);
+      await r.prepare(() => publishResources(r));
     } catch (e) {
       if (active.current === r) setError(String(e));
     } finally {
@@ -450,12 +456,12 @@ export const LivePreview = memo(function LivePreview({
             {error || life?.error}
           </div>
         )}
-        {inspector && runtime && (
-          <div className="max-h-64 overflow-auto">
-            <PerformanceInspector runtime={runtime} />
-          </div>
-        )}
       </div>
+      {inspector && runtime && (
+        <div className="max-h-[40%] shrink-0 overflow-auto p-2">
+          <PerformanceInspector runtime={runtime} />
+        </div>
+      )}
     </div>
   );
 });

@@ -13,6 +13,7 @@ import { fetchLibraryRevision, loadLibrary, type LibraryRevision } from "../../s
 import { listLibraryRevisions } from "../../resources/admin-library.server";
 import { AdminPlaceholder } from "../../components/admin/admin-loading";
 import type { Route } from "./+types/resources";
+import { saveResource } from "../../resources/service.server";
 import { requireAdmin } from "../../lib/admin.server";
 import { createResource, createResourceRevision } from "../../resources/create";
 import { parseResource, validateResource } from "../../resources/validation";
@@ -88,12 +89,10 @@ export async function action({ request }: Route.ActionArgs) {
       try { await registry.resolve({ resourceId: r.id, revisionId: r.revisionId }); }
       finally { registry.dispose(); }
     }
-    const { error } = await supabase.rpc("studio_save_resource", {
-      p_document: r,
-      p_new: intent === "create",
-    });
-    if (error) throw new Error(error.message);
-    return data({ saved: r, error: null }, { headers });
+    const stored = await saveResource(supabase, r, intent === "create");
+    // An unchanged resource keeps its latest revision rather than duplicating it.
+    return data({ saved: stored.deduplicated ? { ...r, revisionId: stored.revisionId, createdAt: original.createdAt } : r,
+      error: null, unchanged: stored.deduplicated }, { headers });
   } catch (e) {
     return data(
       { saved: null, error: e instanceof Error ? e.message : String(e) },

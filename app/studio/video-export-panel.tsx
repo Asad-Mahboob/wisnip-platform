@@ -2,10 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import type { Production, ScenePrerender } from "../production";
 import { exportRange } from "./subtitle-export";
 import type { ExportOptions } from "../export/settings";
+import { ImageExport } from "./image-export-panel";
 
 const api = "/admin/export-api";
 const field = "rounded border border-border bg-page px-2 py-1";
-type Job = { association?: { sceneId: string; fingerprint: string }; ready?: boolean; cancelled?: boolean; error?: string; startedAt: number; phase: string; rendered: number; total: number };
+type Job = { metrics?: { averageFrameMs?: number; averageCaptureMs?: number; encodeMs?: number }; association?: { sceneId: string; fingerprint: string }; ready?: boolean; cancelled?: boolean; error?: string; startedAt: number; phase: string; rendered: number; total: number };
 
 async function exportRequest<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, init);
@@ -131,7 +132,8 @@ export function VideoExport({ production, sceneId, locked, onAssociate }: {
     {job && !job.ready && !job.cancelled && !job.error && <div className="flex items-center gap-2">
       <progress max={job.total} value={job.rendered} />
       <span>{job.phase} · {job.rendered}/{job.total} frames · {Math.round(elapsed)}s elapsed
-        {remaining !== null ? ` · about ${remaining}s remaining` : ""}</span>
+        {remaining !== null ? ` · about ${remaining}s remaining` : ""}
+        {job.metrics?.averageFrameMs ? ` · ${job.metrics.averageFrameMs} ms/frame (capture ${job.metrics.averageCaptureMs ?? 0} ms)` : ""}</span>
     </div>}
     {working && jobId && <button type="button" className={field} onClick={async () => {
       try { await exportRequest(`${api}?job=${jobId}`, { method: "DELETE" }); }
@@ -148,9 +150,26 @@ export function VideoExport({ production, sceneId, locked, onAssociate }: {
           setAttached(true);
         } catch (error) { setError(String(error)); }
         finally { setAttaching(false); }
-      }}>{attaching ? "Uploading prerender�" : "Attach as scene prerender"}</button>}
+      }}>{attaching ? "Uploading prerender…" : "Attach as scene prerender"}</button>}
     {attached && <p>Prerender attached. Select its playback mode in the scene toolbar and save the production.</p>}
     {job?.cancelled && <p>Export cancelled.</p>}
     {(error || job?.error) && <p role="alert" className="text-red-500">{error || job?.error}</p>}
   </form>;
+}
+
+/** Unified export: video (MP4) and still images share one worker, progress, cancellation and download path. */
+export function ExportPanel(props: Parameters<typeof VideoExport>[0]) {
+  // A single-frame production is a still image: it exports as an image, not a video.
+  const still = props.production.scenes.reduce((sum, scene) => sum + scene.durationInFrames, 0) <= 1;
+  const [tab, setTab] = useState<"video" | "images">(still ? "images" : "video");
+  return <div className="border-b border-border">
+    <div role="tablist" aria-label="Export type" className="flex gap-1 px-3 pt-2 text-xs">
+      {(["video", "images"] as const).map((value) => <button key={value} role="tab" aria-selected={tab === value} type="button"
+        className={"rounded-t border border-b-0 border-border px-3 py-1 " + (tab === value ? "bg-page font-medium" : "bg-surface text-muted")}
+        onClick={() => setTab(value)}>{value === "video" ? "Video (MP4)" : "Images"}</button>)}
+    </div>
+    <div hidden={tab !== "video"}><VideoExport {...props} locked={props.locked || tab !== "video"} /></div>
+    {still && tab === "images" && <p className="px-3 pt-2 text-xs text-muted">This production is a single frame: export it as PNG (with transparency if needed), JPEG, WebP or SVG.</p>}
+    <div hidden={tab !== "images"}><ImageExport production={props.production} sceneId={props.sceneId} locked={props.locked || tab !== "images"} /></div>
+  </div>;
 }

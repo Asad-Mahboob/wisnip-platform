@@ -1,6 +1,6 @@
 import { Skeleton } from "../../public/skeleton";
 import { emptyHints, type DiscoveryHints } from "../../public/flow-history.browser";
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigation } from "react-router";
 import { Compass } from "lucide-react";
 import type { Route } from "./+types/flow";
@@ -106,9 +106,12 @@ function Feed({ loaderData }: Route.ComponentProps) {
       request.current = null;
     };
   }, []);
-  const subjects = taxonomy.filter(record => record.kind === "subject");
-  const topics = taxonomy.filter(record => record.kind === "topic");
-  const selectedSubject = filter.subject ?? (filter.topic ? subjectFor(topics.find(topic => topic.id === filter.topic)) : null);
+  const { subjects, topics, taxonomyById } = useMemo(() => ({
+    subjects: taxonomy.filter(record => record.kind === "subject"),
+    topics: taxonomy.filter(record => record.kind === "topic"),
+    taxonomyById: new Map(taxonomy.map(record => [record.id, record])),
+  }), [taxonomy]);
+  const selectedSubject = filter.subject ?? (filter.topic ? subjectFor(taxonomyById.get(filter.topic)) : null);
 
   useEffect(() => {
     const query = matchMedia("(min-width: 760px)");
@@ -142,8 +145,13 @@ function Feed({ loaderData }: Route.ComponentProps) {
     const visible = new Map<string, IntersectionObserverEntry>();
     const observer = new IntersectionObserver(changes => {
       changes.forEach(change => visible.set((change.target as HTMLElement).dataset.flowPlayer!, change));
-      const best = [...visible].filter(([, entry]) => entry.intersectionRatio >= .51)
-        .sort(([, a], [, b]) => b.intersectionRatio - a.intersectionRatio)[0]?.[0];
+      let best: string | undefined;
+      let ratio = 0;
+      for (const [id, entry] of visible) {
+        if (entry.intersectionRatio < .51 || entry.intersectionRatio <= ratio) continue;
+        best = id;
+        ratio = entry.intersectionRatio;
+      }
       setActive(best);
       if (best) setLastFocused(best);
     }, { rootMargin: desktop ? "-64px 0px 0px" : "-64px 0px -64px", threshold: [0, .35, .51, .65, .8, 1] });
@@ -307,8 +315,8 @@ function Feed({ loaderData }: Route.ComponentProps) {
               topic: topicId,
               exploration: associatedExploration,
             } = entry.metadata;
-            const subject = subjects.find((record) => record.id === subjectId);
-            const topic = topics.find((record) => record.id === topicId);
+            const subject = subjectId ? taxonomyById.get(subjectId) : undefined;
+            const topic = topicId ? taxonomyById.get(topicId) : undefined;
             const identity = (
               <>
                 <SubjectAvatar subject={subject} />

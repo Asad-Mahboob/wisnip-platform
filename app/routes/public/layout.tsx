@@ -44,6 +44,7 @@ import {
 import type { Route } from "./+types/layout";
 import { publicRequest } from "../../public/data.server";
 import { activeEdition } from "../../public/library-theme.server";
+import { platformStatus } from "../../public/maintenance.server";
 import { editionStyle } from "../../public/theme";
 import type { Publication } from "../../catalogue/published.server";
 import "@fontsource-variable/inter";
@@ -86,6 +87,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
       preferences: null,
       previewTheme: undefined,
       preview: false,
+      maintenance: null,
     };
   const params = new URL(request.url).searchParams;
   const preview = params.get("editionPreview");
@@ -95,7 +97,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
       : preview
         ? "light"
         : undefined;
-  const [edition, viewer] = await Promise.all([
+  const [edition, viewer, status] = await Promise.all([
     preview
       ? editionPreview(request, preview)
       : activeEdition(session.supabase),
@@ -109,6 +111,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
             .maybeSingle()
         : null,
     })),
+    platformStatus(session.supabase),
   ]);
   const { user, profile } = viewer;
   if (!user && !session.headers.has("Set-Cookie")) session.headers.set("X-Wisnip-Viewer", "anonymous");
@@ -124,6 +127,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
           }
         : null,
       preferences: profile?.data?.settings ?? null,
+      maintenance: status.maintenance ? status : null,
     },
     { headers: session.headers },
   );
@@ -635,7 +639,12 @@ export default function PlatformLayout({ loaderData }: Route.ComponentProps) {
         <SiteHeader user={user} onNavigate={showNavigationIntent} openOverlay={setOverlay} />
         <main id="main" aria-busy={!!destination}>
           <div hidden={!!destination}>
-            <Outlet />
+            {loaderData.maintenance && location.pathname !== "/sign-in"
+              ? <section className="wp-maintenance" role="status" style={{ maxWidth: "36rem", margin: "15vh auto", padding: "0 1.5rem", textAlign: "center" }}>
+                <h1 style={{ fontSize: "1.75rem", fontWeight: 600 }}>We'll be right back</h1>
+                <p style={{ marginTop: "0.75rem", opacity: 0.75 }}>{loaderData.maintenance.message || "Wisnip is undergoing scheduled maintenance. Please check back soon."}</p>
+              </section>
+              : <Outlet />}
           </div>
           {destination && (
             <PublicPageSkeleton

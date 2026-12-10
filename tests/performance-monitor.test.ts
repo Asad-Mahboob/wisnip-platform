@@ -14,4 +14,16 @@ describe('Performance foundation', () => {
   it('computes cache hit rate', () => { const m = new PerformanceMonitor(); m.resources.record({cachedResources:2,pendingRequests:0,cacheHits:3,cacheMisses:1}); expect(m.snapshot().resources?.cacheHitRate).toBe(.75); });
   it('resets observations', () => { const m = new PerformanceMonitor(); m.frames.record(sample(0)); m.reset(); expect(m.snapshot().frames.samples).toBe(0); });
   it('creates serializable versioned reports', () => { const m = new PerformanceMonitor(); expect(JSON.parse(JSON.stringify(createPerformanceReport(m,'test'))).version).toBe(1); });
+  it('includes the entry wait and counts only acknowledgements during playback', () => {
+    const monitor = new PerformanceMonitor();
+    monitor.enterScene('second', 'Second', 30, 100, 100);
+    monitor.acknowledgeScene(29, 150, true);
+    monitor.acknowledgeScene(30, 650, false);
+    monitor.acknowledgeScene(31, 700, true);
+    monitor.acknowledgeScene(32, 1200, true);
+    monitor.acknowledgeScene(33, 3000, true);
+    const [entry] = monitor.snapshot().sceneEntries;
+    expect(entry.firstAckMs).toBe(550);
+    expect(entry.windows.map(window => window.acknowledgedFrames)).toEqual([0, 1, 2, 3]);
+  });
 });

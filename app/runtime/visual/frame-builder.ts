@@ -11,6 +11,7 @@ import type {
 } from "./types";
 
 import type { CompiledVisualResources } from "./resource-compiler";
+import { detailScale, type VisualQuality } from "../performance/quality-controller";
 
 function buildContext(
   production: Production,
@@ -22,6 +23,7 @@ function buildContext(
   durationInFrames: number,
 
   properties: VisualContext["properties"],
+  quality?: VisualQuality,
 ): VisualContext {
   const {
     width,
@@ -51,6 +53,7 @@ function buildContext(
     playing: snapshot.clock.status === "playing",
 
     properties,
+    ...(quality && { quality }),
   };
 }
 
@@ -62,6 +65,7 @@ function resolveVisual(
   active: ActiveVisual,
 
   resources?: CompiledVisualResources,
+  quality?: VisualQuality,
 ): CompiledVisual {
   const { element } = active;
 
@@ -81,6 +85,7 @@ function resolveVisual(
     element.durationInFrames,
 
     element.properties,
+    quality,
   );
 
   if (element.resourceRefId) {
@@ -122,18 +127,24 @@ function resolveVisual(
 
     context,
 
-    children: active.children.map((child) =>
-      resolveVisual(
-        production,
-
-        snapshot,
-
-        child,
-
-        resources,
-      ),
-    ),
+    children: resolveVisuals(production, snapshot, active.children, resources, quality),
   };
+}
+
+function resolveVisuals(
+  production: Production,
+  snapshot: RuntimeSnapshot,
+  activeVisuals: readonly ActiveVisual[],
+  resources?: CompiledVisualResources,
+  quality?: VisualQuality,
+): CompiledVisual[] {
+  const visuals: CompiledVisual[] = [];
+  for (const active of activeVisuals) {
+    if (detailScale(quality, active.element.properties?.importance) > 0) {
+      visuals.push(resolveVisual(production, snapshot, active, resources, quality));
+    }
+  }
+  return visuals;
 }
 
 export function buildRenderRequest(
@@ -142,22 +153,13 @@ export function buildRenderRequest(
   snapshot: RuntimeSnapshot,
 
   resources?: CompiledVisualResources,
+  quality?: VisualQuality,
 ): VisualRenderRequest {
-  let visuals = snapshot.visuals.map((active) =>
-    resolveVisual(
-      production,
-
-      snapshot,
-
-      active,
-
-      resources,
-    ),
-  );
-
   const scene = snapshot.scene;
+  const sceneVisible = !scene?.scene.code || detailScale(quality, scene.scene.properties?.importance) > 0;
+  let visuals = sceneVisible ? resolveVisuals(production, snapshot, snapshot.visuals, resources, quality) : [];
 
-  if (scene?.scene.code) {
+  if (sceneVisible && scene?.scene.code) {
     const compiled = compileVisual(scene.scene.code);
 
     if (!compiled.success) {
@@ -180,6 +182,7 @@ export function buildRenderRequest(
           scene.scene.durationInFrames,
 
           scene.scene.properties,
+          quality,
         ),
 
         children: visuals,
@@ -197,5 +200,7 @@ export function buildRenderRequest(
     modules: resources?.modules,
 
     imports: resources?.imports,
+
+    scene: scene?.scene.id,
   };
 }

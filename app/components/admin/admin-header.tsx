@@ -6,6 +6,7 @@ import {
   ChevronDown,
   LogOut,
   ShieldCheck,
+  Sparkles,
 } from "lucide-react";
 
 import { ThemeSwitch } from "../theme-switch";
@@ -17,6 +18,8 @@ type AdminHeaderProps = {
   role: string;
   onToggleSidebar: () => void;
   onOpenMobileSidebar: () => void;
+  aiOpen?: boolean;
+  onToggleAi?: () => void;
 };
 
 export function AdminHeader({
@@ -26,6 +29,8 @@ export function AdminHeader({
   role,
   onToggleSidebar,
   onOpenMobileSidebar,
+  aiOpen,
+  onToggleAi,
 }: AdminHeaderProps) {
   const [accountOpen, setAccountOpen] = useState(false);
 
@@ -107,6 +112,9 @@ export function AdminHeader({
 
       {/* Right section */}
       <div className="flex shrink-0 items-center gap-3">
+        {onToggleAi && <button type="button" onClick={onToggleAi} aria-pressed={!!aiOpen} aria-label={aiOpen ? "Close AI assistant" : "Open AI assistant"}
+          title="AI assistant (Ctrl+I)" className={`flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm font-medium ${aiOpen ? "bg-accent/15 text-text" : "text-muted hover:bg-soft hover:text-text"}`}>
+          <Sparkles size={17} strokeWidth={1.8} /><span className="hidden lg:inline">Assistant</span></button>}
         <ThemeSwitch />
 
         <div className="h-6 w-px bg-border" />

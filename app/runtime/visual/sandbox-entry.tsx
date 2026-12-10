@@ -8,8 +8,10 @@ import * as JSXRuntime from "react/jsx-runtime";
 import * as JSXDevRuntime from "react/jsx-dev-runtime";
 
 import { createRoot } from "react-dom/client";
+import { flushSync } from "react-dom";
 
 import * as THREE from "three";
+import { resolutionScale, scaledResolution } from "./resolution";
 
 import {
   registerModels,
@@ -48,10 +50,164 @@ type GovernedEntry = { renderer: THREE.WebGLRenderer; apply: () => void; detache
 const governedRenderers = new Set<GovernedEntry>();
 const disposedRenderers = new WeakSet<THREE.WebGLRenderer>();
 
+/** Opt-in drawing-buffer scale for authored canvases, in steps of 1/20 to avoid reallocation churn. */
+function assignResolution(visuals: RegisteredVisual[], resolution: NonNullable<VisualContext["resolution"]>): void {
+  for (const visual of visuals) {
+    visual.context.resolution = resolution;
+    assignResolution(visual.children, resolution);
+  }
+}
+
 function computeGovernorFactor(): number {
   const display = Math.min(1, Math.max(0.25, displayScale * (window.devicePixelRatio || 1)));
   const scale = governorQuality?.renderScale ?? 1;
   return Math.round(Math.min(2, Math.max(0.35, scale * display)) * 100) / 100;
+}
+
+// ---------------------------------------------------------------------------
+// WebGL context instrumentation (every context an authored module creates,
+// including raw contexts that bypass three.js):
+// - contexts whose canvas was on screen and then stayed detached are released,
+//   so long sessions cannot exhaust the browser's live-context limit;
+// - draw calls are counted per frame;
+// - GPU execution time is measured with timer queries where supported.
+// Rendering itself is untouched.
+// ---------------------------------------------------------------------------
+type TimerExtension = { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number; QUERY_RESULT_EXT?: number; QUERY_RESULT_AVAILABLE_EXT?: number;
+  createQueryEXT?: () => WebGLQuery; beginQueryEXT?: (target: number, query: WebGLQuery) => void; endQueryEXT?: (target: number) => void;
+  getQueryObjectEXT?: (query: WebGLQuery, pname: number) => unknown; deleteQueryEXT?: (query: WebGLQuery) => void };
+type TrackedContext = { canvas: HTMLCanvasElement; gl: WebGLRenderingContext; webgl2: boolean; connected: boolean; detachedAt: number | null;
+  timer: TimerExtension | null; active: WebGLQuery | null; pending: WebGLQuery[]; draws: number; totalDraws: number };
+const trackedContexts = new Set<TrackedContext>();
+const trackedByContext = new WeakMap<object, TrackedContext>();
+let lastGpuTimeMs: number | undefined;
+let gpuTimingFrame = 0;
+
+function trackContext(canvas: HTMLCanvasElement, gl: WebGLRenderingContext, webgl2: boolean) {
+  const entry: TrackedContext = { canvas, gl, webgl2, connected: canvas.isConnected, detachedAt: null, timer: null, active: null, pending: [], draws: 0, totalDraws: 0 };
+  try {
+    entry.timer = gl.getExtension(webgl2 ? "EXT_disjoint_timer_query_webgl2" : "EXT_disjoint_timer_query") as TimerExtension | null;
+  } catch { entry.timer = null; }
+  const target = gl as unknown as Record<string, unknown>;
+  for (const name of ["drawArrays", "drawElements", "drawArraysInstanced", "drawElementsInstanced", "drawRangeElements"]) {
+    const original = target[name];
+    if (typeof original !== "function") continue;
+    target[name] = function (this: unknown, ...args: unknown[]) { entry.draws++; entry.totalDraws++; return (original as (...a: unknown[]) => unknown).apply(this, args); };
+  }
+  trackedContexts.add(entry);
+  trackedByContext.set(gl, entry);
+  canvas.addEventListener("webglcontextlost", () => { entry.active = null; entry.pending = []; }, { once: false });
+}
+
+// ---------------------------------------------------------------------------
+// Dormancy. While the host suspends this preview (an inactive Flow card, an
+// off-screen or hidden player), animation-frame callbacks requested by
+// authored code are deferred, so self-driven loops (three.js animation loops,
+// particle systems) stop rendering instead of competing with the active
+// production. They resume with the next frame when the preview is active
+// again. The sandbox's own scheduling uses the native functions.
+// ---------------------------------------------------------------------------
+const hostFrame = window.requestAnimationFrame.bind(window);
+const cancelHostFrame = window.cancelAnimationFrame.bind(window);
+let dormant = false;
+const deferredFrames = new Map<number, FrameRequestCallback>();
+let nextDeferredFrame = -1;
+window.requestAnimationFrame = (callback: FrameRequestCallback) => {
+  if (!dormant) return hostFrame(callback);
+  const id = nextDeferredFrame--;
+  deferredFrames.set(id, callback);
+  return id;
+};
+window.cancelAnimationFrame = (id: number) => {
+  if (id < 0) deferredFrames.delete(id);
+  else cancelHostFrame(id);
+};
+function setDormant(value: boolean) {
+  if (value === dormant) return;
+  dormant = value;
+  if (dormant) return;
+  const callbacks = [...deferredFrames.values()];
+  deferredFrames.clear();
+  for (const callback of callbacks) hostFrame(callback);
+}
+
+const nativeGetContext = HTMLCanvasElement.prototype.getContext;
+HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, type: string, options?: unknown) {
+  const context = (nativeGetContext as (this: HTMLCanvasElement, type: string, options?: unknown) => unknown).call(this, type, options);
+  if (context && (type === "webgl" || type === "webgl2" || type === "experimental-webgl") && !trackedByContext.has(context as object))
+    trackContext(this, context as WebGLRenderingContext, type === "webgl2");
+  return context;
+} as typeof HTMLCanvasElement.prototype.getContext;
+
+function queryApi(entry: TrackedContext) {
+  const gl = entry.gl as unknown as WebGL2RenderingContext, ext = entry.timer!;
+  return entry.webgl2
+    ? { create: () => gl.createQuery(), begin: (q: WebGLQuery) => gl.beginQuery(ext.TIME_ELAPSED_EXT, q), end: () => gl.endQuery(ext.TIME_ELAPSED_EXT),
+        available: (q: WebGLQuery) => !!gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE), result: (q: WebGLQuery) => Number(gl.getQueryParameter(q, gl.QUERY_RESULT)),
+        remove: (q: WebGLQuery) => gl.deleteQuery(q) }
+    : { create: () => ext.createQueryEXT!(), begin: (q: WebGLQuery) => ext.beginQueryEXT!(ext.TIME_ELAPSED_EXT, q), end: () => ext.endQueryEXT!(ext.TIME_ELAPSED_EXT),
+        available: (q: WebGLQuery) => !!ext.getQueryObjectEXT!(q, ext.QUERY_RESULT_AVAILABLE_EXT!), result: (q: WebGLQuery) => Number(ext.getQueryObjectEXT!(q, ext.QUERY_RESULT_EXT!)),
+        remove: (q: WebGLQuery) => ext.deleteQueryEXT!(q) };
+}
+
+/** Starts a GPU timing window on every live context and collects finished ones. */
+function beginFrameMeasurement() {
+  const sampleGpu = gpuTimingFrame++ % 4 === 0;
+  let total = 0, measured = false;
+  for (const entry of trackedContexts) {
+    entry.draws = 0;
+    if (!sampleGpu || !entry.timer || !entry.canvas.isConnected || entry.gl.isContextLost()) continue;
+    try {
+      const api = queryApi(entry);
+      if (entry.pending.length && api.available(entry.pending[0])) {
+        const disjoint = !!entry.gl.getParameter(entry.timer.GPU_DISJOINT_EXT);
+        if (disjoint) {
+          for (const query of entry.pending) api.remove(query);
+          entry.pending.length = 0;
+        } else {
+          const query = entry.pending.shift()!;
+          total += api.result(query) / 1e6;
+          measured = true;
+          api.remove(query);
+        }
+      }
+      if (!entry.active && entry.pending.length < 4) {
+        const query = api.create();
+        if (query) {
+          api.begin(query);
+          entry.active = query;
+        }
+      }
+    } catch { entry.timer = null; }
+  }
+  if (measured) lastGpuTimeMs = total;
+}
+
+function endFrameMeasurement(): { gpuTimeMs?: number; drawCalls: number } {
+  let drawCalls = 0;
+  for (const entry of trackedContexts) {
+    drawCalls += entry.draws;
+    if (!entry.active || !entry.timer) continue;
+    try { queryApi(entry).end(); entry.pending.push(entry.active); } catch { entry.timer = null; }
+    entry.active = null;
+  }
+  const gpuTimeMs = lastGpuTimeMs;
+  lastGpuTimeMs = undefined;
+  return { gpuTimeMs, drawCalls };
+}
+
+/** Releases contexts whose canvas left the page (an unmounted scene) a few seconds ago. */
+function releaseDetachedContexts(now: number) {
+  for (const entry of trackedContexts) {
+    if (entry.gl.isContextLost()) { trackedContexts.delete(entry); continue; }
+    if (entry.canvas.isConnected) { entry.connected = true; entry.detachedAt = null; continue; }
+    if (!entry.connected) continue; // never on screen: an off-screen helper the module may still use
+    entry.detachedAt ??= now;
+    if (now - entry.detachedAt > 3000) {
+      trackedContexts.delete(entry);
+      try { entry.gl.getExtension("WEBGL_lose_context")?.loseContext(); } catch { /* already gone */ }
+    }
+  }
 }
 
 function updateGovernor(quality: GovernorQuality | undefined, scale: number | undefined): void {
@@ -59,6 +215,7 @@ function updateGovernor(quality: GovernorQuality | undefined, scale: number | un
   if (typeof scale === "number" && Number.isFinite(scale) && scale > 0) displayScale = scale;
   const next = computeGovernorFactor();
   const now = performance.now();
+  releaseDetachedContexts(now);
   for (const entry of governedRenderers) {
     const canvas = entry.renderer.domElement;
     if (canvas.isConnected) {
@@ -77,6 +234,7 @@ function updateGovernor(quality: GovernorQuality | undefined, scale: number | un
 }
 
 type GovernedParameters = THREE.WebGLRendererParameters & { wisnipQuality?: boolean };
+const pendingVisibleDraws = new Map<THREE.WebGLRenderer, Promise<void>>();
 
 class GovernedWebGLRenderer extends THREE.WebGLRenderer {
   constructor(parameters: GovernedParameters = {}) {
@@ -89,21 +247,26 @@ class GovernedWebGLRenderer extends THREE.WebGLRenderer {
     if (!governed) return;
     const setPixelRatio = this.setPixelRatio;
     const dispose = this.dispose;
+    let cancelFirstDraw: (() => void) | undefined;
     let requested = this.getPixelRatio();
     const entry: GovernedEntry = {
       renderer: this,
-      apply: () => setPixelRatio.call(this, requested * governorFactor),
+      apply: () => {
+        const ratio = requested * governorFactor;
+        if (this.getPixelRatio() !== ratio) setPixelRatio.call(this, ratio);
+      },
       detachedAt: null,
       connected: false,
     };
     this.setPixelRatio = (value: number) => {
       if (value === undefined) return;
       requested = value;
-      entry.apply();
+      setPixelRatio.call(this, requested * governorFactor);
     };
     this.dispose = () => {
       governedRenderers.delete(entry);
       disposedRenderers.add(this);
+      cancelFirstDraw?.();
       dispose.call(this);
       // Release the GPU context immediately when the canvas is gone, rather
       // than waiting for garbage collection.
@@ -134,11 +297,21 @@ class GovernedWebGLRenderer extends THREE.WebGLRenderer {
         latest = [scene, camera];
         if (state === "compiling") return;
         state = "compiling";
-        this.compileAsync(scene, camera).catch(() => undefined).then(() => {
-          state = "ready";
+        const cancellation = new Promise<void>(resolve => { cancelFirstDraw = resolve; });
+        const onContextLost = () => { latest = null; cancelFirstDraw?.(); };
+        this.domElement.addEventListener("webglcontextlost", onContextLost, { once: true });
+        const drawing = this.compileAsync(scene, camera).catch(() => undefined).then(() => {
           if (latest && !disposedRenderers.has(this)) render.call(this, ...latest);
-          latest = null;
         });
+        const draw = Promise.race([drawing, cancellation]).finally(() => {
+          state = "ready";
+          latest = null;
+          cancelFirstDraw = undefined;
+          this.domElement.removeEventListener("webglcontextlost", onContextLost);
+          pendingVisibleDraws.delete(this);
+        });
+        pendingVisibleDraws.set(this, draw);
+        void draw.catch(error => send({ type: "wisnip:error", message: error instanceof Error ? error.message : String(error) }));
       };
     }
   }
@@ -262,19 +435,27 @@ function send(message: VisualRuntimeResponse): void {
 class VisualErrorBoundary extends React.Component<
   {
     children: React.ReactNode;
+    /** Structure of the visuals; a change clears a displayed error without remounting healthy visuals. */
+    signature: string;
   },
   {
     error: string | null;
+    signature: string;
   }
 > {
   state = {
     error: null as string | null,
+    signature: this.props.signature,
   };
 
   static getDerivedStateFromError(error: Error) {
     return {
       error: error.message,
     };
+  }
+
+  static getDerivedStateFromProps(props: { signature: string }, state: { signature: string }) {
+    return props.signature === state.signature ? null : { error: null, signature: props.signature };
   }
 
   componentDidCatch(error: Error) {
@@ -330,15 +511,38 @@ function RenderAcknowledgement({
   // authored scenes issue their WebGL draws, so the round trip includes the
   // real rendering cost that adaptive quality needs to observe.
   useEffect(() => {
-    send({
-      type: "wisnip:rendered",
-      sequence,
-      renderTimeMs: performance.now() - startedAt,
-    });
+    const committedAt = performance.now();
+    const { gpuTimeMs, drawCalls } = endFrameMeasurement();
+    const acknowledge = () => {
+      if (disposed) return;
+      send({
+        type: "wisnip:rendered",
+        sequence,
+        renderTimeMs: committedAt - startedAt,
+        gpuTimeMs,
+        drawCalls,
+        presentDelayMs: lastPresentDelayMs,
+        ...(incoming ? { handover: true } : {}),
+      });
+      // Delay to the next rAF is a scheduling proxy for presentation.
+      const readyAt = performance.now();
+      hostFrame(() => { lastPresentDelayMs = performance.now() - readyAt; });
+    };
+    if (current && !incoming) current.presented = true;
+    if (incoming) scheduleHandoverCheck();
+    // During a handover the incoming scene's asynchronous first draw happens
+    // behind the outgoing picture; frames are acknowledged meanwhile so the
+    // incoming scene keeps advancing with the clock.
+    const waiting = incoming ? [...pendingVisibleDraws].filter(([renderer]) => !layerElement(incoming!)?.contains(renderer.domElement)) : [...pendingVisibleDraws];
+    if (waiting.length) {
+      void Promise.all(waiting.map(([, draw]) => draw)).then(acknowledge, () => undefined);
+    } else acknowledge();
   }, [sequence, startedAt]);
 
   return null;
 }
+
+let lastPresentDelayMs: number | undefined;
 
 function getVisualSignature(visuals: RegisteredVisual[]): unknown[] {
   return visuals.map((visual) => [
@@ -395,7 +599,7 @@ if (fitWidth) {
 
   function scheduleMeasurement() {
     if (frame) return;
-    frame = requestAnimationFrame(() => {
+    frame = hostFrame(() => {
       frame = 0;
       const current = canvasRoot.firstElementChild;
       if (!(current instanceof HTMLElement)) return;
@@ -422,8 +626,143 @@ if (fitWidth) {
   window.addEventListener("pagehide", () => {
     mutations.disconnect();
     resize.disconnect();
-    cancelAnimationFrame(frame);
+    cancelHostFrame(frame);
   }, { once: true });
+}
+
+// ---------------------------------------------------------------------------
+// Scene layers and atomic handover
+//
+// Each scene renders inside its own layer, keyed by scene, so a visual that
+// appears or leaves within a scene no longer remounts the scene's other
+// visuals (and their canvases, contexts and shaders). When the scene changes,
+// the incoming scene mounts behind the outgoing one, which stays on screen
+// frozen at its last frame. The layers swap in one commit once the incoming
+// scene has produced a presentable frame: its effects ran, its asynchronous
+// three.js first draws finished, every WebGL canvas it created has issued a
+// draw (or a bounded wait elapsed), and one animation frame passed so
+// requestAnimationFrame-driven scenes have painted. The host background is
+// therefore never exposed between scenes, and authored black or white frames
+// are shown exactly as drawn.
+// ---------------------------------------------------------------------------
+type Layer = { key: string; visuals: RegisteredVisual[]; signature: string; presented: boolean };
+let current: Layer | null = null;
+let incoming: Layer | null = null;
+let handoverStartedAt = 0;
+let handoverFramed = false;
+let handoverFrame = 0;
+let lastCommit: { sequence: number; startedAt: number; width: number; height: number } | null = null;
+/** A WebGL canvas that never draws (an unused helper) must not hold the outgoing scene indefinitely. */
+const UNDRAWN_CANVAS_WAIT_MS = 1500;
+
+const layerStyle: React.CSSProperties = { position: "absolute", inset: 0 };
+// The incoming layer stays composited (a 1 px clip underneath the outgoing
+// layer) so WebGL canvases present normally; hiding it entirely could let the
+// browser skip presenting their first frame.
+const incomingStyle: React.CSSProperties = { position: "absolute", inset: 0, pointerEvents: "none",
+  clipPath: "inset(0 calc(100% - 1px) calc(100% - 1px) 0)" };
+
+const SceneLayer = React.memo(function SceneLayer({ layer, hidden }: { layer: Layer; hidden: boolean }) {
+  return (
+    <div data-wisnip-scene-layer={layer.key} aria-hidden={hidden || undefined} style={hidden ? incomingStyle : layerStyle}>
+      <VisualErrorBoundary signature={layer.signature}>
+        {layer.visuals.map((visual) => (
+          <VisualNode key={visual.id} visual={visual} />
+        ))}
+      </VisualErrorBoundary>
+    </div>
+  );
+}, (previous, next) => previous.layer.visuals === next.layer.visuals && previous.hidden === next.hidden &&
+  previous.layer.signature === next.layer.signature);
+
+function layerElement(layer: Layer): Element | null {
+  return container!.querySelector(`[data-wisnip-scene-layer="${CSS.escape(layer.key)}"]`);
+}
+
+function commitLayers(): void {
+  if (!lastCommit) return;
+  const { sequence, startedAt, width, height } = lastCommit;
+  const layers = fitWidth ? [] : incoming && current ? [incoming, current] : current ? [current] : [];
+  root.render(
+    <div
+      style={{
+        position: "relative",
+        width,
+        height,
+        overflow: fitWidth ? "visible" : "hidden",
+        background: "transparent",
+      }}
+    >
+      {fitWidth && current ? (
+        // Fit-width documents grow with their content; they keep a single
+        // in-flow tree (no scene boundaries are animated there).
+        <VisualErrorBoundary key={current.key} signature={current.signature}>
+          {current.visuals.map((visual) => (
+            <VisualNode key={visual.id} visual={visual} />
+          ))}
+        </VisualErrorBoundary>
+      ) : layers.map((layer) => <SceneLayer key={layer.key} layer={layer} hidden={layer === incoming} />)}
+
+      <RenderAcknowledgement sequence={sequence} startedAt={startedAt} />
+    </div>,
+  );
+}
+
+function scheduleHandoverCheck(): void {
+  if (handoverFrame || disposed) return;
+  handoverFrame = hostFrame(() => {
+    handoverFrame = 0;
+    checkHandover();
+  });
+}
+
+/** Reveals the incoming scene once it has produced a presentable frame. */
+function checkHandover(): void {
+  const layer = incoming;
+  if (!layer || disposed) return;
+  const element = layerElement(layer);
+  if (!element) { scheduleHandoverCheck(); return; }
+  for (const [renderer, draw] of pendingVisibleDraws) {
+    if (!element.contains(renderer.domElement)) continue;
+    void draw.then(scheduleHandoverCheck, scheduleHandoverCheck);
+    return;
+  }
+  const waited = performance.now() - handoverStartedAt;
+  let undrawn = false;
+  for (const entry of trackedContexts) {
+    if (entry.totalDraws === 0 && element.contains(entry.canvas) && !entry.gl.isContextLost()) { undrawn = true; break; }
+  }
+  if (undrawn && waited < UNDRAWN_CANVAS_WAIT_MS) { scheduleHandoverCheck(); return; }
+  if (!handoverFramed) {
+    handoverFramed = true;
+    scheduleHandoverCheck();
+    return;
+  }
+  incoming = null;
+  current = { ...layer, presented: true };
+  flushSync(commitLayers);
+  send({ type: "wisnip:scene-presented", scene: layer.key || undefined, waitedMs: Math.round(waited), forced: undrawn });
+}
+
+/** Places a frame's visuals in the visible layer or the incoming layer. */
+function placeFrame(key: string, visuals: RegisteredVisual[]): void {
+  const signature = JSON.stringify(getVisualSignature(visuals));
+  if (fitWidth || !current || !current.presented) {
+    current = { key, visuals, signature, presented: current?.key === key && current.presented };
+    incoming = null;
+    return;
+  }
+  if (key === current.key) {
+    // Seeking back into the visible scene abandons an unfinished handover.
+    current = { key, visuals, signature, presented: true };
+    incoming = null;
+    return;
+  }
+  if (incoming?.key !== key) {
+    handoverStartedAt = performance.now();
+    handoverFramed = false;
+  }
+  incoming = { key, visuals, signature, presented: false };
 }
 
 let disposed = false;
@@ -449,6 +788,11 @@ function handleMessage(event: MessageEvent<VisualRuntimeMessage>): void {
     return;
   }
 
+  if (message?.type === "wisnip:activity") {
+    setDormant(!message.active);
+    return;
+  }
+
   if (message?.type === "wisnip:studio-selection" && studioSelection) {
     selectedVisual = message.id;
     document.getElementById("root")?.querySelectorAll<HTMLElement>("[data-wisnip-visual-id]").forEach(node =>
@@ -458,6 +802,8 @@ function handleMessage(event: MessageEvent<VisualRuntimeMessage>): void {
 
   if (message?.type === "wisnip:dispose") {
     disposed = true;
+    cancelHostFrame(handoverFrame);
+    current = incoming = null;
 
     try {
       root.unmount();
@@ -529,6 +875,7 @@ function handleMessage(event: MessageEvent<VisualRuntimeMessage>): void {
   }
 
   const startedAt = performance.now();
+  beginFrameMeasurement();
 
   const { sequence, width, height, visuals } = message.payload;
   updateGovernor(visuals[0]?.context.quality, message.payload.displayScale);
@@ -538,9 +885,15 @@ function handleMessage(event: MessageEvent<VisualRuntimeMessage>): void {
       throw new Error("Visual models are not ready.");
     }
 
+    assignResolution(visuals, scaledResolution(width, height,
+      resolutionScale(!!message.payload.adaptive, governorFactor, governorQuality?.renderScale)));
+    placeFrame(message.payload.scene ?? "", visuals);
     const active = new Set<string>();
 
-    collectActiveModules(visuals, active);
+    // The outgoing scene's modules stay loaded while it is still displayed:
+    // re-evaluating them would remount it with a new component identity.
+    if (current) collectActiveModules(current.visuals, active);
+    if (incoming) collectActiveModules(incoming.visuals, active);
 
     for (const moduleId of moduleCache.keys()) {
       if (!active.has(moduleId)) {
@@ -548,33 +901,15 @@ function handleMessage(event: MessageEvent<VisualRuntimeMessage>): void {
       }
     }
 
-    const boundaryKey = JSON.stringify(getVisualSignature(visuals));
-
-    root.render(
-      <div
-        style={{
-          position: "relative",
-          width,
-          height,
-          overflow: fitWidth ? "visible" : "hidden",
-          background: "transparent",
-        }}
-      >
-        <VisualErrorBoundary key={boundaryKey}>
-          {visuals.map((visual) => (
-            <VisualNode key={visual.id} visual={visual} />
-          ))}
-        </VisualErrorBoundary>
-
-        <RenderAcknowledgement sequence={sequence} startedAt={startedAt} />
-      </div>,
-    );
+    lastCommit = { sequence, startedAt, width, height };
+    commitLayers();
   } catch (error) {
     send({
       type: "wisnip:error",
       message: error instanceof Error ? error.message : String(error),
     });
 
+    endFrameMeasurement();
     send({
       type: "wisnip:rendered",
       sequence,

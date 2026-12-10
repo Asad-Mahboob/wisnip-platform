@@ -1,0 +1,174 @@
+// Typed, validated, permission-aware tools. A tool is a narrow wrapper around an existing Wisnip
+// service. Models never receive credentials, SQL or arbitrary execution.
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { z } from "zod";
+import type { Budget } from "../budget";
+import type { AiStore } from "../persistence/store";
+import type { ToolSpec } from "../providers/openai-compatible";
+import type { AiEvent, AiMode, ToolRisk } from "../types";
+import type { Production } from "../../production";
+
+export type AiCapability = "ai.use" | "ai.agent" | "ai.configure" | "ai.jobs" | "database.inspect" | "database.cleanup"
+  | "config.manage" | "users.manage" | "audit.read" | "content.publish" | "resources.manage";
+
+export type RenderRequest = {
+  productionId?: string; production?: unknown; signal: AbortSignal;
+  /** Explicit global frames; otherwise `plan` decides. */
+  frames?: number[];
+  plan?: "representative" | "scenes" | "transitions" | "sequence";
+  sceneIds?: string[]; perScene?: number; sequence?: { start?: number; count?: number; step?: number };
+  width?: number; height?: number; viewport?: "desktop" | "mobile";
+  format?: "png" | "jpeg" | "webp"; quality?: number; transparent?: boolean; colorScheme?: "light" | "dark";
+  subtitles?: string | null; analyze?: boolean; contactSheet?: boolean | { columns?: number }; maxFrames?: number;
+  actions?: ({ type: "click"; selector: string } | { type: "fill"; selector: string; value: string } | { type: "press"; selector: string; key: string } | { type: "wait"; ms: number })[];
+};
+export type RenderedFrame = { frame: number; dataUrl: string; mimeType?: string;
+  scene?: { index: number; id: string; name: string; frame: number }; stats?: import("../../export/image-analysis.server").FrameStats;
+  runtime?: import("../../export/render.server").RuntimeEvidence; diagnosis?: import("../../export/frame-diagnosis").FrameDiagnosis | null };
+export type FrameRenderer = (input: RenderRequest)
+  => Promise<{ frames: RenderedFrame[]; contactSheet?: string; errors: string[]; metrics: Record<string, number> }>;
+
+export type ToolContext = {
+  db: SupabaseClient;
+  userId: string;
+  jobId: string;
+  store: AiStore;
+  signal: AbortSignal;
+  capabilities: ReadonlySet<AiCapability>;
+  emit: (event: AiEvent) => void;
+  budget?: Budget;
+  render?: FrameRenderer;
+  /** Starts a durable background job owned by the same user (e.g. the production pipeline). */
+  startJob?: (input: { kind: "production"; title: string; input: Record<string, unknown> }) => Promise<{ id: string }>;
+  /**
+   * Set while a Create-mode proposal is previewed: production changes are fully validated and
+   * recorded here instead of being saved (see mutateProduction).
+   */
+  dryRun?: { productionId: string; before: Production; after: Production }[];
+};
+
+/** Images a tool returns for the model to look at (rendered frames, contact sheets). Kept out of `data`. */
+export type ToolImage = { label: string; dataUrl: string };
+export type ToolResult = { ok: boolean; summary: string; data?: unknown; images?: ToolImage[] };
+
+export type ToolDefinition<I = any> = {
+  name: string;
+  description: string;
+  risk: ToolRisk;
+  capability: AiCapability;
+  input: z.ZodType<I>;
+  /** Describes the exact effect for the approval dialog. Required for sensitive and destructive tools. */
+  preview?: (input: I, ctx: ToolContext) => Promise<unknown>;
+  run: (input: I, ctx: ToolContext) => Promise<ToolResult>;
+};
+
+export function defineTool<I>(definition: ToolDefinition<I>): ToolDefinition<I> {
+  if (/[^a-z0-9_]/.test(definition.name)) throw new Error("Invalid tool name " + definition.name);
+  if ((definition.risk === "sensitive" || definition.risk === "destructive") && !definition.preview)
+    throw new Error(`Tool ${definition.name} requires a preview.`);
+  return definition;
+}
+
+/** Ask is read-only; Plan may inspect but not change anything; Agent and Create may use every authorized tool. */
+export function modeAllows(mode: AiMode, risk: ToolRisk): boolean {
+  return mode === "agent" || mode === "create" || risk === "read";
+}
+
+/** In Create mode every change is a proposal the administrator accepts or rejects; elsewhere only sensitive and destructive ones. */
+export function requiresApproval(risk: ToolRisk, mode?: AiMode) {
+  return risk === "sensitive" || risk === "destructive" || (mode === "create" && risk === "draft");
+}
+
+export class ToolRegistry {
+  private tools = new Map<string, ToolDefinition>();
+  constructor(definitions: ToolDefinition[]) {
+    for (const tool of definitions) {
+      if (this.tools.has(tool.name)) throw new Error("Duplicate tool " + tool.name);
+      this.tools.set(tool.name, tool);
+    }
+  }
+  get(name: string) { return this.tools.get(name); }
+  all() { return [...this.tools.values()]; }
+
+  /** Tools the model may see for a mode and a set of capabilities. */
+  available(mode: AiMode, capabilities: ReadonlySet<AiCapability>) {
+    return this.all().filter((tool) => modeAllows(mode, tool.risk) && capabilities.has(tool.capability)
+      && (tool.risk === "read" || capabilities.has("ai.agent")));
+  }
+
+  specs(mode: AiMode, capabilities: ReadonlySet<AiCapability>, options: { readOnly?: boolean } = {}): ToolSpec[] {
+    return this.available(mode, capabilities).filter((tool) => !options.readOnly || tool.risk === "read").map((tool) => {
+      const schema = z.toJSONSchema(tool.input, { target: "draft-7", unrepresentable: "any" }) as Record<string, unknown>;
+      delete schema.$schema;
+      const risk = tool.risk === "read" ? "" : tool.risk === "draft" && mode !== "create" ? " Changes drafts only." : " Requires human approval.";
+      return { name: tool.name, description: tool.description + risk, parameters: schema };
+    });
+  }
+}
+
+export class ToolDenied extends Error {
+  constructor(message: string) { super(message); this.name = "ToolDenied"; }
+}
+
+/**
+ * Validates and authorizes a call. Returns parsed input. Authorization is re-checked here even
+ * though unavailable tools are never offered, because model output is untrusted.
+ */
+export function authorizeCall(registry: ToolRegistry, name: string, rawArguments: string, mode: AiMode, capabilities: ReadonlySet<AiCapability>) {
+  const tool = registry.get(name);
+  if (!tool) throw new ToolDenied(`Unknown tool "${name}".`);
+  if (!modeAllows(mode, tool.risk)) throw new ToolDenied(`"${name}" changes data and is not available in ${mode} mode.`);
+  if (!capabilities.has(tool.capability) || (tool.risk !== "read" && !capabilities.has("ai.agent")))
+    throw new ToolDenied(`You are not authorized to use "${name}".`);
+  let json: unknown;
+  try { json = rawArguments.trim() ? JSON.parse(rawArguments) : {}; }
+  catch { throw new ToolDenied(`Arguments for "${name}" are not valid JSON.`); }
+  const parsed = tool.input.safeParse(json);
+  if (!parsed.success)
+    throw new ToolDenied(`Invalid arguments for "${name}": ` + parsed.error.issues.slice(0, 6)
+      .map((issue) => (issue.path.join(".") || "input") + " " + issue.message).join("; "));
+  return { tool, input: parsed.data };
+}
+
+const fatalErrors = new Set(["CredentialsUnavailable", "BudgetExceeded", "AbortError"]);
+
+/** Runs an authorized call, auditing every non-read execution. */
+export async function executeTool(tool: ToolDefinition, input: unknown, ctx: ToolContext): Promise<ToolResult> {
+  ctx.budget?.chargeTool();
+  ctx.signal.throwIfAborted();
+  let result: ToolResult;
+  try {
+    result = await tool.run(input, ctx);
+  } catch (error) {
+    // Losing the session or the job must stop the run so it can resume; ordinary failures go back to the model.
+    if (ctx.signal.aborted || (error instanceof Error && fatalErrors.has(error.name))) throw error;
+    result = { ok: false, summary: error instanceof Error ? error.message.slice(0, 1000) : String(error) };
+  }
+  if (tool.risk !== "read") {
+    await ctx.store.audit({ action: "ai.tool." + tool.name, targetType: "ai-tool", targetId: tool.name,
+      summary: (result.ok ? "" : "Failed: ") + result.summary.slice(0, 500), changes: { input: truncate(input, 8000), ok: result.ok }, jobId: ctx.jobId })
+      .catch((error) => console.warn("AI audit failed:", error));
+  }
+  return result;
+}
+
+/** Bounded JSON for model consumption and audit records. */
+export function truncate(value: unknown, max = 12_000): unknown {
+  const text = JSON.stringify(value) ?? "null";
+  if (text.length <= max) return value;
+  return { truncated: true, preview: text.slice(0, max) };
+}
+
+/**
+ * Bounded tool data for the model. When data is too large, the cut is announced in plain words with
+ * the exact sizes, so the model never treats omitted content (e.g. the rest of a scene's code) as absent.
+ */
+export function forModel(value: unknown, max = 48_000): unknown {
+  const text = JSON.stringify(value) ?? "null";
+  if (text.length <= max) return value;
+  return { OUTPUT_TRUNCATED: `Only the first ${max} of ${text.length} characters of this result are shown; the rest was omitted, NOT missing. ` +
+    "Do not draw conclusions about omitted content. For source code use read_source (paged, with line numbers), outline_source or search_source.",
+    partial: text.slice(0, max) };
+}
+
+export { stableHash } from "../hash";

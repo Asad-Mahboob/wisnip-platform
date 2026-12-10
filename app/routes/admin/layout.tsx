@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import type { AiPageContext } from "../../ai/types";
 import { data, Outlet, useLocation, useNavigation } from "react-router";
 import { AdminPlaceholder } from "../../components/admin/admin-loading";
 
@@ -12,6 +13,25 @@ import {
 } from "../../components/admin/admin-sidebar";
 
 import { AdminHeader } from "../../components/admin/admin-header";
+
+// Loaded only when a super administrator first opens the assistant.
+const AiPanel = lazy(() => import("../../components/ai/ai-panel"));
+
+const AI_MIN = 320;
+const AI_MAX = 760;
+
+function pageContext(pathname: string, search: string, title: string): AiPageContext {
+  const params = new URLSearchParams(search);
+  const id = params.get("id") ?? params.get("item");
+  const review = /^\/admin\/production-review\/([A-Za-z0-9-]{1,64})$/.exec(pathname);
+  const entity = review ? { type: "production", id: review[1] }
+    : id && pathname === "/admin/studio" ? { type: "production", id }
+    : id && pathname === "/admin/resources" ? { type: "resource", id }
+    : id && /^\/admin\/(flow|journeys|library|subjects|topics|editions)$/.test(pathname) ? { type: "catalogue", id }
+    : undefined;
+  const kept = [...params].filter(([key]) => ["id", "item", "section"].includes(key));
+  return { path: pathname + (kept.length ? "?" + new URLSearchParams(kept) : ""), title, entity };
+}
 
 export async function loader({ request, context }: Route.LoaderArgs) {
   const { user, roles, superAdmin, headers } = await requireProductionStaff(request, context);
@@ -69,6 +89,58 @@ export default function AdminLayout({ loaderData }: Route.ComponentProps) {
       // Storage may be unavailable.
     }
   }, [collapsed, preferencesReady]);
+
+  // AI assistant panel: open state, width and expansion persist per browser.
+  const [aiOpen, setAiOpen] = useState(false);
+  const [aiLoaded, setAiLoaded] = useState(false);
+  const [aiWidth, setAiWidth] = useState(400);
+  const [aiExpanded, setAiExpanded] = useState(false);
+  const resizing = useRef<{ startX: number; startWidth: number } | null>(null);
+  useEffect(() => {
+    if (!loaderData.superAdmin) return;
+    try {
+      const width = Number(localStorage.getItem("wisnip-ai:width"));
+      if (width >= AI_MIN && width <= AI_MAX) setAiWidth(width);
+      if (localStorage.getItem("wisnip-ai:open") === "1" && window.matchMedia("(min-width: 768px)").matches) { setAiOpen(true); setAiLoaded(true); }
+    } catch { /* storage unavailable */ }
+  }, [loaderData.superAdmin]);
+  const toggleAi = useCallback(() => setAiOpen((open) => {
+    const next = !open;
+    if (next) setAiLoaded(true);
+    try { localStorage.setItem("wisnip-ai:open", next ? "1" : "0"); } catch { /* storage unavailable */ }
+    return next;
+  }), []);
+  useEffect(() => {
+    if (!loaderData.superAdmin) return;
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "i" && !event.shiftKey && !event.altKey) { event.preventDefault(); toggleAi(); }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [loaderData.superAdmin, toggleAi]);
+  const startResize = (event: React.PointerEvent) => {
+    resizing.current = { startX: event.clientX, startWidth: aiWidth };
+    (event.target as HTMLElement).setPointerCapture(event.pointerId);
+  };
+  const moveResize = (event: React.PointerEvent) => {
+    if (!resizing.current) return;
+    setAiWidth(Math.min(AI_MAX, Math.max(AI_MIN, resizing.current.startWidth + resizing.current.startX - event.clientX)));
+  };
+  const endResize = () => {
+    if (!resizing.current) return;
+    resizing.current = null;
+    try { localStorage.setItem("wisnip-ai:width", String(aiWidth)); } catch { /* storage unavailable */ }
+  };
+  const resizeByKey = (event: React.KeyboardEvent) => {
+    const delta = event.key === "ArrowLeft" ? 24 : event.key === "ArrowRight" ? -24 : 0;
+    if (!delta) return;
+    event.preventDefault();
+    setAiWidth((width) => {
+      const next = Math.min(AI_MAX, Math.max(AI_MIN, width + delta));
+      try { localStorage.setItem("wisnip-ai:width", String(next)); } catch { /* storage unavailable */ }
+      return next;
+    });
+  };
 
   // Close mobile navigation after route changes.
   useEffect(() => {
@@ -151,6 +223,8 @@ export default function AdminLayout({ loaderData }: Route.ComponentProps) {
           role={loaderData.role}
           onToggleSidebar={() => setCollapsed((current) => !current)}
           onOpenMobileSidebar={() => setMobileOpen(true)}
+          aiOpen={aiOpen}
+          onToggleAi={loaderData.superAdmin ? toggleAi : undefined}
         />
 
         <main
@@ -164,6 +238,43 @@ export default function AdminLayout({ loaderData }: Route.ComponentProps) {
           {showPending && changingPage && <AdminPlaceholder variant={variant} label={"Loading " + (pendingTitle ?? "administration")} />}
         </main>
       </div>
+
+      {/* AI assistant: right-hand panel on desktop, full screen on mobile. Independent of the Studio inspector. */}
+      {loaderData.superAdmin && aiLoaded && (
+        <aside
+          className={aiOpen
+            ? "fixed inset-0 z-50 flex border-border bg-surface md:relative md:inset-auto md:z-auto md:h-full md:shrink-0 md:border-l"
+            : "hidden"}
+          style={aiOpen ? { width: undefined, ["--ai-width" as string]: aiExpanded ? "min(60vw, 1100px)" : aiWidth + "px" } : undefined}
+          aria-label="AI assistant panel"
+        >
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize AI assistant"
+            aria-valuemin={AI_MIN}
+            aria-valuemax={AI_MAX}
+            aria-valuenow={aiWidth}
+            tabIndex={0}
+            onPointerDown={startResize}
+            onPointerMove={moveResize}
+            onPointerUp={endResize}
+            onPointerCancel={endResize}
+            onKeyDown={resizeByKey}
+            className="hidden w-1.5 shrink-0 cursor-col-resize hover:bg-accent/30 focus-visible:bg-accent/40 focus-visible:outline-none md:block"
+          />
+          <div className="h-full min-w-0 flex-1 md:w-[var(--ai-width)] md:flex-none">
+            <Suspense fallback={<p className="p-4 text-sm text-muted">Loading assistant…</p>}>
+              <AiPanel
+                context={pageContext(location.pathname, location.search, title)}
+                expanded={aiExpanded}
+                onToggleExpand={() => setAiExpanded((value) => !value)}
+                onClose={toggleAi}
+              />
+            </Suspense>
+          </div>
+        </aside>
+      )}
     </div>
   );
 }
