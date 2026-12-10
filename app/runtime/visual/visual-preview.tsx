@@ -159,6 +159,7 @@ export function VisualPreview(props: VisualPreviewProps) {
   const offscreen = useRef(false);
   const resumeRendering = useRef<(() => void) | null>(null);
   const suspendPreparation = useRef<(() => void) | null>(null);
+  const announceActivity = useRef<(() => void) | null>(null);
   // Rendering pauses while the host asks for it or while the preview is
   // scrolled out of view. The clock (and audio) keep running, so resuming
   // renders the current frame and audio-visual sync is unaffected.
@@ -166,6 +167,7 @@ export function VisualPreview(props: VisualPreviewProps) {
     const next = suspendRequested.current || offscreen.current;
     if (next === suspended.current) return;
     suspended.current = next;
+    announceActivity.current?.();
     if (next) suspendPreparation.current?.();
     else resumeRendering.current?.();
   });
@@ -367,6 +369,16 @@ export function VisualPreview(props: VisualPreviewProps) {
     let submittedScene: RuntimeSnapshot["scene"];
     let pausedForShaders = false;
     let lastAssessment = 0;
+    // GPU-aware pacing. An acknowledgement means the sandbox committed a
+    // frame, not that the GPU finished it. When measured GPU time per frame
+    // exceeds the frame budget, submitting at the clock's rate keeps the GPU
+    // queue full: the page's compositor and main thread then wait behind the
+    // production (host frame p95 116 ms for 60-90 ms shaders). Frames are
+    // therefore submitted no faster than the GPU completes them; the clock and
+    // audio are unaffected and the latest frame is always the one drawn.
+    let gpuEstimate = 0;
+    let lastSubmittedAt = 0;
+    let pacingTimer: number | undefined;
     function shadersReady(snapshot: RuntimeSnapshot): boolean {
       const scene = snapshot.scene;
       const list = scene ? programsFor(scene.scene) : [];
@@ -560,6 +572,7 @@ export function VisualPreview(props: VisualPreviewProps) {
         // New scenes compile shaders and allocate GPU resources once; that
         // one-off cost must not be mistaken for a sustained stall.
         lastSceneId = sceneId;
+        gpuEstimate = 0;
         runtime.quality.enterScene(performance.now());
       }
       wasPlaying = playing;
@@ -576,6 +589,17 @@ export function VisualPreview(props: VisualPreviewProps) {
         return;
       }
 
+      if (playing && gpuEstimate > 1000 / (snapshot.clock.fps * snapshot.clock.playbackRate)) {
+        const wait = lastSubmittedAt + gpuEstimate - performance.now();
+        if (wait > 1) {
+          if (pacingTimer === undefined) pacingTimer = window.setTimeout(() => {
+            pacingTimer = undefined;
+            render(runtime.getSnapshot());
+          }, wait);
+          return;
+        }
+      }
+
       try {
         const payload = buildRenderRequest(
           production,
@@ -584,8 +608,10 @@ export function VisualPreview(props: VisualPreviewProps) {
           runtime.quality.getQuality(),
         );
         payload.displayScale = displayScale.current;
+        payload.adaptive = !fixedQuality && runtime.quality.getMode() === "auto";
         submittedScene = snapshot.scene;
         transport.submit(payload, snapshot.clock.frame);
+        lastSubmittedAt = performance.now();
 
         lastFrameKey = frameKey;
 
@@ -701,6 +727,7 @@ export function VisualPreview(props: VisualPreviewProps) {
 
         clearTimeoutTimer();
         if (studioSelection) send({ type: "wisnip:studio-selection", id: selection.current.id });
+        announceActivity.current?.();
         if (themeSurface) {
           syncTheme();
           window.addEventListener("resize", syncTheme);
@@ -785,6 +812,8 @@ export function VisualPreview(props: VisualPreviewProps) {
                   clock.fps,
                   clock.playbackRate,
                 );
+              if (typeof message.gpuTimeMs === "number" && Number.isFinite(message.gpuTimeMs) && message.gpuTimeMs > 0)
+                gpuEstimate = gpuEstimate ? gpuEstimate * 0.8 + Math.min(500, message.gpuTimeMs) * 0.2 : Math.min(500, message.gpuTimeMs);
               runtime.recordVisualFrame({
                 timestampMs: performance.now(),
                 renderTimeMs: Math.max(0, metrics.lastRenderTimeMs),
@@ -840,6 +869,9 @@ export function VisualPreview(props: VisualPreviewProps) {
 
     window.addEventListener("message", handleMessage);
 
+    announceActivity.current = () => {
+      if (sandboxWindow && !cancelled) send({ type: "wisnip:activity", active: !suspended.current });
+    };
     suspendPreparation.current = () => {
       trimLookahead(Number.MAX_SAFE_INTEGER);
       if (!firstFrameAcknowledged && shaderRequest) render(runtime.getSnapshot());
@@ -880,6 +912,7 @@ export function VisualPreview(props: VisualPreviewProps) {
       cancelled = true;
 
       clearTimeoutTimer();
+      window.clearTimeout(pacingTimer);
 
       controller.abort();
 
@@ -887,6 +920,7 @@ export function VisualPreview(props: VisualPreviewProps) {
 
       resumeRendering.current = null;
       suspendPreparation.current = null;
+      announceActivity.current = null;
       unsubscribe();
       unsubscribeQuality();
       document.removeEventListener("visibilitychange", resetQuality);

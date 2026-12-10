@@ -109,9 +109,10 @@ export function prepareSceneWindow(runtime: ProductionRuntime, production: Produ
       request(current, "high");
       return;
     }
-    if (missing || snapshot.clock.status !== "playing") return;
-    // Look ahead: scenes whose shaders need compiling are fetched early (in
-    // order, one at a time); others only shortly before their boundary.
+    if (missing) return;
+    // Look ahead, also while paused (a viewer who has not pressed Play yet is
+    // preparation time): scenes whose shaders need compiling are fetched early
+    // (in order, one at a time); others only shortly before their boundary.
     let total = 0;
     for (const size of bytes.values()) total += size;
     const usesShaders = programs.size > 0;

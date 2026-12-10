@@ -129,8 +129,9 @@ export class AudioRuntime {
   private setBuffering(value: boolean): void {
     if (this.buffering === value) return;
     this.buffering = value;
-    if (value) this.runtime.pause();
+    if (value) this.runtime.holdForBuffering();
     this.onBuffering?.(value);
+    if (!value) this.runtime.resumeBuffered();
   }
 
   private refreshWindow(time: number, rate: number): void {

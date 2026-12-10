@@ -395,7 +395,7 @@ export default function Player({ entry, revision, active, playbackEnabled = true
   useEffect(() => {
     if (!runtime || !ready) return;
     if (shouldPlay && !waiting && runtime.getSnapshot().clock.status !== "ended") {
-      void runtime.play({ silent: true }).catch(() => {});
+      void runtime.play({ silent: true }).catch(error => playbackDiagnostic("play-rejected", { mode, entry, detail: playbackError(error) }));
     }
     else runtime.pause();
 

@@ -11,6 +11,7 @@ import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 
 import * as THREE from "three";
+import { resolutionScale, scaledResolution } from "./resolution";
 
 import {
   registerModels,
@@ -48,6 +49,14 @@ let governorFactor = 1;
 type GovernedEntry = { renderer: THREE.WebGLRenderer; apply: () => void; detachedAt: number | null; connected: boolean };
 const governedRenderers = new Set<GovernedEntry>();
 const disposedRenderers = new WeakSet<THREE.WebGLRenderer>();
+
+/** Opt-in drawing-buffer scale for authored canvases, in steps of 1/20 to avoid reallocation churn. */
+function assignResolution(visuals: RegisteredVisual[], resolution: NonNullable<VisualContext["resolution"]>): void {
+  for (const visual of visuals) {
+    visual.context.resolution = resolution;
+    assignResolution(visual.children, resolution);
+  }
+}
 
 function computeGovernorFactor(): number {
   const display = Math.min(1, Math.max(0.25, displayScale * (window.devicePixelRatio || 1)));
@@ -88,6 +97,38 @@ function trackContext(canvas: HTMLCanvasElement, gl: WebGLRenderingContext, webg
   trackedContexts.add(entry);
   trackedByContext.set(gl, entry);
   canvas.addEventListener("webglcontextlost", () => { entry.active = null; entry.pending = []; }, { once: false });
+}
+
+// ---------------------------------------------------------------------------
+// Dormancy. While the host suspends this preview (an inactive Flow card, an
+// off-screen or hidden player), animation-frame callbacks requested by
+// authored code are deferred, so self-driven loops (three.js animation loops,
+// particle systems) stop rendering instead of competing with the active
+// production. They resume with the next frame when the preview is active
+// again. The sandbox's own scheduling uses the native functions.
+// ---------------------------------------------------------------------------
+const hostFrame = window.requestAnimationFrame.bind(window);
+const cancelHostFrame = window.cancelAnimationFrame.bind(window);
+let dormant = false;
+const deferredFrames = new Map<number, FrameRequestCallback>();
+let nextDeferredFrame = -1;
+window.requestAnimationFrame = (callback: FrameRequestCallback) => {
+  if (!dormant) return hostFrame(callback);
+  const id = nextDeferredFrame--;
+  deferredFrames.set(id, callback);
+  return id;
+};
+window.cancelAnimationFrame = (id: number) => {
+  if (id < 0) deferredFrames.delete(id);
+  else cancelHostFrame(id);
+};
+function setDormant(value: boolean) {
+  if (value === dormant) return;
+  dormant = value;
+  if (dormant) return;
+  const callbacks = [...deferredFrames.values()];
+  deferredFrames.clear();
+  for (const callback of callbacks) hostFrame(callback);
 }
 
 const nativeGetContext = HTMLCanvasElement.prototype.getContext;
@@ -485,7 +526,7 @@ function RenderAcknowledgement({
       });
       // Delay to the next rAF is a scheduling proxy for presentation.
       const readyAt = performance.now();
-      requestAnimationFrame(() => { lastPresentDelayMs = performance.now() - readyAt; });
+      hostFrame(() => { lastPresentDelayMs = performance.now() - readyAt; });
     };
     if (current && !incoming) current.presented = true;
     if (incoming) scheduleHandoverCheck();
@@ -558,7 +599,7 @@ if (fitWidth) {
 
   function scheduleMeasurement() {
     if (frame) return;
-    frame = requestAnimationFrame(() => {
+    frame = hostFrame(() => {
       frame = 0;
       const current = canvasRoot.firstElementChild;
       if (!(current instanceof HTMLElement)) return;
@@ -585,7 +626,7 @@ if (fitWidth) {
   window.addEventListener("pagehide", () => {
     mutations.disconnect();
     resize.disconnect();
-    cancelAnimationFrame(frame);
+    cancelHostFrame(frame);
   }, { once: true });
 }
 
@@ -669,7 +710,7 @@ function commitLayers(): void {
 
 function scheduleHandoverCheck(): void {
   if (handoverFrame || disposed) return;
-  handoverFrame = requestAnimationFrame(() => {
+  handoverFrame = hostFrame(() => {
     handoverFrame = 0;
     checkHandover();
   });
@@ -747,6 +788,11 @@ function handleMessage(event: MessageEvent<VisualRuntimeMessage>): void {
     return;
   }
 
+  if (message?.type === "wisnip:activity") {
+    setDormant(!message.active);
+    return;
+  }
+
   if (message?.type === "wisnip:studio-selection" && studioSelection) {
     selectedVisual = message.id;
     document.getElementById("root")?.querySelectorAll<HTMLElement>("[data-wisnip-visual-id]").forEach(node =>
@@ -756,7 +802,7 @@ function handleMessage(event: MessageEvent<VisualRuntimeMessage>): void {
 
   if (message?.type === "wisnip:dispose") {
     disposed = true;
-    cancelAnimationFrame(handoverFrame);
+    cancelHostFrame(handoverFrame);
     current = incoming = null;
 
     try {
@@ -839,6 +885,8 @@ function handleMessage(event: MessageEvent<VisualRuntimeMessage>): void {
       throw new Error("Visual models are not ready.");
     }
 
+    assignResolution(visuals, scaledResolution(width, height,
+      resolutionScale(!!message.payload.adaptive, governorFactor, governorQuality?.renderScale)));
     placeFrame(message.payload.scene ?? "", visuals);
     const active = new Set<string>();
 

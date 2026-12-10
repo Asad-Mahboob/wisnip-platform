@@ -176,6 +176,11 @@ export class ProductionRuntime {
   private preparation: Promise<void> | null = null;
 
   private playbackRequest = 0;
+  // Playback was requested (or was running) when scene or audio buffering
+  // held the clock: it resumes as soon as buffering ends, unless paused
+  // meanwhile. Hosts need not observe the (possibly instantaneous) buffering
+  // transition to restart playback.
+  private resumeAfterBuffering = false;
 
   private disposed = false;
   private readonly requireVisual: boolean;
@@ -556,7 +561,24 @@ export class ProductionRuntime {
 
   setSceneBuffering(buffering: boolean): void {
     this.sceneBuffering = buffering;
-    if (buffering) this.pause();
+    if (buffering) this.holdForBuffering();
+    else this.resumeBuffered();
+  }
+
+  /** Pauses for buffering, remembering whether playback should resume. */
+  holdForBuffering(): void {
+    this.assertAvailable();
+    const resume = this.resumeAfterBuffering || this.clock.getSnapshot().status === "playing";
+    this.pause();
+    this.resumeAfterBuffering = resume;
+  }
+
+  /** Resumes playback held by buffering once nothing is buffering. */
+  resumeBuffered(): void {
+    if (this.disposed || !this.resumeAfterBuffering || this.sceneBuffering || this.audioRuntime?.isBuffering()) return;
+    if (this.lifecycle.status !== "ready" || this.clock.getSnapshot().status === "ended") return;
+    this.resumeAfterBuffering = false;
+    this.clock.play();
   }
 
   getSnapshot(): RuntimeSnapshot {
@@ -701,6 +723,7 @@ export class ProductionRuntime {
       }
 
       if (!this.sceneBuffering && !this.audioRuntime?.isBuffering()) this.clock.play();
+      else this.resumeAfterBuffering = true;
     } catch (error) {
       if (!this.disposed && request === this.playbackRequest) {
         this.handleError(error);
@@ -712,6 +735,8 @@ export class ProductionRuntime {
 
   pause(): void {
     this.assertAvailable();
+
+    this.resumeAfterBuffering = false;
 
     this.playbackRequest++;
 

@@ -7,19 +7,31 @@ export type VisualContext = {
  fps: number; width: number; height: number; durationInFrames: number;
  playing: boolean; properties: JsonObject; parameters?: JsonObject;
  quality?: VisualQuality;
+ /**
+  * Engine-managed drawing-buffer size for authored canvases (opt-in). Size a
+  * raw WebGL or 2D canvas's buffer from it and keep its CSS size; draw with
+  * `scale` applied (viewport, resolution uniforms, 2D transform). In fixed
+  * quality modes `scale` is the level's render scale (1 at high), so the
+  * authored resolution is preserved; in automatic mode it also follows the
+  * displayed size and adaptive quality. Set by the sandbox.
+  */
+ resolution?: { scale: number; width: number; height: number };
 };
 export type VisualModuleRegistration = { id: string; code: string; imports?: Record<string,string> };
 export type CompiledVisual = { id: string; code: string; resourceModuleId?: string; entryPoint?: string; context: VisualContext; children: CompiledVisual[] };
 export type RegisteredVisual = { id: string; moduleId: string | null; entryPoint?: string; context: VisualContext; children: RegisteredVisual[] };
 /** `scene` identifies the scene whose visuals are rendered; a change of scene is presented atomically. */
-export type VisualRenderRequest = { width: number; height: number; visuals: CompiledVisual[]; modules?: VisualModuleRegistration[]; imports?: Record<string,string>; displayScale?: number; scene?: string };
-export type VisualFrameRequest = { sequence: number; width: number; height: number; visuals: RegisteredVisual[]; displayScale?: number; scene?: string };
+export type VisualRenderRequest = { width: number; height: number; visuals: CompiledVisual[]; modules?: VisualModuleRegistration[]; imports?: Record<string,string>; displayScale?: number; scene?: string; adaptive?: boolean };
+export type VisualFrameRequest = { sequence: number; width: number; height: number; visuals: RegisteredVisual[]; displayScale?: number; scene?: string;
+ /** Automatic quality is in effect (engine-managed resolution may follow display size and load). */
+ adaptive?: boolean };
 export type VisualRuntimeMessage =
  | { type: "wisnip:register-models"; payload: PreparedVisualModels }
  | { type: "wisnip:register"; modules: VisualModuleRegistration[] }
  | { type: "wisnip:render"; payload: VisualFrameRequest }
  | { type: "wisnip:studio-selection"; id?: string }
  | { type: "wisnip:presentation-theme"; theme: PresentationTheme }
+ | { type: "wisnip:activity"; active: boolean }
  | { type: "wisnip:dispose" };
 export type VisualRuntimeResponse =
  | { type: "wisnip:studio-select"; id: string }

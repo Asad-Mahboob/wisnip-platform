@@ -250,3 +250,151 @@ Regression checks after the change:
 - Raw WebGL scenes size their own drawing buffers, so adaptive quality cannot reduce their GPU cost. A sandbox-level canvas-size governor would change authored resolution semantics, so it needs a design decision and visual review.
 - Public Flow feed scrolling, long-session memory and mobile thermal behaviour were not re-measured in this pass. The live-catalogue playback check returned no Flows from the local environment.
 - The flash test is calibrated to the Studio host surface and this production's palette. A light-theme public fixture with a three.js scene would exercise the remaining asynchronous path directly.
+
+## Public playback and final platform stabilisation
+
+All measurements in this section are from one machine: i7-10510U (4 cores, 8 threads), Intel UHD 620 (`0x9B41`) through Chrome 158 with ANGLE on Direct3D 11, and the production server build. Every run used a fresh browser profile unless it is labelled warm. "Before" is the `d4b0b3a` build, served from a copy of that build. "After" is this change. Results are from viewport emulation on a desktop machine. No real phone was measured and no thermal behaviour is claimed.
+
+### Benchmark method
+
+The live catalogue was unavailable, so `scripts/bench/public-fixture.mjs` stands in for the Supabase RPC and storage endpoints with an in-memory catalogue. It runs the real production server (`@react-router/serve` with `build/`) against that catalogue. Every page and player path is the real one:
+
+- `/flow?entry=…` and `/journeys/<id>#watch` routes;
+- the server-side discovery loader with pagination;
+- precompilation in `production.server.ts`;
+- signed resources and narration audio (generated locally with ffmpeg);
+- the Flow feed, the player and the sandbox.
+
+No credentials or production data are involved. Productions come from local exports or the synthetic sources in the same folder.
+
+| Script | Measures |
+| --- | --- |
+| `public-playback.mjs --production <file>` or `--synthetic mixed` | One production through the Flow or Journey route. Records:<br>• navigation to first rendered and first advancing frame;<br>• per-scene acknowledged FPS, entry windows at 0.5/1/2/5 s, and GPU time;<br>• sandbox handover waits;<br>• CDP-screencast frames from 1.5 s before to 2.5 s after each boundary, checked for an exposed host surface, pure black and pure white;<br>• host animation-frame intervals, long tasks and audio drift. |
+| `public-startup.mjs` | For SVG, Canvas 2D, raw WebGL and three.js Flows, three trials each:<br>• cold start (new context);<br>• warm start (reload);<br>• prepared activation (scroll to the already-mounted next Flow). |
+| `public-feed.mjs [--mobile]` | Soak test over 16 mixed-technology Flows. Each round scrolls card by card, then makes ten rapid direction changes. Records:<br>• host frame intervals while scrolling;<br>• time to advance for each newly active card;<br>• heap, DOM nodes and mounted sandboxes after a forced GC. |
+| `public-dormancy.mjs` | Self-driven `requestAnimationFrame` canvases, several on screen at once. Checks from inside each sandbox whether inactive cards keep drawing. |
+| `public-mixed-sources.mjs`, `public-startup-sources.mjs` | Synthetic productions:<br>• SVG;<br>• three.js with physical and standard materials (asynchronous first draw);<br>• raw WebGL and Canvas 2D that opt into engine-managed resolution;<br>• a self-driven canvas;<br>• a composite scene whose three.js layer appears at 2 s and whose Canvas layer disappears at 4 s. |
+
+### Root causes found on public routes
+
+1. **A prepared Flow did not start when scrolled into view.** This was the dominant feed defect, and it is present in `d4b0b3a`.
+   - On activation, the player enables audio output. The audio runtime sees the upcoming narration window, enters buffering and pauses the clock. The player's `play()` request arrives during that buffering, so the runtime does not start the clock.
+   - The clip was already decoded, so buffering ended in the same task. React batched the player's `buffering` state from true back to false into no change, so the effect that requests playback never ran again.
+   - The card stayed paused at 0:00 with its first frame showing. This happened for 12 of 12 prepared activations (all four technologies, three trials) on the before build. The play rejection path was also silent (`.catch(() => {})`).
+2. **Inactive cards kept rendering self-driven content.** A suspended preview stops submitting frames, but authored `requestAnimationFrame` loops (three.js animation loops, particle sketches) ran on inside the sandbox. On the before build, every visible inactive card in `public-dormancy.mjs` kept drawing.
+3. **Heavy shaders starved the page.** An acknowledgement means the sandbox committed a frame, not that the GPU finished it. For the archived Death of a Star, 47–91 ms of GPU work per frame against a 33 ms budget, the host kept submitting at the clock rate. The GPU queue stayed full, and the page's own compositor and main thread waited behind it. Host animation-frame p95 was 116.6 ms and p99 199.9 ms during public playback.
+4. **Death of a Star's public first frame is its opening shader compile.** Production, runtime, audio and resources were ready about 0.6 s after navigation. The remaining 16–21 s is the Direct3D compile of the opening program, the same cost Studio sees. Public routes add nothing measurable on top.
+5. **Bundle cost is moderate and not the bottleneck.**
+   - The sandbox runtime is 1,045 KB, of which three.js and its controls are 792 KB. Loading and evaluating it in an opaque-origin sandbox takes about 260 ms per sandbox (repeat loads, HTTP-cached), of which three.js accounts for about 80 ms.
+   - The 3.58 MB TypeScript transpiler never loads on public routes: published code is precompiled on the server, and only Studio drafts load the transpiler.
+   - Cold first frames for efficient content are 0.5–0.66 s (median), well inside the 2 s target. Splitting three.js out would need the sandbox's governed renderer to be restructured. For about 80 ms per sandbox, that restructuring is not justified now; see the remaining limitations.
+
+### Changes
+
+| Area | Change |
+| --- | --- |
+| Playback resumption (`production-runtime.ts`, `audio-runtime.ts`) | A play request held by scene or audio buffering, or playback interrupted by buffering, is remembered. It resumes when buffering ends, unless the viewer or host paused in the meantime. Hosts no longer need to observe a momentary buffering transition. |
+| Play failures (`player.tsx`) | A rejected automatic `play()` is recorded as a `play-rejected` playback diagnostic instead of being discarded. |
+| Sandbox dormancy (`sandbox-entry.tsx`, `visual-preview.tsx`) | When a preview is suspended (inactive Flow card, hidden or blocked player, video fallback), the host sends `wisnip:activity`. The sandbox then defers authored `requestAnimationFrame` callbacks and releases them on the next frame after reactivation. Its own handover and measurement scheduling uses the native functions. Canvases, contexts and scenes stay mounted, so nothing is recreated on activation. |
+| GPU-aware pacing (`visual-preview.tsx`) | When the smoothed GPU time per frame (from the sandbox's timer queries) exceeds the frame budget, frames are submitted no faster than the GPU completes them. The clock, audio and subtitles are unaffected, and the latest frame is always the one drawn. The estimate resets at each scene. |
+| Journey look-ahead (`scene-window.ts`) | Scene look-ahead continues while paused: time before the viewer presses Play is preparation time. |
+| Engine-managed resolution, opt-in (`resolution.ts`, `sandbox-entry.tsx`, types) | Raw WebGL and Canvas 2D scenes can size their drawing buffer from `context.resolution` (`{ scale, width, height }`) while keeping CSS size and coordinates.<br>• Automatic quality follows the governor's factor, quantised to 1/20 so buffers are not reallocated for small changes.<br>• A fixed quality uses its level's render scale; fixed high is 1, which is the authored resolution.<br>• Scenes that ignore the prop are untouched, so no authored canvas is overridden silently.<br>The performance skill and the Create-mode guidance document the prop. |
+
+### Results
+
+**Cold, warm and prepared start-up, public Flow route.** Medians of three trials; worst cold first frame in brackets. Times are in milliseconds from navigation, or from the scroll for prepared activation. A frame counts only when the sandbox acknowledges a visible, drawn frame.
+
+| Content | Before: cold first / advancing | After: cold first / advancing | Before: warm first / advancing | After: warm first / advancing | Before: prepared activation | After: prepared activation |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| SVG | 541 / 661 (673) | 517 / 629 (771) | 447 / 557 | 366 / 475 | never started (3/3) | 134 |
+| Canvas 2D | 536 / 643 (639) | 512 / 625 (734) | 389 / 504 | 361 / 476 | never started (3/3) | 132 |
+| Raw WebGL | 500 / 620 (680) | 513 / 634 (944) | 409 / 516 | 355 / 461 | never started (3/3) | 129 |
+| three.js | 565 / 681 (935) | 657 / 783 (923) | 486 / 616 | 469 / 585 | never started (3/3) | 126 |
+
+Cold and warm start-up are unchanged within run-to-run variance, as expected: no change targeted them, and both are already well under the 2 s target. The prepared-activation figure is the fix for root cause 1. The 126–134 ms is the time from the scroll to the first frame at a later playback position. It includes the IntersectionObserver activation and at least one frame interval at 30 FPS.
+
+**Flow feed soak, after this change** (desktop 1300 × 860; 16 Flows; 4 rounds of 16 activations plus 10 rapid direction changes):
+
+| Round | Host frame p50 / p95 / p99 while scrolling | Activation median / worst | Failed activations | Heap after GC | DOM nodes | Sandboxes |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| 1 | 16.7 / 17.1 / 17.2 ms | 133 / 135 ms | 0 | 7.2 MiB | 893 | 3 |
+| 2 | 16.7 / 17.0 / 17.2 ms | 151 / 158 ms | 0 | 8.3 MiB | 893 | 3 |
+| 3 | 16.7 / 17.1 / 17.3 ms | 149 / 226 ms | 0 | 8.4 MiB | 893 | 3 |
+| 4 | 16.7 / 17.1 / 17.2 ms | 149 / 154 ms | 0 | 8.5 MiB | 893 | 3 |
+
+Live sandboxes stay bounded at three (the anchor and its neighbours). DOM size is constant, and the heap settles at about 8.5 MiB after the first round. All 64 activations played. The same soak on the before build would have failed every activation after the first (root cause 1). That baseline soak and the mobile-emulation soak were not completed in this pass; see the remaining limitations.
+
+**Inactive-card rendering** (`public-dormancy.mjs`; 1300 × 2400 viewport, so several self-driven canvas Flows are visible at once):
+
+| Phase | Before: inactive cards still drawing | After: inactive cards still drawing | After: active card drawing |
+| --- | --- | --- | --- |
+| Opening Flow active | 1 of 1 | 0 of 1 | yes |
+| Next Flow activated | 2 of 2 | 0 of 2 | yes, resumed |
+
+**Scene transitions, mixed technologies on the public Flow route** (6 scenes of 6 s: SVG, three.js physical, raw WebGL with engine-managed resolution, self-driven canvas, composite with layers appearing and disappearing, three.js standard):
+
+| Build | Handover waits | Flash frames (surface / black / white) | Entry window at 0.5 s (lowest scene) | Host p95 / p99 | Audio drift (max) |
+| --- | --- | --- | --- | --- | --- |
+| Before | 135, 32, 16, 32, 115 ms | 0 / 0 / 0 of 696 | 20 FPS (three.js) | 17.1 / 17.3 ms | 5.5 ms |
+| After | 106, 32, 33, 31, 100 ms | 0 / 0 / 0 of 710 | 22 FPS (three.js) | 17.2 / 17.3 ms | 2.6 ms |
+
+No boundary exposed the host surface. Waits of 100–135 ms are three.js scenes finishing their asynchronous first compile and draw behind the outgoing scene, which is the intended behaviour. The public Flow player surface is black in both themes, so an exposed surface would have shown as black, and none did. Light theme surfaces appear only behind theme-inheriting players (explorations and the Library). The atomic handover covers them by construction, but this pass did not capture them.
+
+**The Death of a Star (archived original), public Flow route, fixed high, Intel UHD:**
+
+| Measure | Before | After (GPU-aware pacing) |
+| --- | ---: | ---: |
+| Navigation to first frame / first advancing frame | 16,676 / 16,826 ms | 16,056 / 16,207 ms |
+| Initialisation to first frame | 16,385 ms | 15,699 ms |
+| Handover waits | 172, 126, 295, 324 ms | 163, 164, 202, 272 ms |
+| Flash frames at 4 boundaries | 0 of 192 | 0 of 235 |
+| Host animation-frame p50 / p95 / p99 | 16.7 / 116.6 / 199.9 ms | 16.7 / 16.8 / 66.7 ms |
+| Longest task | 168 ms | 87 ms |
+| Scene FPS (1–5) | 18.3, 15.2, 15.9, 14.0, 12.1 | 16.3, 14.6, 14.5, 13.9, 12.1 |
+| Scene acknowledgement-interval p95 | 97–195 ms | 69–89 ms |
+| Audio drift (max) | 7 ms | 6.9 ms |
+
+Pacing keeps the page responsive while a production is GPU-bound: host frame p95 fell from 117 ms to 17 ms. Frame delivery also became more even: acknowledgement-interval p95 fell from 97–195 ms to 69–89 ms. Acknowledged FPS fell by 0–2 FPS per scene. Some acknowledgements counted before pacing were commits the GPU had not yet completed. The production remains GPU-bound at 47–91 ms of shader time per frame.
+
+The specialised-shader draft before this change, for comparison:
+
+- first frame 5.7 s;
+- scene 1 at 30 FPS;
+- compile waits of 42 s (scene 2) and 64 s (scene 4) on the public route;
+- the same authored compile cost as in Studio.
+
+### Engine limitations versus authored cost
+
+| Observation | Classification |
+| --- | --- |
+| Death of a Star first frame 16–21 s; specialised draft scene 2 and 4 waits of 42–64 s | Authored. Driver compile time of the scenes' fragment shaders on Direct3D. The engine starts the compile first, prioritises the visible scene and holds the previous frame, but cannot shorten driver work. The GLSL skill gives the fixes. |
+| Death of a Star at 12–18 FPS | Authored. 47–91 ms of GPU time per frame at the authored buffer size. Opting into `context.resolution` would let adaptive quality reduce it. |
+| Prepared activation never starting | Engine defect, fixed. |
+| Inactive self-driven content rendering | Engine defect, fixed. |
+| Host jank under GPU-bound content | Engine behaviour, fixed (pacing). |
+| About 80 ms of three.js evaluation per sandbox for non-three content | Engine cost, accepted for now. |
+
+### Release readiness
+
+| Criterion | Status |
+| --- | --- |
+| Cold first frame under 2 s for efficient content | Met: 0.5–0.66 s median, worst 0.94 s (all four technologies). |
+| Prepared Flow under 200 ms | Met: 126–134 ms median. The worst in the soak was 226 ms (one of 64). |
+| Warm activation near-instant | Met for prepared cards. Warm reload is 0.36–0.47 s to first frame. |
+| No flashes at scene boundaries | Met on every captured public boundary (mixed technologies, Death of a Star). The light theme-inheriting surface is not yet captured. |
+| Audio and clock coherent | Met: maximum drift 2.6–7 ms. Subtitles follow the same clock. |
+| Bounded feed resources | Met: 3 sandboxes, constant DOM, about 8.5 MiB heap across 4 rounds. |
+| Inactive cards idle | Met for self-driven content (deferred), and for clock-driven content as before. |
+| Mobile | Not verified in this pass (emulated run stopped; real hardware not available). |
+
+### Remaining limitations and work not completed
+
+- **Runs stopped before completion.** The machine ran low on memory, and three runs were stopped: the Journey route run with the mixed fixture in a light theme, the before-build feed soak and the mobile-emulation feed soak. None has a result in this section. The harness fix the Journey run needed (opening the player from the watch cover) is in place.
+- **Not exercised here.**
+  - Library open/close during Flow;
+  - distant seeks and fullscreen on the Journey route;
+  - long-session (over 30 minutes) memory.
+  The earlier 90-scene Journey seek check (604 ms first frame) still applies to the scene-window path. The feed soak exercises Flow activation, pause and resume, but not the Library.
+- **Lazy three.js.** Splitting three.js from the sandbox runtime would save about 80 ms of evaluation per non-three sandbox. Doing it needs the governed `WebGLRenderer` subclass to be created after a dynamic load, a second CSP-permitted script, and export-renderer changes. Revisit if cold start becomes the constraint.
+- **Engine-managed resolution is opt-in.** Productions that size raw WebGL or Canvas buffers themselves keep their authored cost. The AI guidance now recommends the prop for new work.
+- **Live catalogue.** The live-catalogue check was not repeated. All public measurements here come from the local fixture running the real routes and server build.

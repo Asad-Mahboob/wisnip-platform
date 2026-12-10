@@ -7,6 +7,34 @@ function setup(requireVisual = true) {
   return new ProductionRuntime(createProduction("Readiness test"), driver, { requireVisual });
 }
 describe("Production readiness", () => {
+  it("resumes a play request held by buffering, even if the buffering was momentary", async () => {
+    const r = setup();
+    try {
+      await r.prepare();
+      r.setVisualReady(true);
+      r.setSceneBuffering(true);
+      await r.play({ silent: true });
+      expect(r.getSnapshot().clock.status).toBe("paused");
+      r.setSceneBuffering(false);
+      expect(r.getSnapshot().clock.status).toBe("playing");
+    } finally { r.dispose(); }
+  });
+  it("resumes playback interrupted by buffering, but not after an explicit pause", async () => {
+    const r = setup();
+    try {
+      await r.prepare();
+      r.setVisualReady(true);
+      await r.play({ silent: true });
+      r.setSceneBuffering(true);
+      expect(r.getSnapshot().clock.status).toBe("paused");
+      r.setSceneBuffering(false);
+      expect(r.getSnapshot().clock.status).toBe("playing");
+      r.setSceneBuffering(true);
+      r.pause();
+      r.setSceneBuffering(false);
+      expect(r.getSnapshot().clock.status).toBe("paused");
+    } finally { r.dispose(); }
+  });
   it("initializes pending", async () => {
     const r = setup();
     try {

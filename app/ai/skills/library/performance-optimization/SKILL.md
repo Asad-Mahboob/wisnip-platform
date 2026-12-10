@@ -30,6 +30,7 @@ metadata:
 
 ## Lifecycle and memory
 Dispose geometries, materials, textures and render targets in cleanup; call `renderer.dispose()`. A scene that recreates its renderer on each render leaks GPU contexts and eventually loses rendering entirely.
+While a player is inactive (an off-focus Flow card, a hidden or covered player), the runtime defers `requestAnimationFrame` callbacks and resumes them when the player is active again. Drive animation from the `frame` prop; a self-driven loop must not assume it runs continuously or use wall-clock time to catch up.
 
 ## Export
 Export renders each frame deterministically in headless Chromium (SwiftShader, CPU). Heavy shaders that are fine on a GPU can take seconds per frame there. Measure with the render tool's `averageFrameMs`; anything above ~1500 ms per frame at 640 px will make long exports slow — reduce shader steps or resolution-dependent work for the `ultra` export path only if the visual result is equivalent.
@@ -64,3 +65,26 @@ Use `render_production_frames` metrics (`openMs`, `averageFrameMs`) before and a
   cleanup. Compute static artwork once into a texture or an offscreen canvas.
 - Draw the first frame inside the mount effect (not only on the next
   animation frame) so the scene is presentable as soon as it is mounted.
+
+## Engine-managed resolution for raw WebGL and Canvas 2D (opt-in)
+three.js renderers follow adaptive quality automatically. A raw WebGL or 2D
+canvas keeps the drawing-buffer size it sets itself, unless it opts in with
+the `resolution` prop (`{ scale, width, height }`): it equals the authored
+size at fixed high quality, and under automatic quality follows the displayed
+size and load (for example 0.75 when a 640×800 production is shown at 480×600).
+```jsx
+export default function Scene({ frame, width, height, resolution }) {
+  const w = resolution?.width ?? width, h = resolution?.height ?? height;
+  // ...create the context once; size-dependent state belongs in the draw effect.
+  useLayoutEffect(() => {
+    gl.viewport(0, 0, w, h);
+    gl.uniform2f(resLocation, w, h);            // shader coordinates stay correct
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }, [frame, w, h]);
+  return <canvas ref={ref} width={w} height={h} style={{ width: "100%", height: "100%", display: "block" }} />;
+}
+```
+For Canvas 2D keep authored coordinates with
+`ctx.setTransform(resolution.scale, 0, 0, resolution.scale, 0, 0)` before drawing.
+Changing the canvas size clears it, so always draw in the same effect that
+depends on `w` and `h`. Never hard-code the viewport or resolution uniform.
