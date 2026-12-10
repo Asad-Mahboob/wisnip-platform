@@ -200,5 +200,7 @@ export function buildRenderRequest(
     modules: resources?.modules,
 
     imports: resources?.imports,
+
+    scene: scene?.scene.id,
   };
 }

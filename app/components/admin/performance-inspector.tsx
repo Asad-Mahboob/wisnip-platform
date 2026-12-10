@@ -233,6 +233,34 @@ export const PerformanceInspector = memo(function PerformanceInspector({
               </div>
             ))}
           </div>
+          {!!current?.metrics.sceneEntries.length && (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <caption className="mb-2 text-left text-sm">Scene entry and acknowledged playback frames</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Scene</th>
+                    <th scope="col">First acknowledgement</th>
+                    <th scope="col">Presented</th>
+                    <th scope="col">500 ms</th>
+                    <th scope="col">1 s</th>
+                    <th scope="col">2 s</th>
+                    <th scope="col">5 s</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {current.metrics.sceneEntries.slice(-8).map((entry, index) => (
+                    <tr key={entry.sceneId + "-" + index}>
+                      <th scope="row">{entry.name}</th>
+                      <td>{fmt(entry.firstAckMs, " ms")}</td>
+                      <td>{fmt(entry.presentedMs, " ms")}</td>
+                      {entry.windows.map(window => <td key={window.durationMs}>{window.acknowledgedFrames}</td>)}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
           <div className="rounded-lg border border-border p-3">
             <p className="text-sm">
               Rolling P95 round-trip latency (500 ms sampling)

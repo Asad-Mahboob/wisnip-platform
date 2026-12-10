@@ -576,6 +576,9 @@ export class ProductionRuntime {
   private emit(clock: ClockSnapshot): void {
     const version = ++this.snapshotVersion;
     const snapshot = this.resolveSnapshot(clock);
+    const scene = snapshot.scene;
+    if (this.requireVisual && clock.status === "playing" && scene)
+      this.performance.enterScene(scene.scene.id, scene.scene.name, scene.startFrame, scene.endFrame);
 
     for (const listener of [...this.listeners]) {
       if (version !== this.snapshotVersion) break;

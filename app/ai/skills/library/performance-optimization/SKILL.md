@@ -46,3 +46,21 @@ Use `render_production_frames` metrics (`openMs`, `averageFrameMs`) before and a
   and an estimated presentation delay. If GPU time dominates the budget, reduce
   per-pixel shader work; quality reductions are not applied when rendering is
   already within budget.
+
+## Scene boundaries and preparation (runtime behaviour)
+- Each scene mounts behind the outgoing scene, which stays visible (frozen at
+  its last frame) until the incoming scene has drawn: no black or white gap,
+  and no authored fade is needed to hide loading. Authored transitions are for
+  storytelling, not for concealing preparation.
+- A layer that appears or ends within a scene mounts or unmounts on its own;
+  the scene's other layers keep their canvases and GPU resources. Keep
+  persistent renderers in the scene component, not in short-lived layers.
+- Upcoming scenes' literal shaders are compiled in timeline order while the
+  current scene plays (and while paused in Studio). Preparation time is
+  bounded by the scenes before it: a scene whose shader takes longer to
+  compile than the preceding scenes last will still wait at its boundary.
+- Create GPU resources once at mount (inside `useEffect` with stable
+  dependencies), draw each frame from a separate effect, and release them in
+  cleanup. Compute static artwork once into a texture or an offscreen canvas.
+- Draw the first frame inside the mount effect (not only on the next
+  animation frame) so the scene is presentable as soon as it is mounted.

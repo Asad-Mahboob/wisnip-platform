@@ -115,3 +115,138 @@ The code changes leave authored assets and production documents intact. Artistic
 - Studio and Create mode `app/studio/live-preview.tsx`, `app/components/admin/performance-inspector.tsx` and `app/ai/graphs/assistant.server.ts`.
 - Performance data and source review `app/runtime/performance/performance-monitor.ts` and `app/runtime/performance/visual-source-review.ts`.
 - Regression tests `tests/scene-window.test.ts` and `tests/shader-warmup.test.ts`.
+
+## Scene-entry follow-up
+
+### Equivalent startup measurements
+
+Three sequential trials per build used the same local SVG Flow and DOM Studio fixtures, with a fresh Chrome profile per trial and a same-context reload for warm Flow. Both fixtures use the same first-acknowledgement path in all builds because they do not use asynchronous Three.js draws. The follow-up column is the candidate with concurrent sandbox and compiler startup. The previous headline regressions of 35.2% and 39.6% did not reproduce. The same workloads showed median regressions of 7.5% and 2.9% at `5d386d4`, respectively, with overlapping trial ranges. The change in Three.js measurement semantics cannot explain these particular fixture timings.
+
+| Metric | 0781cc6 median / worst | 5d386d4 median / worst | Follow-up median / worst |
+| --- | ---: | ---: | ---: |
+| Flow cold first acknowledgement | 922 / 1,384 ms | 991 / 1,065 ms | 890 / 900 ms |
+| Flow warm first acknowledgement | 650 / 724 ms | 685 / 793 ms | 475 / 715 ms |
+| Studio first acknowledgement | 1,526 / 1,743 ms | 1,571 / 2,067 ms | 1,399 / 1,543 ms |
+
+In these trials, the follow-up candidate's medians were 10%, 31% and 11% lower than `5d386d4`, respectively. These are lightweight fixture results. They do not establish a general improvement for heavy scenes or explain the difference between past live Matter timestamps.
+
+The local Studio harness uses read-only exports of the archived original and the active Specialised Shaders draft. Both contain five scenes spanning 138.5 seconds at 30 FPS. The harness leaves visual source, subtitles and the authored 640 × 800 drawing buffers intact. It omits audio and external resource references from the local fixture to isolate rendering. Neither database document was changed.
+
+An initial run of the archived original on `5d386d4` acknowledged its first frame 17.9 seconds after Studio activation. It sampled median GPU times of 49.9, 58.0 and 58.0 ms in the first three scenes. The first three scenes therefore exceed a 33.3 ms budget even outside their entrances. Playback stopped at the fourth scene boundary after its first frame was acknowledged. In a second baseline run with the Specialised Shaders draft at fixed high, the opening median was 14.3 ms, but the first scene boundary produced a 45.4 s acknowledgement gap and stopped at frame 600. The remaining scenes were never reached in those baseline runs.
+
+Studio paused the master clock when it encountered an unfinished shader, then updated readiness without restoring the user's playback intent. The preview now restores readiness after the incoming frame acknowledges, and Studio resumes if the user still intends playback. The Inspector tracks counts in the first 500 ms, 1 s, 2 s and 5 s of each observed playback entry separately from its rolling FPS. It timestamps the host's scene observation and counts matching acknowledgements that arrive while playing. Those counts include time lost to a preparation pause and are distinct from compositor presentation. Inspector history is bounded to 64 entries.
+
+Studio starts the sandbox while the optional TypeScript transpiler loads and hands visual resources to the preview as soon as they resolve so required audio preparation can continue concurrently. The GPU diagnostics sample every fourth commit and avoid querying disjoint status until a result is available. Three.js avoids reapplying a governed pixel ratio already in effect. Raw shader lookups reuse the exact source key across frames. These changes retain the authored drawing buffer size, shader inputs and render order.
+
+The final scheduling change submits speculative Studio shader work after the current scene's first acknowledgement during playback. That avoids launching the next compilation before the current scene's context creation and initial mount. A compile already submitted to the driver can still compete with ongoing draws. The fixed-quality runs below measured the earlier candidate with playback recovery and reduced timing-query frequency, before this ordering change and the final resource and cache changes.
+
+Each Death of a Star scene creates one WebGL context and draws a full-screen triangle with a different fragment shader. The sources allocate neither textures nor render targets. A texture cache, render-target pool or geometry batching therefore cannot remove the cost measured in this production. WebGL program handles are context-local. Reusing them across authored canvases would require an explicit shared-context API and careful ownership of mutable state. Three.js already manages its program cache inside each renderer. A benchmark of opt-in resource reuse needs a workload that uses the same resources repeatedly.
+
+### Specialised draft at fixed high
+
+One updated-build run reduced Studio activation to first draw from 3,174 to 2,884 ms. Each run launched Chrome with a fresh profile. The updated run advanced through scenes 2 and 3 before the 190 s watchdog at frame 1993. The harness counted acknowledgements in wall-clock windows from the preceding scene's last acknowledgement, using the Studio playhead to assign scenes. The opening windows include time spent setting the fixed preset. These are indicative entry measurements, with frame attribution limited by the Studio playhead update cadence.
+
+| Scene | Before entry at 0.5 / 1 / 2 / 5 s | After entry at 0.5 / 1 / 2 / 5 s | After boundary gap | After median GPU time |
+| --- | ---: | ---: | ---: | ---: |
+| A living star | 0 / 14 / 22 / 26.8 FPS | 8 / 19 / 24.5 / 27.8 FPS | Opening | 14.3 ms |
+| The hidden furnace | 0 / 0 / 0 / 0 FPS | 0 / 0 / 0 / 0 FPS | 27.1 s | 57.6 ms |
+| The point of no return | Unreached | 0 / 0 / 0 / 0 FPS | 44.5 s | 81.6 ms |
+| The collapse and explosion | Unreached | Unreached | — | — |
+| A new beginning | Unreached | Unreached | — | — |
+
+GPU timer sampling frequency changed, so isolated maxima are especially sensitive to which commits were sampled. The harness timed 5.3–6.3 ms for scene WebGL context creation once the raw shader warmer let each scene mount. Authored synchronous status calls each took at most 8 ms at those mounts. This rules out measured canvas creation and shader status waits inside the mounted component as an explanation for the tens-of-seconds gaps. The runtime holds the previous frame before mounting while it waits for the speculative shader task. Waiting can include driver compilation, scheduling and GPU/process contention. The browser exposes completion status and elapsed wall time, so those contributions remain unresolved. No comparable sustained baseline exists for scenes 2–5 in this run.
+
+### Archived original at fixed high
+
+The updated build reached the final frame, 4154, across all five scenes. Studio activation to the opening draw took 16.09 s in this run. The first row uses the Play click as its window origin. Remaining rows use the last acknowledgement before the boundary.
+
+| Scene | Entry at 0.5 / 1 / 2 / 5 s | Boundary gap | GPU p50 / p95 | Acknowledgement interval p95 |
+| --- | ---: | ---: | ---: | ---: |
+| A living star | 20 / 18 / 15.5 / 13.4 FPS | 4 ms from Play | 69.5 / 89.7 ms | 92.5 ms |
+| The hidden furnace | 12 / 14 / 15.5 / 15.2 FPS | 325 ms | 61.3 / 85.2 ms | 93.6 ms |
+| The point of no return | 0 / 10 / 12 / 13.4 FPS | 627 ms | 68.9 / 99.8 ms | 98.5 ms |
+| The collapse and explosion | 0 / 0 / 0 / 0 FPS | 16.08 s | 76.4 / 107.3 ms | 105.1 ms |
+| A new beginning | 0 / 0 / 0 / 0 FPS | 28.11 s | 87.8 / 128.5 ms | 129.5 ms |
+
+The first three contexts took 5, 110 and 374 ms to create and the total timed authored status waits at their mounts were about 8, 131 and 51 ms. That work accounts for much of the sub-second entry gaps at scenes 2 and 3. At the two expensive late boundaries, context creation took about 6 and 10 ms and total timed status waits about 10 and 34 ms. Most of those gaps occurred before the component mounted. The last two shaders also have the highest sustained GPU time. The fixed-high original exceeds budget throughout the production. Completion demonstrates playback recovery. It provides no evidence of improved GPU capacity, zero-flash transitions or restored 30 FPS.
+
+## Engine stabilisation: transitions, shader preparation and scene entry
+
+### Root causes (measured on Intel UHD, Chrome/ANGLE Direct3D 11)
+
+A standalone benchmark compiled each Death of a Star fragment shader in a fresh browser profile with `KHR_parallel_shader_compile`:
+
+| Shader | Archived original | Specialised draft |
+| --- | ---: | ---: |
+| Scene 1 | 12,630 ms | 1,567 ms |
+| Scene 2 | 19 ms (same program as scene 1) | 38,353 ms |
+| Scene 3 | 6 ms (same program) | 49,095 ms |
+| Scene 4 | 21,768 ms | 85,052 ms |
+| Scene 5 | 39,452 ms | 4,050 ms |
+
+After the host page had compiled them, a separate context in an opaque-origin sandboxed iframe linked all five with synchronous status queries in 5–8 ms each. The tens-of-seconds waits are therefore real driver compilation (the HLSL compiler inlines the noise functions and unrolls constant loops), not polling, duplicate work or readiness detection. Warming in the host page does let the sandbox reuse the compiled program, so one compile per program per browser session is enough.
+
+Concurrency: five programs submitted together took 65.6 s of wall time and stretched the opening program from 12.6 s to 41.7 s. Two late programs together took 45.6 s, against 61.3 s one after the other.
+
+The boundary stalls came from scheduling. Studio started compiling only the *next* scene, and only after the current scene's first acknowledgement during playback. The archived original's 39.5 s fifth-scene shader therefore began about 26 s before it was needed. The fourth scene's program was still compiling when the fourth boundary arrived, and in the baseline run below playback stopped there.
+
+Two structural sandbox defects could expose the host surface or remount content:
+
+- The visual tree was keyed by a signature of *all* visual ids. Any layer appearing or ending within a scene remounted every visual in it, recreating canvases, WebGL contexts and shaders mid-scene.
+- At a scene change, the outgoing scene's DOM was removed in the same commit that inserted the incoming scene, before the incoming scene had drawn. Three.js scenes compile asynchronously on their first draw, and `requestAnimationFrame`-driven scenes draw on the next frame. In both cases the browser could paint the transparent sandbox over the host background: black in Studio, the theme surface (white in light themes) in public playback.
+
+### Changes
+
+| Area | Change |
+| --- | --- |
+| Atomic handover (`sandbox-entry.tsx`) | Each scene renders in its own layer keyed by scene id. A new scene mounts behind the outgoing one, which stays visible and frozen at its last frame. The layers swap in a single synchronous commit once the incoming scene has run its effects and finished its pending three.js first draws, every WebGL canvas in it has drawn (bounded at 1.5 s for canvases that never draw), and one animation frame has passed. The incoming layer stays composited behind a 1 px clip so WebGL presents normally. The outgoing scene's modules stay loaded until the swap. The sandbox reports `wisnip:scene-presented` with the wait. Fit-width documents keep a single in-flow tree. |
+| In-scene layers | The error boundary resets when the visual structure changes instead of remounting the scene, so layers mount and unmount individually. |
+| Shader scheduling (`shader-warmup.ts`) | Requests made in one task are prioritised together. Foreground work (the visible or about-to-be-visible scene) runs alone. Upcoming-scene work runs two programs at a time (on devices with at least 4 cores) and never starts while foreground work is in flight or queued. Foreground completion is polled every 16 ms and background every 100 ms. Exact-source deduplication and cancellation of queued work are unchanged. |
+| Studio and Flow look-ahead (`visual-preview.tsx`) | Once the visible scene has drawn, the next scenes within 4 scenes or 180 s are queued nearest-first. Preparation also continues while paused and is released on seek, suspension or unmount. The opening scene's compile now starts at preview setup and overlaps sandbox start-up and asset preparation. Journey playback keeps its fetch-and-prepare scene window and gains the same concurrency policy. |
+| Adaptive quality (`quality-controller.ts`) | A 2 s scene-entry grace period: mounting, first compilation and first draws cannot trigger reductions. Stall-triggered reductions no longer count as a failed level, so recovery after a transient stall needs the normal 8 s of healthy playback instead of doubling for the rest of the session. |
+| Diagnostics | Scene-entry windows count only frames visible on screen and record time to presentation and the handover wait. |
+| AI authoring | The GLSL and performance skills and the Create-mode guidance explain the measured Direct3D compile behaviour, reuse of noise results, WebGL2 uniform-bounded loops, static/dynamic separation and the runtime's handover semantics. Scene-source review flags fragment shaders with 12 or more calls to looping functions. |
+
+### Death of a Star in Studio (fixed high, Intel UHD)
+
+The continuity harness (`node_modules/.cache/wisnip-death-continuity.mjs`) adds composited-frame capture (CDP screencast, PNG) from 1.5 s before to 2.5 s after every boundary. Each frame's preview area is analysed for exact `#000` (the Studio host surface) and `#fff` pixels; a frame counts as a flash when more than 30% of the preview is either. The authored space background is about rgb(2, 2, 5), so the test separates authored darkness from an exposed host surface. Same fixture, viewport, Chrome build and fresh profile for each run; one run each.
+
+| Run | Reached | Boundary stalls | Handover waits | Flash frames (black / white) | Studio activation to first frame |
+| --- | --- | --- | --- | --- | ---: |
+| Archived original, `5d386d4`, fixed high | Frame 1996 of 4155; stopped at the fourth boundary until the 330 s watchdog | 15.2 s, then stopped | — | 0 / 0 over 179 captured frames (3 boundaries) | 15,486 ms |
+| Archived original, this change, fixed high | End (4154) | None; entry gaps 173–401 ms | 41, 167, 159, 131 ms | 0 / 0 over 268 frames (4 boundaries) | 16,772 ms |
+| Archived original, this change, adaptive | End | None; entry gaps 289–620 ms | 232, 156, 106, 219 ms | 0 / 0 over 229 frames | 14,204 ms |
+| Specialised draft, this change, fixed high | End | 41.9 s (scene 2) and 62.5 s (scene 4) | 32, 82, 20, 41 ms | 0 / 0 over 520 frames | 3,133 ms |
+
+Entry gaps count from the last acknowledgement before the boundary to the first visible acknowledgement of the incoming scene. They include the incoming scene's context creation, its first draw of a full-screen program and the one-frame handover.
+
+Per-scene playback at fixed high, this change:
+
+| Scene | Original entry 0.5 / 1 / 2 / 5 s (FPS) | Original GPU p50 / p95 | Specialised entry 0.5 / 1 / 2 / 5 s | Specialised GPU p50 / p95 |
+| --- | ---: | ---: | ---: | ---: |
+| A living star | 18 / 19 / 20 / 20.2 | 47.1 / 55.0 ms | 30 / 30 / 30 / 30 | 14.3 / 17.2 ms |
+| The hidden furnace | 10 / 13 / 15 / 16.6 | 61.2 / 78.7 ms | 0 (41.9 s compile wait) | 48.0 / 50.8 ms |
+| The point of no return | 4 / 8 / 11.5 / 13 | 64.8 / 75.4 ms | 4 / 6 / 6.5 / 9.2 | 49.9 / 110.5 ms |
+| The collapse and explosion | 8 / 10 / 10 / 11.4 | 81.3 / 100.0 ms | 0 (62.5 s compile wait) | 17.9 / 47.7 ms |
+| A new beginning | 4 / 7 / 6.5 / 7.8 | 90.9 / 106.3 ms | 20 / 26 / 28 / 28.8 | 17.9 / 23.1 ms |
+
+Interpretation:
+
+- **Playback reliability.** Both versions now play to the end. The archived original has no boundary stall: its fourth- and fifth-scene programs finish compiling, two at a time, while the first three scenes play. Before this change it stopped at the fourth boundary.
+- **Visual continuity.** No captured frame exposed the host surface at any boundary, in either version, at fixed or adaptive quality. The pre-change run also showed none at its three boundaries: in this Studio fixture, raw WebGL scenes draw synchronously in their mount effect, so the old swap rarely left a painted gap. The structural exposure remains for asynchronously drawn three.js scenes, `requestAnimationFrame`-driven scenes and light public themes; the handover now prevents it by construction, but this production does not exercise those paths.
+- **Remaining stalls are authored compile cost.** The specialised draft's scene 2 and scene 4 programs need 38 s and 85 s of driver compilation, while the scenes before them last 20 s and 22 s (plus preceding preparation time). Measured from the start of playback, no scheduler can have them ready. During the wait, the outgoing frame stays on screen and the Studio clock pauses with the picture, then resumes; no flashes or stops occurred. Fix: rewrite those two shaders as the GLSL skill describes (its scene 1 and 5 shaders compile in 1.6 s and 4 s).
+- **Frame rate is authored GPU cost.** The archived original's scenes cost 47–91 ms of GPU time per frame at its authored 640 × 800 buffer, above the 33.3 ms budget at any quality. Adaptive quality cannot reduce raw-WebGL drawing buffers the scene sizes itself: the governor scales three.js renderers only. The specialised draft's scenes 1 and 5 hold about 30 FPS.
+- **First frame** is dominated by the opening program's compile (12.6 s for the original, 1.6 s for the specialised draft) in a fresh profile. Starting that compile at preview setup overlaps about 1 s of sandbox start-up, but run-to-run compile variance exceeded that saving (15.5 s versus 16.8 s and 14.2 s). Chrome's on-disk shader cache makes repeat visits much faster in real profiles. The harness uses fresh profiles, so these are worst-case cold numbers.
+
+Regression checks after the change:
+
+- Studio Canvas, raw WebGL and three.js smoke fixtures drew non-blank pixels, then played, entered fullscreen and seeked without errors. First frames were 1,055–1,216 ms, against 1,696–2,191 ms in the earlier smoke table. The raw WebGL and three.js pixel hashes match earlier recorded runs byte for byte.
+- The 90-scene Journey fixture resumed after boundary seeks at 30 seconds, 25 minutes and 44.5 minutes, with a first frame at 604 ms.
+- 77 targeted Vitest tests passed, along with typecheck and the production build.
+
+### Still open
+
+- The specialised draft's scene 2 and 4 shaders need authored compile-cost reductions; the engine cannot prepare 38–85 s of driver work inside a 20 s scene.
+- Raw WebGL scenes size their own drawing buffers, so adaptive quality cannot reduce their GPU cost. A sandbox-level canvas-size governor would change authored resolution semantics, so it needs a design decision and visual review.
+- Public Flow feed scrolling, long-session memory and mobile thermal behaviour were not re-measured in this pass. The live-catalogue playback check returned no Flows from the local environment.
+- The flash test is calibrated to the Studio host surface and this production's palette. A light-theme public fixture with a three.js scene would exercise the remaining asynchronous path directly.

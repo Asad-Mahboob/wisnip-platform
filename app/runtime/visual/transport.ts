@@ -280,6 +280,8 @@ export class VisualTransport {
           visuals,
 
           displayScale: request.displayScale,
+
+          scene: request.scene,
         },
       });
     } catch (error) {

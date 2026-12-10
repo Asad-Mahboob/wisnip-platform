@@ -61,3 +61,27 @@ background before a scene plays, but cost still scales with shader size.
   multiplying their result by 0.
 - Write shader sources as plain string or template literals (no `${}`
   interpolation) so the runtime can find and prepare them ahead of playback.
+
+### What makes Direct3D compilation slow (measured on Intel UHD, Chrome/ANGLE)
+The Death of a Star shaders needed 12.6 s, 21.8 s and 39.5 s of driver
+compilation each; the same sources linked again in 5–8 ms once compiled. The
+HLSL compiler inlines every function call and unrolls constant-bound loops, so
+cost grows with the *expanded* code, not the text length:
+- A 5-octave `fbm()` with an 8-hash value noise expands to about 40 noise
+  evaluations per call; calling it 30 times expands to over a thousand.
+  Call expensive noise a handful of times and reuse the results (`vec3 w = ...;`
+  then derive several features from `w`).
+- Constant loops around such calls multiply again (`for (int j = 0; j < 5; j++)
+  { fbm(...); fbm(...); }` is 10 inlined fbm calls). Prefer fewer layers.
+- In WebGL2 (`#version 300 es`) a loop bounded by a `uniform int` is not
+  unrolled and compiles far faster; break early with `if (i >= uOctaves) break;`.
+- Keep one scene's phases in its own shader (see above): code behind a zero
+  weight is still compiled.
+- Static parts (a star field, a backdrop texture) can be rendered once to a
+  framebuffer texture at mount and sampled each frame instead of recomputed.
+
+The runtime prepares upcoming scenes during playback and keeps the outgoing
+scene on screen until the incoming one has drawn, so a correct scene never
+flashes; but a shader that compiles slower than the scenes before it can last
+still pauses playback at its boundary. Never hide that with fades; make the
+shader cheaper to compile.

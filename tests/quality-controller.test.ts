@@ -90,3 +90,27 @@ describe("recovery hysteresis", () => {
     expect(quality.getQuality().level).toBe("medium");
   });
 });
+
+describe("scene entry", () => {
+  it("ignores stalls and slow frames while a new scene enters", () => {
+    const quality = new QualityController();
+    quality.enterScene(0);
+    quality.observe(0, 5, 0, 30, 1);
+    quality.observe(1700, 400, 0, 30, 1);
+    for (let t = 1750; t < 2000; t += 50) quality.observe(t, 60, 0, 30, 1);
+    expect(quality.getQuality().level).toBe("high");
+    // After the grace period, a sustained overload is still handled.
+    for (let t = 2000; t <= 4200; t += 50) quality.observe(t, 40, 0, 30, 1);
+    expect(quality.getQuality().level).toBe("medium");
+  });
+
+  it("recovers from a stall reduction without the failed-level penalty", () => {
+    const quality = new QualityController();
+    quality.observe(0, 5, 0, 30, 1);
+    quality.observe(2000, 5, 0, 30, 1);
+    expect(quality.getQuality().level).toBe("medium");
+    // Four healthy two-second windows plus the cooldown restore the level.
+    for (let t = 2000; t <= 11000; t += 1000 / 30) quality.observe(t, 5, 0, 30, 1);
+    expect(quality.getQuality().level).toBe("high");
+  });
+});

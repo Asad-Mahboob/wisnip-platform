@@ -11,8 +11,9 @@ export type VisualContext = {
 export type VisualModuleRegistration = { id: string; code: string; imports?: Record<string,string> };
 export type CompiledVisual = { id: string; code: string; resourceModuleId?: string; entryPoint?: string; context: VisualContext; children: CompiledVisual[] };
 export type RegisteredVisual = { id: string; moduleId: string | null; entryPoint?: string; context: VisualContext; children: RegisteredVisual[] };
-export type VisualRenderRequest = { width: number; height: number; visuals: CompiledVisual[]; modules?: VisualModuleRegistration[]; imports?: Record<string,string>; displayScale?: number };
-export type VisualFrameRequest = { sequence: number; width: number; height: number; visuals: RegisteredVisual[]; displayScale?: number };
+/** `scene` identifies the scene whose visuals are rendered; a change of scene is presented atomically. */
+export type VisualRenderRequest = { width: number; height: number; visuals: CompiledVisual[]; modules?: VisualModuleRegistration[]; imports?: Record<string,string>; displayScale?: number; scene?: string };
+export type VisualFrameRequest = { sequence: number; width: number; height: number; visuals: RegisteredVisual[]; displayScale?: number; scene?: string };
 export type VisualRuntimeMessage =
  | { type: "wisnip:register-models"; payload: PreparedVisualModels }
  | { type: "wisnip:register"; modules: VisualModuleRegistration[] }
@@ -30,4 +31,8 @@ export type VisualRuntimeResponse =
      /** Measured GPU execution time of a recent frame (timer queries), when supported. */
      gpuTimeMs?: number; drawCalls?: number;
      /** Estimate: time from the previous commit to the sandbox's next frame. */
-     presentDelayMs?: number };
+     presentDelayMs?: number;
+     /** The frame was committed to an incoming scene that is still hidden behind the outgoing one. */
+     handover?: boolean }
+ /** The incoming scene produced a presentable frame and replaced the outgoing one. */
+ | { type: "wisnip:scene-presented"; scene?: string; waitedMs: number; forced: boolean };

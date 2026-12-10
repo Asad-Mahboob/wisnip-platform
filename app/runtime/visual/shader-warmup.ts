@@ -11,7 +11,7 @@
 // warmer never executes authored code; it compiles GLSL, which WebGL is
 // designed to accept from untrusted pages.
 
-export type ShaderProgram = { version: 1 | 2; vertex: string; fragment: string };
+export type ShaderProgram = Readonly<{ version: 1 | 2; vertex: string; fragment: string }>;
 
 const RAW_CONTEXT = /getContext\s*\(\s*["'`](?:webgl2?|experimental-webgl)["'`]/;
 
@@ -82,18 +82,35 @@ type Waiter = { priority: number; owner: object; finish: () => void };
 type Entry = { program: ShaderProgram; state: "queued" | "compiling" | "ready" | "failed"; queuedAt: number; waiters: Set<Waiter> };
 type CompileSample = { at: number; queueMs: number; submissionMs: number; completionMs: number; ok: boolean };
 
-const keyOf = (p: ShaderProgram) => p.version + "\u0000" + p.vertex + "\u0000" + p.fragment;
+const programKeys = new WeakMap<ShaderProgram, string>();
+function keyOf(program: ShaderProgram): string {
+  let key = programKeys.get(program);
+  if (key === undefined) {
+    key = program.version + "\u0000" + program.vertex + "\u0000" + program.fragment;
+    programKeys.set(program, key);
+  }
+  return key;
+}
 const MAX_ENTRIES = 96;
 
 /**
- * Compiles programs one at a time in priority order (lowest first): parallel
- * compiles slow each other down, so a queue gets the next-needed scene ready
- * soonest. Polls completion with timers, so the page is never blocked.
+ * Compiles programs in priority order (lowest first) and polls completion with
+ * timers, so the page is never blocked.
+ *
+ * Foreground work (priority <= 0: the scene on screen or about to be) runs
+ * alone: on ANGLE/Direct3D 11 with Intel UHD, compiling five shaders at once
+ * stretched the opening shader from 12.6 s to 41.7 s. Upcoming-scene work
+ * (priority > 0) runs two programs at a time when nothing is in the
+ * foreground: two late Death of a Star shaders finished in 45.6 s together
+ * against 61.3 s one after the other. A program already submitted to the
+ * driver cannot be cancelled, so background work never starts while
+ * foreground work is waiting.
  */
 class ShaderWarmer {
   private entries = new Map<string, Entry>();
   private contexts: Partial<Record<1 | 2, { gl: WebGLRenderingContext | WebGL2RenderingContext; ext: { COMPLETION_STATUS_KHR: number } } | null>> = {};
-  private running = false;
+  private readonly inFlight = new Set<Entry>();
+  private readonly backgroundSlots = typeof navigator !== "undefined" && (navigator.hardwareConcurrency ?? 0) >= 4 ? 2 : 1;
   readonly log: CompileSample[] = [];
   private readonly samplesByOwner = new WeakMap<object, CompileSample[]>();
 
@@ -136,13 +153,15 @@ class ShaderWarmer {
           target.waiters.delete(waiter);
           if (!target.waiters.size && target.state === "queued") this.entries.delete(key);
           resolve();
+          // An abandoned foreground request may unblock background work.
+          if (signal.aborted) this.schedule();
         };
         const waiter = { priority, owner, finish };
         target.waiters.add(waiter);
         signal.addEventListener("abort", finish, { once: true });
       }));
     }
-    void this.pump();
+    this.schedule();
     return Promise.all(pending).then(() => undefined);
   }
 
@@ -166,25 +185,41 @@ class ShaderWarmer {
     for (const [key, entry] of this.entries) if (entry.state === "ready" || entry.state === "failed") { this.entries.delete(key); if (this.entries.size < MAX_ENTRIES) return; }
   }
 
-  private async pump() {
-    if (this.running) return;
-    this.running = true;
-    try {
-      for (;;) {
-        let next: Entry | undefined;
-        let priority = Infinity;
-        for (const entry of this.entries.values()) {
-          if (entry.state !== "queued") continue;
-          for (const waiter of entry.waiters) {
-            if (waiter.priority >= priority) continue;
-            next = entry;
-            priority = waiter.priority;
-          }
-        }
-        if (!next) return;
-        await this.compile(next);
+  private priorityOf(entry: Entry): number {
+    let priority = Infinity;
+    for (const waiter of entry.waiters) priority = Math.min(priority, waiter.priority);
+    return priority;
+  }
+
+  private scheduled = false;
+  /** Requests made in the same task are prioritised together before any starts. */
+  private schedule() {
+    if (this.scheduled) return;
+    this.scheduled = true;
+    queueMicrotask(() => { this.scheduled = false; this.start(); });
+  }
+
+  /** Starts as much queued work as the foreground/background policy allows. */
+  private start() {
+    for (;;) {
+      let next: Entry | undefined;
+      let priority = Infinity;
+      for (const entry of this.entries.values()) {
+        if (entry.state !== "queued") continue;
+        const value = this.priorityOf(entry);
+        if (value < priority) { next = entry; priority = value; }
       }
-    } finally { this.running = false; }
+      if (!next) return;
+      let foreground = false;
+      for (const entry of this.inFlight) if (this.priorityOf(entry) <= 0) foreground = true;
+      if (priority <= 0 ? foreground : foreground || this.inFlight.size >= this.backgroundSlots) return;
+      const entry = next;
+      this.inFlight.add(entry);
+      void this.compile(entry).finally(() => {
+        this.inFlight.delete(entry);
+        this.schedule();
+      });
+    }
   }
 
   private async compile(entry: Entry) {
@@ -211,7 +246,8 @@ class ShaderWarmer {
       submitted = performance.now();
       while (!gl.getProgramParameter(program, ext.COMPLETION_STATUS_KHR)) {
         if (gl.isContextLost()) throw new Error("context lost");
-        await new Promise((resolve) => setTimeout(resolve, 50));
+        // Completion of a program someone is waiting on is noticed sooner.
+        await new Promise((resolve) => setTimeout(resolve, this.priorityOf(entry) <= 0 ? 16 : 100));
       }
       ok = !!gl.getProgramParameter(program, gl.LINK_STATUS);
     } catch {

@@ -89,6 +89,11 @@ const STALL_MEMORY_MS = 4000;
 // time that level has already failed during this session.
 const HEALTHY_WINDOWS = 4;
 const MAX_HEALTHY_WINDOWS = 32;
+// After a scene change, mounting, first compilation, first uploads and the
+// driver's first draws of a new program are one-off costs. They are not
+// evidence about the scene's sustained cost, so no reduction is decided on
+// them.
+export const SCENE_ENTRY_GRACE_MS = 2000;
 
 export class QualityController {
   private initialized = false;
@@ -106,6 +111,7 @@ export class QualityController {
   private readonly transitions: QualityTransition[] = [];
   private listeners = new Set<() => void>();
   private reductionHold: string | null = null;
+  private graceUntil = 0;
 
   /** Applies the starting level for automatic quality, once per runtime. */
   initializeAuto(level: Exclude<QualityLevel, "ultra">): void {
@@ -167,6 +173,11 @@ export class QualityController {
     this.replacements = 0;
     this.healthy = 0;
   }
+  /** Starts a new measurement window that ignores the scene's entry costs. */
+  enterScene(now: number, graceMs = SCENE_ENTRY_GRACE_MS) {
+    this.resetWindow();
+    this.graceUntil = now + graceMs;
+  }
   private restartWindow(now: number) {
     this.start = now;
     this.count = 0;
@@ -191,8 +202,10 @@ export class QualityController {
     this.healthy = 0;
     this.stalls = [];
     if (!this.change(target, reason, now)) return;
-    // Remember that the abandoned level could not be sustained.
-    for (let failed = index; failed > levels.indexOf(target); failed--) {
+    // Remember that the abandoned level could not sustain its cadence. A
+    // stall (a single long gap) has many possible causes, so it does not
+    // lengthen recovery to that level for the rest of the session.
+    if (reason !== "stall") for (let failed = index; failed > levels.indexOf(target); failed--) {
       const level = levels[failed];
       this.failures.set(level, (this.failures.get(level) ?? 0) + 1);
     }
@@ -225,6 +238,10 @@ export class QualityController {
     }
     const gap = now - this.lastSample;
     this.lastSample = now;
+    if (now < this.graceUntil) {
+      this.restartWindow(now);
+      return;
+    }
     if (gap > Math.max(STALL_GAP_MS, 6 * budget)) {
       this.stalls = this.stalls.filter(at => now - at < STALL_MEMORY_MS);
       this.stalls.push(now);
