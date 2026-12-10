@@ -45,3 +45,19 @@ Shaders also run in the render worker on SwiftShader (CPU). Ray marching: ≤ 64
 - Fix the smallest region; keep working shaders unchanged.
 
 See `references/fullscreen-template.jsx` for a verified full-screen shader scene.
+
+## Compile and GPU cost (measured)
+
+On integrated GPUs (ANGLE/Direct3D) a full-screen fragment shader is compiled
+synchronously the first time it is used: 15–40 s for a 7–13 KB shader with
+many unrolled loops. The runtime now prepares literal shader sources in the
+background before a scene plays, but cost still scales with shader size.
+- Keep each scene's shader to that scene's own phases. Do not carry every
+  earlier scene's code forward with zero weights: the compiler still compiles
+  it and the GPU still evaluates it. Measured: a star-only shader with identical
+  output compiled 6× faster and rendered 7.7× faster (7 ms against 56 ms per
+  frame at 640×800) than the cumulative shader.
+- Branch around phases whose weight is 0 (`if (w > 0.0) { ... }`) rather than
+  multiplying their result by 0.
+- Write shader sources as plain string or template literals (no `${}`
+  interpolation) so the runtime can find and prepare them ahead of playback.

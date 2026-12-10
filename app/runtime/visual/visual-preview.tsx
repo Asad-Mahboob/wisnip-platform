@@ -1,5 +1,6 @@
 import { detectInitialQuality, qualityTier, rememberQuality } from "../performance/device-quality";
 import { detailScale } from "../performance/quality-controller";
+import { sceneShaderPrograms, shaderWarmer, type ShaderProgram } from "./shader-warmup";
 import type { CompiledVisual } from "./types";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -312,6 +313,45 @@ export function VisualPreview(props: VisualPreviewProps) {
 
     let lastFrameKey = "";
     let measuringSince = 0;
+    // Shader preparation: a scene is presented only once the programs it
+    // links are compiled, so its own synchronous compile cannot freeze the
+    // sandbox. Until then the previous frame stays on screen.
+    const warmer = shaderWarmer();
+    const sceneProgramCache = new WeakMap<object, ShaderProgram[]>();
+    const programsFor = (scene: Parameters<typeof sceneShaderPrograms>[0]) => {
+      const key = (scene.code ?? scene) as object;
+      let list = sceneProgramCache.get(key);
+      if (!list) { list = sceneShaderPrograms(scene); sceneProgramCache.set(key, list); }
+      return list;
+    };
+    let preparingShaders = false;
+    let pausedForShaders = false;
+    let lastAssessment = 0;
+    function shadersReady(snapshot: RuntimeSnapshot): boolean {
+      const scene = snapshot.scene;
+      if (!scene) return true;
+      const list = programsFor(scene.scene);
+      if (!list.length || warmer.isReady(list)) return true;
+      if (!preparingShaders) {
+        preparingShaders = true;
+        manageDeadline();
+        if (!firstFrameAcknowledged) setStatus("Preparing visuals…");
+        // Mid-playback, the clock and audio wait with the picture (hosts that
+        // require visuals); otherwise the previous frame is held.
+        else if (snapshot.clock.status === "playing") { pausedForShaders = true; runtime.setVisualReady(false); }
+        void warmer.prepare(list, -1).then(() => {
+          preparingShaders = false;
+          if (cancelled || failed) return;
+          if (pausedForShaders) { pausedForShaders = false; runtime.setVisualReady(true); }
+          // The wait was preparation, not rendering cost.
+          measuringSince = performance.now();
+          runtime.quality.resetWindow();
+          manageDeadline();
+          render(runtime.getSnapshot());
+        });
+      }
+      return false;
+    }
 
     let lastMetricsTime = 0;
     let lastReplacementCount = 0;
@@ -355,7 +395,8 @@ export function VisualPreview(props: VisualPreviewProps) {
 
     function manageDeadline() {
       if (!deadline) return;
-      if (document.hidden) {
+      // Shader preparation is progress, not a hang: it does not count against the deadline.
+      if (document.hidden || preparingShaders) {
         if (timeout !== undefined) {
           deadline.remaining -= performance.now() - deadline.started;
           stopTimer();
@@ -448,6 +489,7 @@ export function VisualPreview(props: VisualPreviewProps) {
       }
 
       if (canRender.current && !canRender.current(snapshot)) return;
+      if (!shadersReady(snapshot)) return;
       const playing = snapshot.clock.status === "playing";
       if (
         playing &&
@@ -535,6 +577,14 @@ export function VisualPreview(props: VisualPreviewProps) {
       lastFrameKey = "";
 
       readyRef.current = true;
+
+      // Compile every scene's shaders in playback order, starting with the
+      // current scene, so later scene boundaries find them ready.
+      const startScene = runtime.getSnapshot().scene?.sceneIndex ?? 0;
+      production.scenes.forEach((scene, index) => {
+        const list = programsFor(scene);
+        if (list.length) void warmer.prepare(list, index < startScene ? 1000 + index : index - startScene);
+      });
 
       setStatus("Waiting for first rendered frame...");
       startTimeout("First visual frame timed out.", 30000);
@@ -664,6 +714,16 @@ export function VisualPreview(props: VisualPreviewProps) {
               performance.now() - metrics.lastRoundTripMs >= measuringSince;
             if (runtime.clock.getSnapshot().status === "playing" && measurable) {
               const clock = runtime.clock.getSnapshot();
+              // About once a second, decide whether reducing quality could help:
+              // only when rendering itself (GPU or sandbox CPU) is the limit.
+              const assessedAt = performance.now();
+              if (assessedAt - lastAssessment > 1000) {
+                lastAssessment = assessedAt;
+                const f = runtime.performance.frames.snapshot();
+                const budget = 1000 / (clock.fps * clock.playbackRate);
+                const cheap = f.gpuP50Ms != null && f.gpuP50Ms < budget * 0.5 && (f.meanRenderMs ?? 0) < budget * 0.5;
+                runtime.quality.holdReductions(cheap ? "rendering is within budget; the limit is elsewhere" : null);
+              }
               runtime.quality.observe(
                   performance.now(),
                   metrics.lastRoundTripMs,
@@ -676,6 +736,9 @@ export function VisualPreview(props: VisualPreviewProps) {
                 renderTimeMs: Math.max(0, metrics.lastRenderTimeMs),
                 roundTripMs: Math.max(0, metrics.lastRoundTripMs),
                 replacedFrames,
+                ...(typeof message.gpuTimeMs === "number" && Number.isFinite(message.gpuTimeMs) ? { gpuTimeMs: Math.max(0, message.gpuTimeMs) } : {}),
+                ...(typeof message.drawCalls === "number" && Number.isFinite(message.drawCalls) ? { drawCalls: Math.max(0, Math.round(message.drawCalls)) } : {}),
+                ...(typeof message.presentDelayMs === "number" && Number.isFinite(message.presentDelayMs) ? { presentDelayMs: Math.max(0, message.presentDelayMs) } : {}),
               });
             }
           }

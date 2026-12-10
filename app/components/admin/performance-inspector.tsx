@@ -3,14 +3,38 @@ import type { ProductionRuntime } from "../../runtime/production-runtime";
 import type { QualityMode } from "../../runtime/performance/quality-controller";
 import { PerformanceRecorder } from "../../runtime/performance/recorder";
 import { detectBottlenecks } from "../../runtime/performance/bottlenecks";
+import { shaderWarmer } from "../../runtime/visual/shader-warmup";
+
+// Long tasks on this page (the host), over the last 10 seconds.
+const longTasks: [number, number][] = [];
+let longTaskObserver: PerformanceObserver | null = null;
+function observeLongTasks() {
+  if (longTaskObserver || typeof PerformanceObserver === "undefined") return;
+  try {
+    longTaskObserver = new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) longTasks.push([entry.startTime, entry.duration]);
+      while (longTasks.length > 200) longTasks.shift();
+    });
+    longTaskObserver.observe({ type: "longtask" });
+  } catch { longTaskObserver = null; }
+}
 
 type Sample = ReturnType<typeof sample>;
 function sample(runtime: ProductionRuntime) {
+  const now = performance.now();
+  const recent = longTasks.filter(([at]) => now - at < 10_000);
+  const memory = (performance as Performance & { memory?: { usedJSHeapSize: number; jsHeapSizeLimit: number } }).memory;
   return {
     clock: runtime.clock.getSnapshot(),
     metrics: runtime.getPerformanceSnapshot(),
     quality: runtime.quality.getQuality(),
     mode: runtime.quality.getMode(),
+    qualityHold: runtime.quality.getReductionHold(),
+    lastQualityChange: runtime.quality.getTransitions().at(-1) ?? null,
+    shaders: shaderWarmer().metrics(),
+    hostLongTasks: longTaskObserver ? { count: recent.length, totalMs: Math.round(recent.reduce((a, [, d]) => a + d, 0)) } : null,
+    // Chrome-only and coarse (page JS heap, not GPU memory).
+    jsHeapMb: memory ? Math.round(memory.usedJSHeapSize / 1048576) : null,
   };
 }
 const button =
@@ -46,6 +70,7 @@ export const PerformanceInspector = memo(function PerformanceInspector({
   }, [runtime]);
   useEffect(() => {
     if (!open && !recording) return;
+    observeLongTasks();
     const tick = () => {
       const value = sample(runtime);
       setCurrent(value);
@@ -145,7 +170,17 @@ export const PerformanceInspector = memo(function PerformanceInspector({
               ],
               ["Host frame scheduling", fmt(f?.hostTickFps ?? null, " fps")],
               ["Acknowledgement rate", fmt(f?.acknowledgementFps, " fps")],
-              ["Mean sandbox commit", fmt(f?.meanRenderMs, " ms")],
+              ["Mean sandbox commit (CPU)", fmt(f?.meanRenderMs, " ms")],
+              ["GPU frame time p50 / p95 (measured)", f?.gpuP50Ms == null ? "unavailable" : `${fmt(f.gpuP50Ms)} / ${fmt(f.gpuP95Ms)} ms`],
+              ["Frame interval p50 / p95 / p99", f?.intervalP50Ms == null ? "—" : `${fmt(f.intervalP50Ms)} / ${fmt(f.intervalP95Ms)} / ${fmt(f.intervalP99Ms)} ms`],
+              ["Longest frame gap", fmt(f?.maxIntervalMs, " ms")],
+              ["Presentation delay p95 (estimate)", fmt(f?.presentDelayP95Ms, " ms")],
+              ["Draw calls per frame", fmt(f?.drawCallsMean)],
+              ["Shader preparation", current?.shaders.supported === false ? "unsupported" : current ? `${current.shaders.queued + current.shaders.compiling} pending · ${current.shaders.ready} ready` : "—"],
+              ["Shader compile (last / max)", current?.shaders.lastCompileMs == null ? "—" : `${current.shaders.lastCompileMs} / ${current.shaders.maxCompileMs} ms`],
+              ["Host long tasks (10 s)", current?.hostLongTasks ? `${current.hostLongTasks.count} · ${current.hostLongTasks.totalMs} ms` : "unavailable"],
+              ["JS heap (page, estimate)", current?.jsHeapMb == null ? "unavailable" : current.jsHeapMb + " MB"],
+              ["Quality reductions", current?.qualityHold ? "held: " + current.qualityHold : current?.lastQualityChange ? `last ${current.lastQualityChange.from}→${current.lastQualityChange.to} (${current.lastQualityChange.reason})` : "—"],
               ["P95 round trip", fmt(f?.p95RoundTripMs, " ms")],
               ["Frame budget", fmt(budget, " ms")],
               ["Replaced requests (window)", f?.replacedFrames ?? "—"],

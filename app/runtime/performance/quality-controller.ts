@@ -105,6 +105,7 @@ export class QualityController {
   private readonly failures = new Map<QualityLevel, number>();
   private readonly transitions: QualityTransition[] = [];
   private listeners = new Set<() => void>();
+  private reductionHold: string | null = null;
 
   /** Applies the starting level for automatic quality, once per runtime. */
   initializeAuto(level: Exclude<QualityLevel, "ultra">): void {
@@ -172,7 +173,19 @@ export class QualityController {
     this.slow = 0;
     this.replacements = 0;
   }
+  /**
+   * Suspends automatic reductions while measurements show the bottleneck is
+   * not visual complexity (e.g. GPU and sandbox well within budget while the
+   * page cannot schedule frames). Recovery is unaffected. null clears it.
+   */
+  holdReductions(reason: string | null) {
+    this.reductionHold = reason;
+  }
+  getReductionHold() {
+    return this.reductionHold;
+  }
   private stepDown(now: number, steps: number, reason: QualityTransition["reason"], cooldown: number) {
+    if (this.reductionHold) { this.healthy = 0; return; }
     const index = levels.indexOf(this.level);
     const target = levels[Math.max(0, index - steps)];
     this.healthy = 0;

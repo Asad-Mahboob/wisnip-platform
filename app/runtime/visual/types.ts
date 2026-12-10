@@ -26,4 +26,8 @@ export type VisualRuntimeResponse =
  | { type: "wisnip:models-ready"; diagnostics: { models: number; pending: number; instances: number; animations: number } }
  | { type: "wisnip:models-error"; message: string }
  | { type: "wisnip:error"; message: string }
- | { type: "wisnip:rendered"; sequence: number; renderTimeMs: number };
+ | { type: "wisnip:rendered"; sequence: number; renderTimeMs: number;
+     /** Measured GPU execution time of a recent frame (timer queries), when supported. */
+     gpuTimeMs?: number; drawCalls?: number;
+     /** Estimate: time from the previous commit to the sandbox's next frame. */
+     presentDelayMs?: number };

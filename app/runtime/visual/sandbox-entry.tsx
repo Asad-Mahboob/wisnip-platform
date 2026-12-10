@@ -54,11 +54,112 @@ function computeGovernorFactor(): number {
   return Math.round(Math.min(2, Math.max(0.35, scale * display)) * 100) / 100;
 }
 
+// ---------------------------------------------------------------------------
+// WebGL context instrumentation (every context an authored module creates,
+// including raw contexts that bypass three.js):
+// - contexts whose canvas was on screen and then stayed detached are released,
+//   so long sessions cannot exhaust the browser's live-context limit;
+// - draw calls are counted per frame;
+// - GPU execution time is measured with timer queries where supported.
+// Rendering itself is untouched.
+// ---------------------------------------------------------------------------
+type TimerExtension = { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number; QUERY_RESULT_EXT?: number; QUERY_RESULT_AVAILABLE_EXT?: number;
+  createQueryEXT?: () => WebGLQuery; beginQueryEXT?: (target: number, query: WebGLQuery) => void; endQueryEXT?: (target: number) => void;
+  getQueryObjectEXT?: (query: WebGLQuery, pname: number) => unknown; deleteQueryEXT?: (query: WebGLQuery) => void };
+type TrackedContext = { canvas: HTMLCanvasElement; gl: WebGLRenderingContext; webgl2: boolean; connected: boolean; detachedAt: number | null;
+  timer: TimerExtension | null; active: WebGLQuery | null; pending: WebGLQuery[]; draws: number };
+const trackedContexts = new Set<TrackedContext>();
+const trackedByContext = new WeakMap<object, TrackedContext>();
+let lastGpuTimeMs: number | undefined;
+
+function trackContext(canvas: HTMLCanvasElement, gl: WebGLRenderingContext, webgl2: boolean) {
+  const entry: TrackedContext = { canvas, gl, webgl2, connected: canvas.isConnected, detachedAt: null, timer: null, active: null, pending: [], draws: 0 };
+  try {
+    entry.timer = gl.getExtension(webgl2 ? "EXT_disjoint_timer_query_webgl2" : "EXT_disjoint_timer_query") as TimerExtension | null;
+  } catch { entry.timer = null; }
+  const target = gl as unknown as Record<string, unknown>;
+  for (const name of ["drawArrays", "drawElements", "drawArraysInstanced", "drawElementsInstanced", "drawRangeElements"]) {
+    const original = target[name];
+    if (typeof original !== "function") continue;
+    target[name] = function (this: unknown, ...args: unknown[]) { entry.draws++; return (original as (...a: unknown[]) => unknown).apply(this, args); };
+  }
+  trackedContexts.add(entry);
+  trackedByContext.set(gl, entry);
+  canvas.addEventListener("webglcontextlost", () => { entry.active = null; entry.pending = []; }, { once: false });
+}
+
+const nativeGetContext = HTMLCanvasElement.prototype.getContext;
+HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, type: string, options?: unknown) {
+  const context = (nativeGetContext as (this: HTMLCanvasElement, type: string, options?: unknown) => unknown).call(this, type, options);
+  if (context && (type === "webgl" || type === "webgl2" || type === "experimental-webgl") && !trackedByContext.has(context as object))
+    trackContext(this, context as WebGLRenderingContext, type === "webgl2");
+  return context;
+} as typeof HTMLCanvasElement.prototype.getContext;
+
+function queryApi(entry: TrackedContext) {
+  const gl = entry.gl as unknown as WebGL2RenderingContext, ext = entry.timer!;
+  return entry.webgl2
+    ? { create: () => gl.createQuery(), begin: (q: WebGLQuery) => gl.beginQuery(ext.TIME_ELAPSED_EXT, q), end: () => gl.endQuery(ext.TIME_ELAPSED_EXT),
+        available: (q: WebGLQuery) => !!gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE), result: (q: WebGLQuery) => Number(gl.getQueryParameter(q, gl.QUERY_RESULT)),
+        remove: (q: WebGLQuery) => gl.deleteQuery(q) }
+    : { create: () => ext.createQueryEXT!(), begin: (q: WebGLQuery) => ext.beginQueryEXT!(ext.TIME_ELAPSED_EXT, q), end: () => ext.endQueryEXT!(ext.TIME_ELAPSED_EXT),
+        available: (q: WebGLQuery) => !!ext.getQueryObjectEXT!(q, ext.QUERY_RESULT_AVAILABLE_EXT!), result: (q: WebGLQuery) => Number(ext.getQueryObjectEXT!(q, ext.QUERY_RESULT_EXT!)),
+        remove: (q: WebGLQuery) => ext.deleteQueryEXT!(q) };
+}
+
+/** Starts a GPU timing window on every live context and collects finished ones. */
+function beginFrameMeasurement() {
+  let total = 0, measured = false;
+  for (const entry of trackedContexts) {
+    entry.draws = 0;
+    if (!entry.timer || entry.gl.isContextLost() || !entry.canvas.isConnected) continue;
+    try {
+      const api = queryApi(entry);
+      const disjoint = !!entry.gl.getParameter(entry.timer.GPU_DISJOINT_EXT);
+      while (entry.pending.length && api.available(entry.pending[0])) {
+        const query = entry.pending.shift()!;
+        if (!disjoint) { total += api.result(query) / 1e6; measured = true; }
+        api.remove(query);
+      }
+      if (!entry.active && entry.pending.length < 4) { entry.active = api.create(); api.begin(entry.active); }
+    } catch { entry.timer = null; }
+  }
+  if (measured) lastGpuTimeMs = total;
+}
+
+function endFrameMeasurement(): { gpuTimeMs?: number; drawCalls: number } {
+  let drawCalls = 0;
+  for (const entry of trackedContexts) {
+    drawCalls += entry.draws;
+    if (!entry.active || !entry.timer) continue;
+    try { queryApi(entry).end(); entry.pending.push(entry.active); } catch { entry.timer = null; }
+    entry.active = null;
+  }
+  const gpuTimeMs = lastGpuTimeMs;
+  lastGpuTimeMs = undefined;
+  return { gpuTimeMs, drawCalls };
+}
+
+/** Releases contexts whose canvas left the page (an unmounted scene) a few seconds ago. */
+function releaseDetachedContexts(now: number) {
+  for (const entry of trackedContexts) {
+    if (entry.gl.isContextLost()) { trackedContexts.delete(entry); continue; }
+    if (entry.canvas.isConnected) { entry.connected = true; entry.detachedAt = null; continue; }
+    if (!entry.connected) continue; // never on screen: an off-screen helper the module may still use
+    entry.detachedAt ??= now;
+    if (now - entry.detachedAt > 3000) {
+      trackedContexts.delete(entry);
+      try { entry.gl.getExtension("WEBGL_lose_context")?.loseContext(); } catch { /* already gone */ }
+    }
+  }
+}
+
 function updateGovernor(quality: GovernorQuality | undefined, scale: number | undefined): void {
   if (quality) governorQuality = quality;
   if (typeof scale === "number" && Number.isFinite(scale) && scale > 0) displayScale = scale;
   const next = computeGovernorFactor();
   const now = performance.now();
+  releaseDetachedContexts(now);
   for (const entry of governedRenderers) {
     const canvas = entry.renderer.domElement;
     if (canvas.isConnected) {
@@ -330,15 +431,25 @@ function RenderAcknowledgement({
   // authored scenes issue their WebGL draws, so the round trip includes the
   // real rendering cost that adaptive quality needs to observe.
   useEffect(() => {
+    const committedAt = performance.now();
+    const { gpuTimeMs, drawCalls } = endFrameMeasurement();
     send({
       type: "wisnip:rendered",
       sequence,
-      renderTimeMs: performance.now() - startedAt,
+      renderTimeMs: committedAt - startedAt,
+      gpuTimeMs,
+      drawCalls,
+      presentDelayMs: lastPresentDelayMs,
     });
+    // Estimate of presentation: how long until this document produces its
+    // next frame after the commit (delayed when the GPU or compositor is behind).
+    requestAnimationFrame(() => { lastPresentDelayMs = performance.now() - committedAt; });
   }, [sequence, startedAt]);
 
   return null;
 }
+
+let lastPresentDelayMs: number | undefined;
 
 function getVisualSignature(visuals: RegisteredVisual[]): unknown[] {
   return visuals.map((visual) => [
@@ -529,6 +640,7 @@ function handleMessage(event: MessageEvent<VisualRuntimeMessage>): void {
   }
 
   const startedAt = performance.now();
+  beginFrameMeasurement();
 
   const { sequence, width, height, visuals } = message.payload;
   updateGovernor(visuals[0]?.context.quality, message.payload.displayScale);
@@ -575,6 +687,7 @@ function handleMessage(event: MessageEvent<VisualRuntimeMessage>): void {
       message: error instanceof Error ? error.message : String(error),
     });
 
+    endFrameMeasurement();
     send({
       type: "wisnip:rendered",
       sequence,

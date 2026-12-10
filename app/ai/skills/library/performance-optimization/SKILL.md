@@ -36,3 +36,13 @@ Export renders each frame deterministically in headless Chromium (SwiftShader, C
 
 ## Measuring
 Use `render_production_frames` metrics (`openMs`, `averageFrameMs`) before and after changes. Report measured numbers; never claim real-time performance without measurement.
+
+## Shader preparation and diagnostics
+- Literal GLSL in raw-WebGL scene/layer code is compiled in the background
+  (KHR_parallel_shader_compile) before its scene plays; playback waits with
+  the previous frame on screen instead of freezing mid-scene.
+- The Performance Inspector reports measured GPU frame time (timer queries,
+  where supported), frame-interval percentiles, draw calls, shader preparation
+  and an estimated presentation delay. If GPU time dominates the budget, reduce
+  per-pixel shader work; quality reductions are not applied when rendering is
+  already within budget.
