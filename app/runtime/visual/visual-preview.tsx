@@ -1,4 +1,5 @@
 import { detectInitialQuality, qualityTier, rememberQuality } from "../performance/device-quality";
+import { detailScale } from "../performance/quality-controller";
 import type { CompiledVisual } from "./types";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -148,11 +149,32 @@ export function VisualPreview(props: VisualPreviewProps) {
   const canRender = useRef(props.canRender);
   canRender.current = props.canRender;
   const suspended = useRef(false);
+  const suspendRequested = useRef(false);
+  const offscreen = useRef(false);
   const resumeRendering = useRef<(() => void) | null>(null);
+  // Rendering pauses while the host asks for it or while the preview is
+  // scrolled out of view. The clock (and audio) keep running, so resuming
+  // renders the current frame and audio-visual sync is unaffected.
+  const updateSuspension = useRef(() => {
+    const next = suspendRequested.current || offscreen.current;
+    if (next === suspended.current) return;
+    suspended.current = next;
+    if (!next) resumeRendering.current?.();
+  });
   useEffect(() => {
-    suspended.current = !!suspendRendering;
-    if (!suspended.current) resumeRendering.current?.();
+    suspendRequested.current = !!suspendRendering;
+    updateSuspension.current();
   }, [suspendRendering]);
+  useEffect(() => {
+    const wrapper = wrapperRef.current;
+    if (!wrapper || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver((entries) => {
+      offscreen.current = !entries[entries.length - 1].isIntersecting;
+      updateSuspension.current();
+    }, { rootMargin: "200px" });
+    observer.observe(wrapper);
+    return () => { observer.disconnect(); offscreen.current = false; };
+  }, []);
   const resourceCallback = useRef(onResourceMessage);
   useEffect(() => { resourceCallback.current = onResourceMessage; }, [onResourceMessage]);
   useEffect(() => { frameCallback.current = onFrameRendered; }, [onFrameRendered]);
@@ -464,14 +486,18 @@ export function VisualPreview(props: VisualPreviewProps) {
         );
 
         const quality = runtime.quality.getQuality();
+        // Layers authored as decorative are omitted when the level cannot
+        // afford them; essential and primary layers always render.
+        const affordable = (visual: CompiledVisual) =>
+          detailScale(quality, visual.context.properties?.importance) > 0;
         function applyQuality(visual: CompiledVisual): CompiledVisual {
           return {
             ...visual,
             context: { ...visual.context, quality },
-            children: visual.children.map(applyQuality),
+            children: visual.children.filter(affordable).map(applyQuality),
           };
         }
-        payload.visuals = payload.visuals.map(applyQuality);
+        payload.visuals = payload.visuals.filter(affordable).map(applyQuality);
         payload.displayScale = displayScale.current;
         transport.submit(payload, snapshot.clock.frame);
 
@@ -677,7 +703,11 @@ export function VisualPreview(props: VisualPreviewProps) {
 
     window.addEventListener("message", handleMessage);
 
-    resumeRendering.current = () => render(runtime.getSnapshot());
+    resumeRendering.current = () => {
+      // The pause is not a rendering stall; measure afresh.
+      runtime.quality.resetWindow();
+      render(runtime.getSnapshot());
+    };
     const unsubscribe = runtime.subscribe(render);
     const unsubscribeQuality = runtime.quality.subscribe(() => {
       // Persist automatic decisions so the next production starts at the

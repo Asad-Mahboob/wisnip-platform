@@ -4,12 +4,13 @@ import { productionTools } from "./production-tools.server";
 import { studioTools } from "./studio-tools.server";
 import { sourceTools } from "./source-tools.server";
 import { creativeTools, skillTools } from "./knowledge-tools.server";
+import { creativeDirectionTools } from "./creative-direction-tools.server";
 import { ToolRegistry, type AiCapability } from "./registry";
 
 let registry: ToolRegistry | undefined;
 
 export function wisnipTools(): ToolRegistry {
-  return registry ??= new ToolRegistry([...productionTools, ...studioTools, ...sourceTools, ...resourceTools, ...catalogueTools, ...skillTools, ...creativeTools, ...adminTools]);
+  return registry ??= new ToolRegistry([...productionTools, ...studioTools, ...sourceTools, ...resourceTools, ...catalogueTools, ...skillTools, ...creativeTools, ...creativeDirectionTools, ...adminTools]);
 }
 
 /** Every capability. In this release only super administrators reach the AI layer at all. */

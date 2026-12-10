@@ -209,7 +209,7 @@ export const sourceTools = [
       if (lint.length) return { ok: false, summary: "Not saved: the patched source violates the runtime contract:\n" + lint.join("\n") };
       const key = `checkpoint:${input.productionId}`;
       let checkpoint: string | null = null;
-      if (!(await ctx.store.getArtifact(ctx.jobId, "production-draft", key))) {
+      if (!ctx.dryRun && !(await ctx.store.getArtifact(ctx.jobId, "production-draft", key))) {
         const saved = await saveProduction(ctx.db, working.production, working.version, { label: "Before AI source edits", kind: "checkpoint",
           description: `Automatic checkpoint before AI patches (job ${ctx.jobId}).` });
         checkpoint = saved.revision ?? null;

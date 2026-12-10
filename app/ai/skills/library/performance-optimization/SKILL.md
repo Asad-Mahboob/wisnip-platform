@@ -14,6 +14,9 @@ metadata:
 ## Use the quality prop
 `quality.level` (`low|medium|high|ultra`), `quality.particleScale`, `quality.shadowMapSize`, `quality.effects`, `quality.renderScale`. Scale particle counts and shader steps from these, but **build** geometry at construction (keyed on size and level), never per frame. The sandbox already scales renderer pixel ratio.
 
+## Importance: reduce decoration before information
+`quality.detail` gives a budget per importance class: `essential` (always 1: the scientific content, labels, data), `primary` (the main artistic elements; 0.75 on `low`) and `decorative` (optional effects: 1 on high/ultra, 0.5 on medium, 0 on low). Scale decorative particle counts, glow passes and background motion by `quality.detail?.decorative ?? 1` and skip them at 0. Give a purely decorative layer `properties.importance = "decorative"` and the runtime omits it when the budget is 0; layers without the property are treated as primary and never omitted. Never lower legibility, labels or the composition the narration refers to.
+
 ## Budgets (per scene, quality high)
 - Draw calls ≤ 150; use `InstancedMesh` for repeated objects and merge static geometry.
 - Triangles ≤ 200k on screen; sphere segments 16–32 are enough below 10 % of screen height.

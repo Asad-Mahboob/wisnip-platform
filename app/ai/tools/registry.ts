@@ -6,6 +6,7 @@ import type { Budget } from "../budget";
 import type { AiStore } from "../persistence/store";
 import type { ToolSpec } from "../providers/openai-compatible";
 import type { AiEvent, AiMode, ToolRisk } from "../types";
+import type { Production } from "../../production";
 
 export type AiCapability = "ai.use" | "ai.agent" | "ai.configure" | "ai.jobs" | "database.inspect" | "database.cleanup"
   | "config.manage" | "users.manage" | "audit.read" | "content.publish" | "resources.manage";
@@ -39,6 +40,11 @@ export type ToolContext = {
   render?: FrameRenderer;
   /** Starts a durable background job owned by the same user (e.g. the production pipeline). */
   startJob?: (input: { kind: "production"; title: string; input: Record<string, unknown> }) => Promise<{ id: string }>;
+  /**
+   * Set while a Create-mode proposal is previewed: production changes are fully validated and
+   * recorded here instead of being saved (see mutateProduction).
+   */
+  dryRun?: { productionId: string; before: Production; after: Production }[];
 };
 
 /** Images a tool returns for the model to look at (rendered frames, contact sheets). Kept out of `data`. */
@@ -63,13 +69,14 @@ export function defineTool<I>(definition: ToolDefinition<I>): ToolDefinition<I> 
   return definition;
 }
 
-/** Ask is read-only; Plan may inspect but not change anything; Agent may use every authorized tool. */
+/** Ask is read-only; Plan may inspect but not change anything; Agent and Create may use every authorized tool. */
 export function modeAllows(mode: AiMode, risk: ToolRisk): boolean {
-  return mode === "agent" || risk === "read";
+  return mode === "agent" || mode === "create" || risk === "read";
 }
 
-export function requiresApproval(risk: ToolRisk) {
-  return risk === "sensitive" || risk === "destructive";
+/** In Create mode every change is a proposal the administrator accepts or rejects; elsewhere only sensitive and destructive ones. */
+export function requiresApproval(risk: ToolRisk, mode?: AiMode) {
+  return risk === "sensitive" || risk === "destructive" || (mode === "create" && risk === "draft");
 }
 
 export class ToolRegistry {
@@ -89,11 +96,11 @@ export class ToolRegistry {
       && (tool.risk === "read" || capabilities.has("ai.agent")));
   }
 
-  specs(mode: AiMode, capabilities: ReadonlySet<AiCapability>): ToolSpec[] {
-    return this.available(mode, capabilities).map((tool) => {
+  specs(mode: AiMode, capabilities: ReadonlySet<AiCapability>, options: { readOnly?: boolean } = {}): ToolSpec[] {
+    return this.available(mode, capabilities).filter((tool) => !options.readOnly || tool.risk === "read").map((tool) => {
       const schema = z.toJSONSchema(tool.input, { target: "draft-7", unrepresentable: "any" }) as Record<string, unknown>;
       delete schema.$schema;
-      const risk = tool.risk === "read" ? "" : tool.risk === "draft" ? " Changes drafts only." : " Requires human approval.";
+      const risk = tool.risk === "read" ? "" : tool.risk === "draft" && mode !== "create" ? " Changes drafts only." : " Requires human approval.";
       return { name: tool.name, description: tool.description + risk, parameters: schema };
     });
   }

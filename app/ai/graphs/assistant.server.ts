@@ -11,6 +11,10 @@ import { pinSkills, renderSkill, restorePinned, type PinnedSkill } from "../skil
 import { loadSkillCatalog, recordSkillUsage } from "../skills/store.server";
 import { authorizeCall, executeTool, forModel, requiresApproval, stableHash, ToolDenied, truncate, type ToolContext, type ToolImage, type ToolRegistry } from "../tools/registry";
 import type { AiMode, AiPageContext, ChatMessage, ContentPart, ToolCall } from "../types";
+import { checkpointBeforeChange, prepareProposal, recordRejection } from "../creative/proposal.server";
+import { referencesForPrompt } from "../creative/references.server";
+import { loadWorkingProduction } from "../../production/service.server";
+import { readDirection } from "../tools/creative-direction-tools.server";
 
 export type ApprovalRequest = { kind: "approval"; callId: string; tool: string; risk: "sensitive" | "destructive"; arguments: unknown; preview: unknown; argumentsHash: string };
 export type ApprovalDecision = { approved: boolean; argumentsHash: string; note?: string };
@@ -41,13 +45,37 @@ export function announcesAction(text: string): boolean {
 }
 export type AssistantState = typeof State.State;
 
+/**
+ * Create mode: does the administrator's latest message ask for content to be made or changed?
+ * Discussion turns get read-only tools, so talking about ideas never starts generation. Every
+ * change is still a proposal the administrator approves, so a false positive changes nothing.
+ */
+export function buildRequested(text: string): boolean {
+  return /\b(create|generate|build|make|implement|apply|write|produce|render|draft|code|program|animate|add|insert|remove|delete|replace|change|edit|modify|update|fix|repair|improve|refine|revise|rework|redo|redesign|regenerate|rewrite|adjust|tweak|set|record|save|restore|undo|revert|go ahead|proceed|do it|start|continue|next scene|approve)\b/i.test(text);
+}
+
+function lastUserText(messages: ChatMessage[]): string {
+  const lastUser = [...messages].reverse().find((m) => m.role === "user" && !(Array.isArray(m.content) && m.content.some((p) => p.type === "image" && p.url.startsWith("artifact:"))));
+  return typeof lastUser?.content === "string" ? lastUser.content : (lastUser?.content as ContentPart[] | undefined)?.map((p) => p.type === "text" ? p.text : "").join(" ") ?? "";
+}
+
 const modeInstructions: Record<AiMode, string> = {
   ask: "Mode: ASK (read-only). Inspect and explain with read-only tools. Never claim to have changed anything. If the request needs changes, say that Agent mode is required and that the administrator can switch the mode selector in this panel to Agent and repeat the request (or say \"carry out\" after switching).",
   plan: "Mode: PLAN (read-only). Research with read-only tools, then produce an actionable plan. End with a section titled 'Plan' containing a numbered list of concrete steps (one per line, '1. ...'), each naming the tool or operation and its target. Do not change anything. Tell the administrator they can switch to Agent mode and ask you to carry out the plan.",
+  create: [
+    "Mode: CREATE — you are a collaborative creative partner for a production in Unified Studio, not an automatic pipeline.",
+    "Discuss freely and substantively: ideas, scientific concepts, storytelling, art direction, palettes, camera movement, narration, music and visual effects. Offer options with reasons and ask focused questions. Do NOT generate or change content until the administrator explicitly asks you to create, apply or change something; when it is unclear whether they want you to build, ask.",
+    "Before building: read the production (get_production, get_scene_details), its shared creative direction (get_creative_direction) and get_engine_capabilities, so code uses only supported runtime APIs. When direction is agreed, record it with set_creative_direction so every later scene follows it.",
+    "Work at the granularity asked for: the whole production, one scene, one layer or a few lines (prefer patch_source for small edits). Never regenerate or touch scenes that were not asked for; preserve unaffected content and keep continuity (palette, lighting, camera transitions, narration voice, musical key) with neighbouring scenes and the direction.",
+    "Every change you make is shown to the administrator as a validated proposal with a diff; they approve or reject it. Invalid changes are refused before review: fix the reported problem and propose again. If a proposal is rejected, read the note and refine it — never resend the same proposal. When building scene by scene, after an approved visual change render that scene (render_production_frames) to verify it, summarize, and wait for their review before the next scene.",
+    "Mark purely decorative layers with properties.importance = \"decorative\" and scale optional effects with quality.detail.decorative so devices under pressure lose decoration before information.",
+    "References: study relevant work with find_reference_productions and search_creative_references (human-approved first; published work is an example, not a benchmark; drafts are unreviewed). Learn principles and techniques; do not copy. Images, documents and code the administrator provides are references to analyse. When they state a lasting preference or lesson, offer to record it with propose_creative_reference.",
+    "Undo: list_revisions and restore_revision (whole draft or selected scenes); a checkpoint revision is kept before the first approved change of each request.",
+  ].join("\n"),
   agent: "Mode: AGENT. Carry out the request with the available tools. Draft-changing tools run immediately; publishing, permission, cleanup and destructive tools pause for the administrator's explicit approval. If the conversation contains a plan produced in Plan mode that the administrator asked you to carry out, execute its steps in order without re-planning, and report progress per step. Verify results (render and inspect frames for visual changes) and report what changed with links such as /admin/studio?id=<productionId>.",
 };
 
-export function systemPrompt(mode: AiMode, context?: AiPageContext | null, skills: string[] = [], skillIndex = "") {
+export function systemPrompt(mode: AiMode, context?: AiPageContext | null, skills: string[] = [], skillIndex = "", creative = "") {
   return [
     "You are Wisnip AI, the intelligent administrative and creative system inside Wisnip's administration workspace. Wisnip is a platform for experiencing and understanding knowledge through cinematic Flows (Summary + Exploration), Journeys, a programmable Library, Clusters, Editions and reusable Resources, authored in Unified Studio.",
     "Act only through the provided tools. You have no database, shell or network access. Be concise and precise; prefer tables and lists for data.",
@@ -62,6 +90,7 @@ export function systemPrompt(mode: AiMode, context?: AiPageContext | null, skill
       ". \"This production\" and \"this scene\" refer to these. " + (context.studio.unsaved
         ? "Studio has UNSAVED edits: your tools change the saved draft, and Studio would overwrite or conflict with your change when they save. Before changing this production, tell them to save (or ask whether to proceed); compare with get_studio_state when it matters."
         : "Studio has no unsaved edits; after you change the saved draft, tell them to reload Studio to see it.") : "",
+    creative,
     skills.length ? "Active skills (specialized instructions for this request):\n" + skills.join("\n\n") : "",
     skillIndex ? "Other skills you can load with load_skill when the task needs them:\n" + skillIndex : "",
   ].filter(Boolean).join("\n\n");
@@ -144,6 +173,29 @@ export function buildAssistantGraph(deps: AssistantDeps, checkpointer: BaseCheck
     return pinned;
   }
 
+  // Create mode: the open production's shared direction and a few relevant human-approved references
+  // (summaries only; the model reads code on demand), loaded once per request.
+  let creativePromise: Promise<string> | null = null;
+  let buildingTurn: boolean | undefined;
+  const creativeContext = (state: AssistantState) => creativePromise ??= (async () => {
+    if (mode !== "create") return "";
+    const parts: string[] = [];
+    const productionId = deps.context?.studio?.productionId;
+    if (productionId) {
+      const working = await loadWorkingProduction(ctx.db, productionId).catch(() => null);
+      if (working) {
+        const direction = readDirection(working.production.properties);
+        parts.push(`Open production: "${working.production.title}" (${working.production.settings.mode}, ${working.production.scenes.length} scene(s): ` +
+          working.production.scenes.map((s, i) => `${i + 1}. ${s.name} [${s.id}]`).join("; ") + ").",
+          Object.keys(direction).length ? "Shared creative direction (keep every change consistent with it):\n" + JSON.stringify(direction, null, 1).slice(0, 6000)
+            : "No creative direction is recorded for it yet.");
+      }
+    }
+    const references = await referencesForPrompt(ctx.db, { query: lastUserText(state.messages).slice(0, 400) }, 2, { includeCode: false });
+    if (references) parts.push("Possibly relevant human-approved references (read one with get_creative_reference for its code):\n" + references);
+    return parts.join("\n\n");
+  })().catch(() => "");
+
   async function model(state: AssistantState) {
     if (state.steps >= maxSteps) {
       const final = "I stopped after reaching the step limit for this request. The work so far is saved; ask me to continue if needed.";
@@ -153,7 +205,9 @@ export function buildAssistantGraph(deps: AssistantDeps, checkpointer: BaseCheck
     const skills = restorePinned(pinned);
     const index = (await catalog()).enabled().filter((s) => !skills.some((a) => a.slug === s.slug))
       .map((s) => `- ${s.slug}: ${s.document.frontmatter.description.slice(0, 160)}`).join("\n");
-    const specs = tools.specs(mode, ctx.capabilities);
+    // Decided once per request from the administrator's message (later re-prompts must not change it).
+    const building = mode !== "create" || (buildingTurn ??= buildRequested(lastUserText(state.messages)) || !!deps.guidance?.().some(buildRequested));
+    const specs = tools.specs(mode, ctx.capabilities, { readOnly: !building });
     const materialized = await materializeImages(state.messages, ctx);
     let conversation = materialized.messages;
     let vision = materialized.images > 0;
@@ -165,7 +219,8 @@ export function buildAssistantGraph(deps: AssistantDeps, checkpointer: BaseCheck
       purpose: "assistant." + mode,
       requirements: { tools: specs.length > 0, ...(vision ? { vision: true } : {}), role: vision ? "vision" : mode === "plan" ? "planning" : "reasoning" },
       preferred: deps.preferredModel,
-      messages: [{ role: "system", content: systemPrompt(mode, deps.context, skills.map((s) => renderSkill(s)), index) }, ...conversation,
+      messages: [{ role: "system", content: systemPrompt(mode, deps.context, skills.map((s) => renderSkill(s)), index, await creativeContext(state)) +
+        (mode === "create" && !building ? "\n\nThis turn is discussion: only read-only tools are available. Discuss, advise and ask; do not write code for the production yet." : "") }, ...conversation,
         ...((deps.guidance?.() ?? []).length ? [{ role: "user" as const, content: "Guidance from the administrator while you were working (follow it; it overrides earlier plans):\n" +
           deps.guidance!().map((text) => "- " + text).join("\n") }] : [])],
       tools: specs,
@@ -183,7 +238,7 @@ export function buildAssistantGraph(deps: AssistantDeps, checkpointer: BaseCheck
       // Never end a turn silently or with a promise instead of the work.
       const empty = !result.content.trim();
       const cut = !empty && (result.finishReason === "length" || result.finishReason === "stalled" || result.finishReason === "timeout");
-      const promised = !empty && !cut && mode === "agent" && specs.length > 0 && announcesAction(result.content);
+      const promised = !empty && !cut && (mode === "agent" || (mode === "create" && building)) && specs.some((spec) => tools.get(spec.name)?.risk !== "read") && announcesAction(result.content);
       if ((empty || cut || promised) && state.nudges < MAX_NUDGES) {
         const reason = empty ? "empty" : cut ? "cut-off" : "announced-without-acting";
         ctx.emit({ type: "retry", model: result.model, attempt: state.nudges + 1, delayMs: 0, reason: "assistant:" + reason });
@@ -229,17 +284,33 @@ export function buildAssistantGraph(deps: AssistantDeps, checkpointer: BaseCheck
         return finish([{ role: "tool", toolCallId: call.id, name: call.name, content: JSON.stringify({ ok: false, summary }) }], rest, images, calls, stalled);
       }
       ctx.emit({ type: "tool.start", callId: call.id, tool: call.name, risk: definition.risk, arguments: truncate(input, 4000) });
-      if (requiresApproval(definition.risk)) {
+      // A draft tool called in its own dry-run form only reports; it needs no review.
+      const reportOnly = (input as { dryRun?: unknown })?.dryRun === true;
+      if (requiresApproval(definition.risk, mode) && !reportOnly) {
         const argumentsHash = stableHash(input);
-        const preview = await definition.preview!(input, ctx);
+        let preview: unknown;
+        if (mode === "create" && definition.risk === "draft") {
+          const proposal = await prepareProposal(definition, input, ctx);
+          if (!proposal.ok) {
+            const summary = "Not proposed: the change is invalid and was not shown to the administrator or saved. Fix this and propose again:\n" + proposal.problem;
+            ctx.emit({ type: "tool.end", callId: call.id, tool: call.name, ok: false, summary: summary.slice(0, 400) });
+            return finish([{ role: "tool", toolCallId: call.id, name: call.name, content: JSON.stringify({ ok: false, summary }) }], rest, images, calls, stalled);
+          }
+          preview = proposal.preview;
+        } else preview = await definition.preview!(input, ctx);
         const decision = interrupt<ApprovalRequest, ApprovalDecision>({ kind: "approval", callId: call.id, tool: call.name,
           risk: definition.risk as "sensitive" | "destructive", arguments: input, preview: truncate(preview, 20_000), argumentsHash });
         if (!decision.approved || decision.argumentsHash !== argumentsHash) {
           const reason = decision.approved ? "the approval did not match these exact arguments" : "the administrator declined" + (decision.note ? `: ${decision.note}` : "");
+          if (mode === "create" && !decision.approved && decision.note && decision.note.trim().length >= 3)
+            await recordRejection(ctx, call.name, input, decision.note.trim()).catch(() => {});
           ctx.emit({ type: "tool.end", callId: call.id, tool: call.name, ok: false, summary: "Not executed: " + reason });
           return finish([{ role: "tool", toolCallId: call.id, name: call.name, content: JSON.stringify({ ok: false, summary: "Not executed: " + reason }) }], rest, images, calls, stalled);
         }
       }
+      const productionId = (input as { productionId?: unknown })?.productionId;
+      if (mode === "create" && definition.risk !== "read" && !reportOnly && typeof productionId === "string")
+        await checkpointBeforeChange(ctx, productionId).catch((error) => console.warn("Checkpoint before AI change failed:", error));
       const result = await executeTool(definition, input, ctx);
       const resultHash = stableHash({ ok: result.ok, summary: result.summary, data: result.data });
       if (previous && previous.resultHash === resultHash) stalled++; else if (!previous) stalled = 0;

@@ -71,7 +71,8 @@ export async function decideReference(db: SupabaseClient, id: string, status: Re
 }
 
 /** Approved examples formatted for a generation prompt: concise, with code only when it is small enough to learn from. */
-export async function referencesForPrompt(db: SupabaseClient, task: { query: string; techniques?: string[]; styles?: string[]; subjects?: string[] }, limit = 2) {
+export async function referencesForPrompt(db: SupabaseClient, task: { query: string; techniques?: string[]; styles?: string[]; subjects?: string[] }, limit = 2,
+  options: { includeCode?: boolean } = {}) {
   try {
     const hits = await searchReferences(db, { ...task, status: "approved", limit });
     const rejected = await searchReferences(db, { ...task, status: "rejected", limit: 2 });
@@ -79,8 +80,8 @@ export async function referencesForPrompt(db: SupabaseClient, task: { query: str
     for (const hit of hits) {
       const full = await getReference(db, hit.id);
       if (!full) continue;
-      const code = typeof full.content.code === "string" && full.content.code.length < 16_000 ? `\n\`\`\`jsx\n${full.content.code}\n\`\`\`` : "";
-      parts.push(`Approved reference (${full.kind}): ${full.title}\n${full.summary}${full.decisionNote ? `\nWhy it was approved: ${full.decisionNote}` : ""}${code}`);
+      const code = options.includeCode !== false && typeof full.content.code === "string" && full.content.code.length < 16_000 ? `\n\`\`\`jsx\n${full.content.code}\n\`\`\`` : "";
+      parts.push(`Approved reference (${full.kind}, id ${full.id}): ${full.title}\n${full.summary}${full.decisionNote ? `\nWhy it was approved: ${full.decisionNote}` : ""}${code}`);
     }
     for (const hit of rejected) parts.push(`Rejected example (avoid): ${hit.title} — ${hit.decisionNote}`);
     return parts.join("\n\n");

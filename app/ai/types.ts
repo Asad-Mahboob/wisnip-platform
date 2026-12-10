@@ -1,8 +1,9 @@
 // Shared AI contracts. This module is safe to import from the browser: it contains no
 // credentials, server modules or provider code.
 
-export type AiMode = "ask" | "plan" | "agent";
-export const AI_MODES: readonly AiMode[] = ["ask", "plan", "agent"];
+/** create: the collaborative creative workflow — discussion first, every change proposed for human review. */
+export type AiMode = "ask" | "plan" | "agent" | "create";
+export const AI_MODES = ["ask", "plan", "agent", "create"] as const satisfies readonly AiMode[];
 
 export type ChatRole = "system" | "user" | "assistant" | "tool";
 

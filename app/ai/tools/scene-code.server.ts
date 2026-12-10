@@ -17,6 +17,9 @@ export const SCENE_CODE_CONTRACT = `Scene code contract (Wisnip Visual Runtime):
 - Allowed imports only: ${SANDBOX_MODULES.join(", ")}, and resource aliases declared by the production. No three/addons, network, workers or eval.
 - Timeline scenes are pure functions of frame/time (deterministic export): no Date.now, performance.now, THREE.Clock, requestAnimationFrame loops or unseeded randomness.
 - three.js objects are built imperatively in effects (renderer created once per size, rendered in an effect keyed on the frame, disposed on cleanup); never as React elements.
+- Adaptive quality: read \`quality\` (may be undefined: default to full detail). \`quality.detail\` = { essential, primary, decorative }, each 0–1: scale optional
+  decoration (particles, bloom-like glow, background motion) by \`quality.detail?.decorative ?? 1\` and skip it at 0; never reduce essential scientific content,
+  labels or readability. A layer whose properties include importance: "decorative" is omitted by the runtime when its budget is 0.
 - Size is not limited by policy: write the code the idea needs, split reusable parts into resource modules.`;
 
 export type CodeCheck = { ok: true } | { ok: false; errors: string[] };

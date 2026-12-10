@@ -1,11 +1,20 @@
 export type QualityLevel = "low" | "medium" | "high" | "ultra";
 export type QualityMode = "auto" | QualityLevel;
+/**
+ * How much of each authored importance class a quality level can afford
+ * (0 = omit, 1 = full detail). Essential scientific content is never reduced;
+ * decorative effects are reduced first. Optional: scenes that ignore it are
+ * unaffected, and layers opt in with `properties.importance`.
+ */
+export type QualityImportance = "essential" | "primary" | "decorative";
+export type DetailBudget = Readonly<Record<QualityImportance, number>>;
 export type VisualQuality = Readonly<{
   level: QualityLevel;
   renderScale: number;
   particleScale: number;
   shadowMapSize: number;
   effects: boolean;
+  detail: DetailBudget;
 }>;
 export type QualityTransition = Readonly<{
   from: QualityLevel;
@@ -21,6 +30,7 @@ const profiles: Record<QualityLevel, VisualQuality> = {
     particleScale: 0.35,
     shadowMapSize: 512,
     effects: false,
+    detail: Object.freeze({ essential: 1, primary: 0.75, decorative: 0 }),
   }),
   medium: Object.freeze({
     level: "medium",
@@ -28,6 +38,7 @@ const profiles: Record<QualityLevel, VisualQuality> = {
     particleScale: 0.65,
     shadowMapSize: 1024,
     effects: true,
+    detail: Object.freeze({ essential: 1, primary: 1, decorative: 0.5 }),
   }),
   high: Object.freeze({
     level: "high",
@@ -35,6 +46,7 @@ const profiles: Record<QualityLevel, VisualQuality> = {
     particleScale: 1,
     shadowMapSize: 2048,
     effects: true,
+    detail: Object.freeze({ essential: 1, primary: 1, decorative: 1 }),
   }),
   ultra: Object.freeze({
     level: "ultra",
@@ -42,10 +54,22 @@ const profiles: Record<QualityLevel, VisualQuality> = {
     particleScale: 1,
     shadowMapSize: 2048,
     effects: true,
+    detail: Object.freeze({ essential: 1, primary: 1, decorative: 1 }),
   }),
 };
 export function getQualityProfile(level: QualityLevel): VisualQuality {
   return profiles[level];
+}
+
+const importances: readonly QualityImportance[] = ["essential", "primary", "decorative"];
+/** Reads an authored importance value; anything unrecognised counts as primary (never dropped). */
+export function readImportance(value: unknown): QualityImportance {
+  return importances.includes(value as QualityImportance) ? value as QualityImportance : "primary";
+}
+/** Detail scale for an importance class at a quality (1 when the quality predates budgets). */
+export function detailScale(quality: Pick<VisualQuality, "detail"> | undefined, importance: unknown): number {
+  const value = quality?.detail?.[readImportance(importance)];
+  return typeof value === "number" && Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 1;
 }
 
 // Evaluation windows. Severe overload is judged on a short window so a

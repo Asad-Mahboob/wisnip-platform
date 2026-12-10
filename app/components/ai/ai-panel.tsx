@@ -18,6 +18,7 @@ const MODES: { value: AiMode; label: string; hint: string }[] = [
   { value: "ask", label: "Ask", hint: "Read-only answers grounded in your data" },
   { value: "plan", label: "Plan", hint: "Researches and proposes steps; changes nothing" },
   { value: "agent", label: "Agent", hint: "Makes draft changes; publishing and destructive actions need approval" },
+  { value: "create", label: "Create", hint: "Creative partner: discusses first, builds only when asked, and every change waits for your review" },
 ];
 
 const store = {
@@ -162,7 +163,7 @@ export default function AiPanel({ context, expanded, onToggleExpand, onClose }: 
         Context: {context.title ?? context.path}{context.entity ? ` · ${context.entity.type} ${context.entity.label ?? context.entity.id}` : ""}{selection?.length ? ` · ${selection.length} selected` : ""}</p>}
       {attachments.length > 0 && <ul className="flex flex-wrap gap-1">{attachments.map((a, i) => <li key={i} className="flex items-center gap-1 rounded bg-soft px-2 py-0.5 text-xs">
         {a.name}<button type="button" aria-label={"Remove " + a.name} onClick={() => setAttachments((list) => list.filter((_, n) => n !== i))}><X size={12} /></button></li>)}</ul>}
-      <textarea ref={input} className={adminInput + " min-h-20 resize-none"} placeholder={mode === "agent" ? "Describe what to change or create…" : mode === "plan" ? "What should be planned?" : "Ask a question…"}
+      <textarea ref={input} className={adminInput + " min-h-20 resize-none"} placeholder={mode === "create" ? "Discuss an idea, or ask me to create or change a scene…" : mode === "agent" ? "Describe what to change or create…" : mode === "plan" ? "What should be planned?" : "Ask a question…"}
         aria-label="Message" value={text} onChange={(e) => setText(e.target.value)} maxLength={20_000}
         onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void submit("send"); } }}
         onPaste={async (e) => {

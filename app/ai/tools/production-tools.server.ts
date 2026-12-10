@@ -58,7 +58,7 @@ export async function mutateProduction(ctx: ToolContext, id: string, mutate: (pr
   const working = await loadWorkingProduction(ctx.db, id);
   if (!working) throw new Error("Production not found or not editable.");
   const before = `before:${id}`;
-  if (!(await ctx.store.getArtifact(ctx.jobId, "production-draft", before)))
+  if (!ctx.dryRun && !(await ctx.store.getArtifact(ctx.jobId, "production-draft", before)))
     await ctx.store.putArtifact(ctx.jobId, "production-draft", before, { production: working.production, version: working.version });
   const next = structuredClone(working.production);
   const problem = mutate(next);
@@ -68,6 +68,11 @@ export async function mutateProduction(ctx: ToolContext, id: string, mutate: (pr
   const issues = codeIssues(parsed.production);
   if (issues.length) throw new Error("Scene code problems:\n" + issues.slice(0, 10).join("\n"));
   await verifyProductionResources(ctx.db, parsed.production, ctx.signal);
+  if (ctx.dryRun) {
+    // A proposal preview: everything above has validated the change; nothing is saved.
+    ctx.dryRun.push({ productionId: id, before: working.production, after: parsed.production });
+    return { production: parsed.production, version: working.version };
+  }
   const saved = await saveProduction(ctx.db, parsed.production, working.version);
   ctx.emit({ type: "artifact", kind: "production", name: parsed.production.title, summary: `Draft v${saved.version}` });
   return { production: parsed.production, version: saved.version };

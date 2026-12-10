@@ -75,7 +75,7 @@ function ApprovalCard({ approval, onDecided }: { approval: ApprovalView; onDecid
       <span className="text-xs uppercase text-muted">{approval.risk}</span></p>
     <details className="mt-2" open>
       <summary className="cursor-pointer text-xs text-muted">Preview of the change</summary>
-      <pre className="mt-1 max-h-52 overflow-auto rounded bg-soft p-2 text-xs">{JSON.stringify(approval.preview, null, 2)}</pre>
+      <pre className="mt-1 max-h-96 overflow-auto whitespace-pre-wrap rounded bg-soft p-2 text-xs">{typeof approval.preview === "string" ? approval.preview : JSON.stringify(approval.preview, null, 2)}</pre>
     </details>
     <details className="mt-1">
       <summary className="cursor-pointer text-xs text-muted">Exact arguments</summary>
