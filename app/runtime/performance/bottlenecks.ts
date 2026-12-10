@@ -7,6 +7,8 @@ export function detectBottlenecks(metrics: ReturnType<PerformanceMonitor["snapsh
   const target = Math.min(fps * playbackRate, 60);
   const budget = 1000 / target;
   const f = metrics.frames;
+  if (f.hostTickFps != null && f.hostTickFps < target * 0.8)
+    findings.push({code:"host-scheduling",message:"The page schedules frames below the target rate: other main-thread work on the page, not sandbox rendering, limits the acknowledgement rate."});
   if (f.samples >= 10) {
     if (f.acknowledgementFps !== null && f.acknowledgementFps < target * 0.8) findings.push({code:"low-ack-rate",message:"Acknowledgement rate is below the reference playback target."});
     if (f.meanRenderMs !== null && f.meanRenderMs > budget) findings.push({code:"render-cost",message:"Mean render commit time exceeds the reference frame budget."});

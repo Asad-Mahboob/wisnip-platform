@@ -311,6 +311,7 @@ export function VisualPreview(props: VisualPreviewProps) {
     let sandboxWindow: Window | null = null;
 
     let lastFrameKey = "";
+    let measuringSince = 0;
 
     let lastMetricsTime = 0;
     let lastReplacementCount = 0;
@@ -656,10 +657,14 @@ export function VisualPreview(props: VisualPreviewProps) {
               metrics.replacedFrames - lastReplacementCount,
             );
             lastReplacementCount = metrics.replacedFrames;
-            if (runtime.clock.getSnapshot().status === "playing") {
+            // A frame sent before a pause, a hidden tab or an off-screen
+            // period was held by the browser (inactive iframes do not
+            // render), not by rendering cost: it is not a measurement.
+            const measurable = !document.hidden && !suspended.current &&
+              performance.now() - metrics.lastRoundTripMs >= measuringSince;
+            if (runtime.clock.getSnapshot().status === "playing" && measurable) {
               const clock = runtime.clock.getSnapshot();
-              if (!document.hidden && !suspended.current)
-                runtime.quality.observe(
+              runtime.quality.observe(
                   performance.now(),
                   metrics.lastRoundTripMs,
                   replacedFrames,
@@ -705,6 +710,8 @@ export function VisualPreview(props: VisualPreviewProps) {
 
     resumeRendering.current = () => {
       // The pause is not a rendering stall; measure afresh.
+      measuringSince = performance.now();
+      runtime.performance.frames.reset();
       runtime.quality.resetWindow();
       render(runtime.getSnapshot());
     };
@@ -715,7 +722,11 @@ export function VisualPreview(props: VisualPreviewProps) {
       if (!fixedQuality && runtime.quality.getMode() === "auto") rememberQuality(tier, runtime.quality.getQuality().level);
       render(runtime.getSnapshot());
     });
-    const resetQuality = () => { runtime.quality.resetWindow(); manageDeadline(); };
+    const resetQuality = () => {
+      if (!document.hidden) { measuringSince = performance.now(); runtime.performance.frames.reset(); }
+      runtime.quality.resetWindow();
+      manageDeadline();
+    };
     document.addEventListener("visibilitychange", resetQuality);
 
     setDocument(createSandboxDocument(window.location.origin, inlineRuntime, publicInteractions, fitWidth, studioSelection, inheritTheme));

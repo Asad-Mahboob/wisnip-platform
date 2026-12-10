@@ -143,6 +143,7 @@ export const PerformanceInspector = memo(function PerformanceInspector({
                   " fps",
                 ),
               ],
+              ["Host frame scheduling", fmt(f?.hostTickFps ?? null, " fps")],
               ["Acknowledgement rate", fmt(f?.acknowledgementFps, " fps")],
               ["Mean sandbox commit", fmt(f?.meanRenderMs, " ms")],
               ["P95 round trip", fmt(f?.p95RoundTripMs, " ms")],

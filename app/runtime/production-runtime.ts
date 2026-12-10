@@ -226,6 +226,7 @@ export class ProductionRuntime {
     }
 
     this.unsubscribeClock = this.clock.subscribe((clock) => {
+      if (clock.status === "playing" && typeof performance !== "undefined") this.performance.frames.tick(performance.now());
       this.emit(clock);
     });
   }

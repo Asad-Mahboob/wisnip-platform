@@ -188,11 +188,39 @@ export function MasterTimeline({
     : 0;
   const [, refreshWaveforms] = useState(0);
   useEffect(() => subscribeWaveforms(() => refreshWaveforms((n) => n + 1)), []);
+  // The playhead moves every clock frame. Re-rendering every row (and its
+  // waveform) for that kept the main thread busy enough to starve the
+  // preview's frame scheduling, so the playhead and the frame label are
+  // updated directly; React state (keyframe editing) follows when playback
+  // pauses, ends or seeks.
+  const timelineRef = useRef<HTMLDivElement>(null);
+  const frameLabelRef = useRef<HTMLSpanElement>(null);
+  const shownFrame = useRef(0);
+  const pxRef = useRef(1);
+  const showFrame = (value: number) => {
+    shownFrame.current = value;
+    // A transform on the playhead lines only: compositing, no style
+    // recalculation or layout for the rest of the timeline.
+    const transform = `translateX(${value * pxRef.current}px)`;
+    timelineRef.current?.querySelectorAll<HTMLElement>("[data-playhead]").forEach((line) => { line.style.transform = transform; });
+    if (frameLabelRef.current) frameLabelRef.current.textContent = String(value);
+  };
   useEffect(() => {
     if (!runtime) return;
-    setFrame(runtime.getSnapshot().clock.frame);
-    return runtime.subscribe((s) => setFrame(s.clock.frame));
+    let committed = runtime.getSnapshot().clock.frame;
+    setFrame(committed);
+    showFrame(committed);
+    return runtime.subscribe((s) => {
+      const value = s.clock.frame;
+      showFrame(value);
+      if (value === committed || s.clock.status === "playing") return;
+      committed = value;
+      setFrame(value);
+    });
   }, [runtime]);
+  // Elements mounted by a later render (rows, the label) and zoom changes pick up the latest frame.
+  pxRef.current = px;
+  useEffect(() => { showFrame(shownFrame.current); });
   function select(r: Row) {
     setCue(r.kind === "subtitle" ? r.id : null);
     return onSelect({
@@ -239,7 +267,7 @@ export function MasterTimeline({
     <div className="flex h-full min-h-0 flex-col text-xs">
       <div className="flex flex-wrap items-center gap-2 border-b border-border p-2">
         <span>
-          Frame {frame} / {total}
+          Frame <span ref={frameLabelRef} /> / {total}
         </span>
         <button className={btn} disabled={!dirty || locked} onClick={onSave}>
           Save
@@ -273,7 +301,7 @@ export function MasterTimeline({
         </label>
         {locked && <span>Finish pending edits first</span>}
       </div>
-      <div className="min-h-0 flex-1 overflow-auto">
+      <div ref={timelineRef} className="min-h-0 flex-1 overflow-auto">
         <div style={{ width: 180 + width }}>
           <div className="sticky top-0 z-20 flex bg-surface border-b border-border">
             <div className="sticky left-0 z-30 w-[180px] shrink-0 bg-surface p-1">
@@ -540,8 +568,8 @@ export function MasterTimeline({
                           ))}
                     </div>
                     <div
-                      className="pointer-events-none absolute inset-y-0 w-px bg-red-500"
-                      style={{ left: frame * px }}
+                      data-playhead
+                      className="pointer-events-none absolute inset-y-0 left-0 w-px bg-red-500 will-change-transform"
                     />
                   </div>
                 </div>
