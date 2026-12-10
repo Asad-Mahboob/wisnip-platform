@@ -4,6 +4,7 @@ import type { QualityMode } from "../../runtime/performance/quality-controller";
 import { PerformanceRecorder } from "../../runtime/performance/recorder";
 import { detectBottlenecks } from "../../runtime/performance/bottlenecks";
 import { shaderWarmer } from "../../runtime/visual/shader-warmup";
+import { reviewVisualSources } from "../../runtime/performance/visual-source-review";
 
 // Long tasks on this page (the host), over the last 10 seconds.
 const longTasks: [number, number][] = [];
@@ -31,7 +32,7 @@ function sample(runtime: ProductionRuntime) {
     mode: runtime.quality.getMode(),
     qualityHold: runtime.quality.getReductionHold(),
     lastQualityChange: runtime.quality.getTransitions().at(-1) ?? null,
-    shaders: shaderWarmer().metrics(),
+    shaders: shaderWarmer().metrics(runtime),
     hostLongTasks: longTaskObserver ? { count: recent.length, totalMs: Math.round(recent.reduce((a, [, d]) => a + d, 0)) } : null,
     // Chrome-only and coarse (page JS heap, not GPU memory).
     jsHeapMb: memory ? Math.round(memory.usedJSHeapSize / 1048576) : null,
@@ -61,12 +62,14 @@ export const PerformanceInspector = memo(function PerformanceInspector({
   const [recording, setRecording] = useState(false);
   const [current, setCurrent] = useState<Sample | null>(null);
   const [history, setHistory] = useState<number[]>([]);
+  const [sourceReview, setSourceReview] = useState<ReturnType<typeof reviewVisualSources> | null>(null);
   const recorder = useRef(new PerformanceRecorder<Sample>());
   useEffect(() => {
     recorder.current = new PerformanceRecorder<Sample>();
     setRecording(false);
     setHistory([]);
     setCurrent(null);
+    setSourceReview(null);
   }, [runtime]);
   useEffect(() => {
     if (!open && !recording) return;
@@ -86,6 +89,7 @@ export const PerformanceInspector = memo(function PerformanceInspector({
   const f = current?.metrics.frames;
   const audio = current?.metrics.audio;
   const resources = current?.metrics.resources;
+  const startup = current?.metrics.visualStartup;
   const budget = current
     ? 1000 / (current.clock.fps * current.clock.playbackRate)
     : 33.33;
@@ -147,6 +151,12 @@ export const PerformanceInspector = memo(function PerformanceInspector({
             </button>
             <button
               className={button}
+              onClick={() => setSourceReview(reviewVisualSources(runtime.getProduction()))}
+            >
+              Review scene sources
+            </button>
+            <button
+              className={button}
               onClick={() =>
                 download({
                   snapshot: runtime.getPerformanceReport(),
@@ -157,6 +167,15 @@ export const PerformanceInspector = memo(function PerformanceInspector({
               Export JSON
             </button>
           </div>
+          {sourceReview && <div className="space-y-2 text-sm">
+            <p className="text-muted">Source hints cover inline scene and layer code. Confirm cost by playing the opening and scene boundaries on the target device.</p>
+            {sourceReview.length ? <ul className="list-disc pl-5">
+              {sourceReview.map(scene => <li key={scene.index}>
+                <strong>{scene.name}</strong>
+                <ul className="list-disc pl-5">{scene.advice.map(advice => <li key={advice}>{advice}</li>)}</ul>
+              </li>)}
+            </ul> : <p>No matching patterns in inline scene or layer code.</p>}
+          </div>}
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             {[
               [
@@ -176,8 +195,14 @@ export const PerformanceInspector = memo(function PerformanceInspector({
               ["Longest frame gap", fmt(f?.maxIntervalMs, " ms")],
               ["Presentation delay p95 (estimate)", fmt(f?.presentDelayP95Ms, " ms")],
               ["Draw calls per frame", fmt(f?.drawCallsMean)],
-              ["Shader preparation", current?.shaders.supported === false ? "unsupported" : current ? `${current.shaders.queued + current.shaders.compiling} pending · ${current.shaders.ready} ready` : "—"],
-              ["Shader compile (last / max)", current?.shaders.lastCompileMs == null ? "—" : `${current.shaders.lastCompileMs} / ${current.shaders.maxCompileMs} ms`],
+              ["Page shader preparation", current ? `${current.shaders.queued} queued · ${current.shaders.compiling} compiling · ${current.shaders.ready} cached` : "—"],
+              ["Shader queue wait (last)", fmt(current?.shaders.last?.queueMs, " ms")],
+              ["Shader API submission (last)", fmt(current?.shaders.last?.submissionMs, " ms")],
+              ["Shader completion observed (last / max)", current?.shaders.last ? `${fmt(current.shaders.last.completionMs)} / ${fmt(current.shaders.maxCompletionMs)} ms` : "—"],
+              ["Sandbox ready from preview start", fmt(startup?.sandboxReadyMs, " ms")],
+              ["Visual assets ready from preview start", fmt(startup?.assetsReadyMs, " ms")],
+              ["First live frame acknowledged", fmt(startup?.firstRenderedMs, " ms")],
+              ["First advancing playback frame acknowledged", fmt(startup?.firstAnimatedMs, " ms")],
               ["Host long tasks (10 s)", current?.hostLongTasks ? `${current.hostLongTasks.count} · ${current.hostLongTasks.totalMs} ms` : "unavailable"],
               ["JS heap (page, estimate)", current?.jsHeapMb == null ? "unavailable" : current.jsHeapMb + " MB"],
               ["Quality reductions", current?.qualityHold ? "held: " + current.qualityHold : current?.lastQualityChange ? `last ${current.lastQualityChange.from}→${current.lastQualityChange.to} (${current.lastQualityChange.reason})` : "—"],

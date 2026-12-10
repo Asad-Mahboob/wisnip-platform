@@ -181,6 +181,7 @@ export default function Player({ entry, revision, active, playbackEnabled = true
     diagnostic("initializing");
     void request.then(async production => {
       if (abort.signal.aborted) return;
+      diagnostic("production-ready");
       setProductionData(production);
       const languages = [...new Set(production.scenes.flatMap(scene => scene.audio.flatMap(clip =>
         clip.enabled && clip.source.type === "narration" ? [clip.source.language] : [])))];
@@ -189,6 +190,7 @@ export default function Player({ entry, revision, active, playbackEnabled = true
         scene.audio.map(clip => clip.source.type === "narration" && clip.source.language !== selected ? { ...clip, enabled: false } : clip),
       })) };
       const r = instance = new ProductionRuntime(playable, undefined, { requireVisual: true, audioRequired: false });
+      diagnostic("runtime-created");
       r.attachResources({ provider: ({ resourceId, revisionId }) => loader ? loader.document({ resourceId, revisionId }) :
         read(preview && background ? "/admin/studio-api?" + new URLSearchParams({ resource: resourceId, revision: revisionId }) :
           productionUrl(entry, revisionId) + "?" + new URLSearchParams({ resource: resourceId }), abort.signal).then(value =>
@@ -535,7 +537,7 @@ export default function Player({ entry, revision, active, playbackEnabled = true
       <VisualPreview runtime={runtime} resources={runtime.getPreparedResources() ?? undefined}
         onFrameRendered={frame => { acknowledgedFrame.current = frame; }}
         resolveAssetUrl={signedAsset} onReady={value => { setFirstFrame(value); playbackDiagnostic(value ? "visual-first-frame" : "visual-waiting", { mode, entry }); }}
-        canRender={value => sceneWindow.current?.canRender(value) ?? true} fitWidth={fitExploration} quietStatus inheritTheme={inheritTheme} cachePublicAssets={!preview} publicInteractions={!background} onResourceMessage={message} suspendRendering={!active || hidden || blocked || videoActive}/>
+        canRender={sceneWindow.current?.canRender} fitWidth={fitExploration} quietStatus inheritTheme={inheritTheme} cachePublicAssets={!preview} publicInteractions={!background} onResourceMessage={message} suspendRendering={!active || hidden || blocked || videoActive}/>
     </div>}
     {runtime && productionData && !fitExploration && snapshot?.scene?.scene.prerender?.mode === "video" &&
       <div className={reveal ? undefined : "invisible"}>

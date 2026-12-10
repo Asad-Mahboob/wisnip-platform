@@ -19,6 +19,7 @@ export function prepareSceneWindow(runtime: ProductionRuntime, production: Produ
   const loaded = new Set([0]);
   const failed = new Set<number>();
   const requests = new Map<number, AbortController>();
+  const preparations = new Map<number, AbortController>();
   const programs = new Map<number, ShaderProgram[]>();
   const bytes = new Map<number, number>();
   const { fps } = production.settings;
@@ -28,18 +29,23 @@ export function prepareSceneWindow(runtime: ProductionRuntime, production: Produ
   let lastSnapshot: RuntimeSnapshot | null = null;
 
   function prepare(index: number) {
-    const scene = production.scenes[index];
-    if (!scene) return;
-    const list = sceneShaderPrograms(scene);
-    programs.set(index, list);
-    if (list.length) void warmer.prepare(list, index).then(() => {
-      if (!signal.aborted && lastSnapshot) update(lastSnapshot);
+    const list = programs.get(index);
+    if (!list?.length) return;
+    const previous = preparations.get(index);
+    if (!previous && warmer.isReady(list)) return;
+    const controller = new AbortController();
+    preparations.set(index, controller);
+    const scope = AbortSignal.any([signal, controller.signal]);
+    const task = warmer.prepare(list, index === current || current < 0 ? -1 : index - current, scope, runtime);
+    previous?.abort();
+    void task.then(() => {
+      if (scope.aborted || preparations.get(index) !== controller) return;
+      preparations.delete(index);
+      if (lastSnapshot) runtime.refreshSnapshot();
     });
   }
-  prepare(0);
-
   /** A scene can be presented once its code is loaded and its shaders are compiled. */
-  const ready = (index: number) => loaded.has(index) && warmer.isReady(programs.get(index) ?? []);
+  const ready = (index: number) => loaded.has(index) && !preparations.has(index);
 
   function request(index: number, priority: RequestPriority) {
     if (loaded.has(index) || requests.has(index) || failed.has(index)) return;
@@ -51,6 +57,8 @@ export function prepareSceneWindow(runtime: ProductionRuntime, production: Produ
       runtime.updateSceneVisuals(index, scene.visuals, scene.code);
       loaded.add(index);
       bytes.set(index, (scene.code?.source.length ?? 0) + JSON.stringify(scene.visuals).length);
+      const list = sceneShaderPrograms(scene);
+      if (list.length) programs.set(index, list);
       prepare(index);
       runtime.refreshSnapshot();
     }).catch(error => {
@@ -68,6 +76,10 @@ export function prepareSceneWindow(runtime: ProductionRuntime, production: Produ
     const { sceneIndex, endFrame } = snapshot.scene;
     if (current !== sceneIndex) {
       current = sceneIndex;
+      if (loaded.has(0) && current === 0 && !programs.has(0)) {
+        const list = sceneShaderPrograms(snapshot.scene.scene);
+        if (list.length) programs.set(0, list);
+      }
       failed.clear();
       for (const [index, controller] of requests) {
         if (index >= current && index <= current + LOOKAHEAD_SCENES) continue;
@@ -81,12 +93,12 @@ export function prepareSceneWindow(runtime: ProductionRuntime, production: Produ
         programs.delete(index);
         runtime.updateSceneVisuals(index, []);
       }
-      // After a seek, the scenes nearest the playhead compile first.
-      warmer.reprioritize((program) => {
-        for (const [index, list] of programs)
-          if (list.some((p) => p.vertex === program.vertex && p.fragment === program.fragment)) return Math.abs(index - current);
-        return undefined;
-      });
+      if (loaded.has(current)) prepare(current);
+      for (const [index, controller] of preparations) {
+        if (index >= current && index <= current + LOOKAHEAD_SCENES) continue;
+        preparations.delete(index);
+        controller.abort();
+      }
     }
     const missing = !ready(current);
     if (missing !== buffering) {
@@ -97,20 +109,20 @@ export function prepareSceneWindow(runtime: ProductionRuntime, production: Produ
       request(current, "high");
       return;
     }
-    if (missing) return;
+    if (missing || snapshot.clock.status !== "playing") return;
     // Look ahead: scenes whose shaders need compiling are fetched early (in
     // order, one at a time); others only shortly before their boundary.
-    let total = [...bytes.values()].reduce((a, b) => a + b, 0);
-    const usesShaders = [...programs.values()].some((list) => list.length > 0);
+    let total = 0;
+    for (const size of bytes.values()) total += size;
+    const usesShaders = programs.size > 0;
+    let startsIn = endFrame / fps - snapshot.clock.time;
     for (let index = current + 1; index < production.scenes.length && index <= current + LOOKAHEAD_SCENES; index++) {
-      const startsIn = production.scenes.slice(current, index).reduce((sum, scene) => sum + scene.durationInFrames, 0) / fps
-        - (snapshot.clock.time - (endFrame - production.scenes[current].durationInFrames) / fps);
       if (startsIn > LOOKAHEAD_SECONDS * snapshot.clock.playbackRate || total > LOOKAHEAD_BYTES) break;
       if (!loaded.has(index)) {
         if (usesShaders || startsIn <= FETCH_AHEAD_SECONDS * snapshot.clock.playbackRate) request(index, "low");
         break;
       }
-      total += bytes.get(index) ?? 0;
+      startsIn += production.scenes[index].durationInFrames / fps;
     }
   }
 

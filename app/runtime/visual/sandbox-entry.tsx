@@ -178,6 +178,7 @@ function updateGovernor(quality: GovernorQuality | undefined, scale: number | un
 }
 
 type GovernedParameters = THREE.WebGLRendererParameters & { wisnipQuality?: boolean };
+const pendingVisibleDraws = new Map<THREE.WebGLRenderer, Promise<void>>();
 
 class GovernedWebGLRenderer extends THREE.WebGLRenderer {
   constructor(parameters: GovernedParameters = {}) {
@@ -190,6 +191,7 @@ class GovernedWebGLRenderer extends THREE.WebGLRenderer {
     if (!governed) return;
     const setPixelRatio = this.setPixelRatio;
     const dispose = this.dispose;
+    let cancelFirstDraw: (() => void) | undefined;
     let requested = this.getPixelRatio();
     const entry: GovernedEntry = {
       renderer: this,
@@ -205,6 +207,7 @@ class GovernedWebGLRenderer extends THREE.WebGLRenderer {
     this.dispose = () => {
       governedRenderers.delete(entry);
       disposedRenderers.add(this);
+      cancelFirstDraw?.();
       dispose.call(this);
       // Release the GPU context immediately when the canvas is gone, rather
       // than waiting for garbage collection.
@@ -235,11 +238,21 @@ class GovernedWebGLRenderer extends THREE.WebGLRenderer {
         latest = [scene, camera];
         if (state === "compiling") return;
         state = "compiling";
-        this.compileAsync(scene, camera).catch(() => undefined).then(() => {
-          state = "ready";
+        const cancellation = new Promise<void>(resolve => { cancelFirstDraw = resolve; });
+        const onContextLost = () => { latest = null; cancelFirstDraw?.(); };
+        this.domElement.addEventListener("webglcontextlost", onContextLost, { once: true });
+        const drawing = this.compileAsync(scene, camera).catch(() => undefined).then(() => {
           if (latest && !disposedRenderers.has(this)) render.call(this, ...latest);
-          latest = null;
         });
+        const draw = Promise.race([drawing, cancellation]).finally(() => {
+          state = "ready";
+          latest = null;
+          cancelFirstDraw = undefined;
+          this.domElement.removeEventListener("webglcontextlost", onContextLost);
+          pendingVisibleDraws.delete(this);
+        });
+        pendingVisibleDraws.set(this, draw);
+        void draw.catch(error => send({ type: "wisnip:error", message: error instanceof Error ? error.message : String(error) }));
       };
     }
   }
@@ -433,17 +446,23 @@ function RenderAcknowledgement({
   useEffect(() => {
     const committedAt = performance.now();
     const { gpuTimeMs, drawCalls } = endFrameMeasurement();
-    send({
-      type: "wisnip:rendered",
-      sequence,
-      renderTimeMs: committedAt - startedAt,
-      gpuTimeMs,
-      drawCalls,
-      presentDelayMs: lastPresentDelayMs,
-    });
-    // Estimate of presentation: how long until this document produces its
-    // next frame after the commit (delayed when the GPU or compositor is behind).
-    requestAnimationFrame(() => { lastPresentDelayMs = performance.now() - committedAt; });
+    const acknowledge = () => {
+      if (disposed) return;
+      send({
+        type: "wisnip:rendered",
+        sequence,
+        renderTimeMs: committedAt - startedAt,
+        gpuTimeMs,
+        drawCalls,
+        presentDelayMs: lastPresentDelayMs,
+      });
+      // Delay to the next rAF is a scheduling proxy for presentation.
+      const readyAt = performance.now();
+      requestAnimationFrame(() => { lastPresentDelayMs = performance.now() - readyAt; });
+    };
+    if (pendingVisibleDraws.size) {
+      void Promise.all(pendingVisibleDraws.values()).then(acknowledge, () => undefined);
+    } else acknowledge();
   }, [sequence, startedAt]);
 
   return null;

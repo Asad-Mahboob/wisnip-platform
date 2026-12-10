@@ -450,12 +450,12 @@ export const LivePreview = memo(function LivePreview({
             {error || life?.error}
           </div>
         )}
-        {inspector && runtime && (
-          <div className="max-h-64 overflow-auto">
-            <PerformanceInspector runtime={runtime} />
-          </div>
-        )}
       </div>
+      {inspector && runtime && (
+        <div className="max-h-[40%] shrink-0 overflow-auto p-2">
+          <PerformanceInspector runtime={runtime} />
+        </div>
+      )}
     </div>
   );
 });

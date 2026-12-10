@@ -2,10 +2,9 @@
 // synchronously when they mount (compileShader/linkProgram followed by a
 // status query). On ANGLE/Direct3D a large full-screen shader takes tens of
 // seconds to compile, during which the sandbox cannot render or acknowledge
-// anything. The browser's GPU process keeps compiled programs in a cache
-// shared by every context, so compiling the same GLSL earlier, without
-// blocking (KHR_parallel_shader_compile), turns the scene's own synchronous
-// compile into a cache hit (measured on Intel UHD/D3D11: 19-40 s -> 5-9 ms).
+// anything. Compiling the same GLSL earlier with KHR_parallel_shader_compile
+// can prime the browser or driver's cache for the scene's later link. Cache
+// reuse depends on both the browser and the driver.
 //
 // Only exact string literals are warmed: a program assembled at run time
 // cannot be predicted and is simply compiled by the scene as before. The
@@ -43,15 +42,15 @@ function decodeLiteral(body: string): string | null {
 
 /** String literal values in a module that are complete GLSL shaders. */
 function shaderLiterals(source: string): string[] {
-  const found: string[] = [];
+  const found = new Set<string>();
   const literal = /"((?:[^"\\\n]|\\[\s\S])*)"|'((?:[^'\\\n]|\\[\s\S])*)'|`((?:[^`\\$]|\\[\s\S]|\$(?!\{))*)`/g;
   for (const match of source.matchAll(literal)) {
     const body = match[1] ?? match[2] ?? match[3];
     if (!body || body.length < 24 || !body.includes("main")) continue;
     const value = decodeLiteral(body);
-    if (value && /\bvoid\s+main\s*\(/.test(value)) found.push(value);
+    if (value && /\bvoid\s+main\s*\(/.test(value)) found.add(value);
   }
-  return found;
+  return [...found];
 }
 
 const isVertex = (glsl: string) => /\bgl_Position\b/.test(glsl);
@@ -79,8 +78,9 @@ export function extractShaderPrograms(source: string | undefined, limit = 12): S
   return programs;
 }
 
-type Entry = { program: ShaderProgram; state: "queued" | "compiling" | "ready" | "failed"; priority: number; waiters: (() => void)[]; compileMs?: number };
-export type ShaderWarmupMetrics = { supported: boolean | null; queued: number; compiling: number; ready: number; failed: number; lastCompileMs: number | null; maxCompileMs: number | null };
+type Waiter = { priority: number; owner: object; finish: () => void };
+type Entry = { program: ShaderProgram; state: "queued" | "compiling" | "ready" | "failed"; queuedAt: number; waiters: Set<Waiter> };
+type CompileSample = { at: number; queueMs: number; submissionMs: number; completionMs: number; ok: boolean };
 
 const keyOf = (p: ShaderProgram) => p.version + "\u0000" + p.vertex + "\u0000" + p.fragment;
 const MAX_ENTRIES = 96;
@@ -94,9 +94,8 @@ class ShaderWarmer {
   private entries = new Map<string, Entry>();
   private contexts: Partial<Record<1 | 2, { gl: WebGLRenderingContext | WebGL2RenderingContext; ext: { COMPLETION_STATUS_KHR: number } } | null>> = {};
   private running = false;
-  private compileTimes: number[] = [];
-  /** Recent compilations (diagnostics): when they finished, how long they took, outcome, fragment size. */
-  readonly log: { at: number; ms: number; ok: boolean; fragmentBytes: number; priority: number }[] = [];
+  readonly log: CompileSample[] = [];
+  private readonly samplesByOwner = new WeakMap<object, CompileSample[]>();
 
   private context(version: 1 | 2) {
     if (this.contexts[version] !== undefined) return this.contexts[version];
@@ -116,23 +115,32 @@ class ShaderWarmer {
     return value;
   }
 
-  supported(): boolean { return !!this.context(1); }
-
   /** Queues programs; resolves when all are compiled (or cannot be warmed). */
-  prepare(programs: ShaderProgram[], priority: number): Promise<void> {
+  prepare(programs: ShaderProgram[], priority: number, signal: AbortSignal, owner: object): Promise<void> {
+    if (signal.aborted) return Promise.resolve();
     const pending: Promise<void>[] = [];
     for (const program of programs) {
       const key = keyOf(program);
       let entry = this.entries.get(key);
       if (!entry) {
-        if (!this.context(program.version)) continue;
+        if (this.contexts[program.version] === null) continue;
         if (this.entries.size >= MAX_ENTRIES) this.evict();
-        entry = { program, state: "queued", priority, waiters: [] };
+        entry = { program, state: "queued", queuedAt: performance.now(), waiters: new Set() };
         this.entries.set(key, entry);
-      } else if (entry.state === "queued") entry.priority = Math.min(entry.priority, priority);
+      }
       if (entry.state === "ready" || entry.state === "failed") continue;
       const target = entry;
-      pending.push(new Promise((resolve) => target.waiters.push(resolve)));
+      pending.push(new Promise<void>((resolve) => {
+        const finish = () => {
+          signal.removeEventListener("abort", finish);
+          target.waiters.delete(waiter);
+          if (!target.waiters.size && target.state === "queued") this.entries.delete(key);
+          resolve();
+        };
+        const waiter = { priority, owner, finish };
+        target.waiters.add(waiter);
+        signal.addEventListener("abort", finish, { once: true });
+      }));
     }
     void this.pump();
     return Promise.all(pending).then(() => undefined);
@@ -142,21 +150,16 @@ class ShaderWarmer {
   isReady(programs: ShaderProgram[]): boolean {
     return programs.every((program) => {
       const entry = this.entries.get(keyOf(program));
-      return entry ? entry.state === "ready" || entry.state === "failed" : !this.context(program.version);
+      return entry ? entry.state === "ready" || entry.state === "failed" : this.contexts[program.version] === null;
     });
   }
 
-  /** Re-ranks queued work, e.g. after a seek. */
-  reprioritize(rank: (program: ShaderProgram) => number | undefined) {
-    for (const entry of this.entries.values()) if (entry.state === "queued") entry.priority = rank(entry.program) ?? entry.priority;
-  }
-
-  metrics(): ShaderWarmupMetrics {
+  metrics(owner: object) {
     const counts = { queued: 0, compiling: 0, ready: 0, failed: 0 };
     for (const entry of this.entries.values()) counts[entry.state]++;
-    const times = this.compileTimes;
-    return { supported: this.contexts[1] === undefined ? null : !!this.contexts[1], ...counts,
-      lastCompileMs: times.length ? Math.round(times[times.length - 1]) : null, maxCompileMs: times.length ? Math.round(Math.max(...times)) : null };
+    const samples = this.samplesByOwner.get(owner) ?? [];
+    return { ...counts, last: samples.at(-1) ?? null,
+      maxCompletionMs: samples.length ? Math.max(...samples.map(sample => sample.completionMs)) : null };
   }
 
   private evict() {
@@ -169,7 +172,15 @@ class ShaderWarmer {
     try {
       for (;;) {
         let next: Entry | undefined;
-        for (const entry of this.entries.values()) if (entry.state === "queued" && (!next || entry.priority < next.priority)) next = entry;
+        let priority = Infinity;
+        for (const entry of this.entries.values()) {
+          if (entry.state !== "queued") continue;
+          for (const waiter of entry.waiters) {
+            if (waiter.priority >= priority) continue;
+            next = entry;
+            priority = waiter.priority;
+          }
+        }
         if (!next) return;
         await this.compile(next);
       }
@@ -177,6 +188,7 @@ class ShaderWarmer {
   }
 
   private async compile(entry: Entry) {
+    const dequeued = performance.now();
     const context = this.context(entry.program.version);
     entry.state = "compiling";
     if (!context) { this.finish(entry, "failed"); return; }
@@ -184,6 +196,8 @@ class ShaderWarmer {
     const started = performance.now();
     const shaders: WebGLShader[] = [];
     let program: WebGLProgram | null = null;
+    let submitted: number | undefined;
+    let ok = false;
     try {
       for (const [type, source] of [[gl.VERTEX_SHADER, entry.program.vertex], [gl.FRAGMENT_SHADER, entry.program.fragment]] as const) {
         const shader = gl.createShader(type)!;
@@ -194,24 +208,28 @@ class ShaderWarmer {
       program = gl.createProgram()!;
       for (const shader of shaders) gl.attachShader(program, shader);
       gl.linkProgram(program);
+      submitted = performance.now();
       while (!gl.getProgramParameter(program, ext.COMPLETION_STATUS_KHR)) {
         if (gl.isContextLost()) throw new Error("context lost");
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
-      const ok = !!gl.getProgramParameter(program, gl.LINK_STATUS);
-      this.compileTimes.push(performance.now() - started);
-      this.log.push({ at: Math.round(performance.now()), ms: Math.round(performance.now() - started), ok, fragmentBytes: entry.program.fragment.length, priority: entry.priority });
-      if (this.log.length > 32) this.log.shift();
-      if (this.compileTimes.length > 32) this.compileTimes.shift();
-      this.finish(entry, ok ? "ready" : "failed");
-    } catch (error) {
-      this.log.push({ at: Math.round(performance.now()), ms: Math.round(performance.now() - started), ok: false, fragmentBytes: entry.program.fragment.length, priority: entry.priority });
-      if (this.log.length > 32) this.log.shift();
-      void error;
-      this.finish(entry, "failed");
+      ok = !!gl.getProgramParameter(program, gl.LINK_STATUS);
+    } catch {
       if (gl.isContextLost()) this.contexts[entry.program.version] = undefined;
     } finally {
-      // The GPU process keeps the compiled program in its cache; these objects are not needed.
+      const at = performance.now();
+      const sample = { at, queueMs: dequeued - entry.queuedAt,
+        submissionMs: (submitted ?? at) - started, completionMs: at - started, ok };
+      this.log.push(sample);
+      if (this.log.length > 32) this.log.shift();
+      for (const owner of new Set(Array.from(entry.waiters, waiter => waiter.owner))) {
+        const history = this.samplesByOwner.get(owner) ?? [];
+        history.push(sample);
+        if (history.length > 32) history.shift();
+        this.samplesByOwner.set(owner, history);
+      }
+      this.finish(entry, ok ? "ready" : "failed");
+      // A browser or driver cache can outlive these temporary WebGL objects.
       if (program) gl.deleteProgram(program);
       for (const shader of shaders) gl.deleteShader(shader);
     }
@@ -219,13 +237,12 @@ class ShaderWarmer {
 
   private finish(entry: Entry, state: "ready" | "failed") {
     entry.state = state;
-    const waiters = entry.waiters.splice(0);
-    for (const resolve of waiters) resolve();
+    for (const waiter of entry.waiters) waiter.finish();
   }
 }
 
 let warmer: ShaderWarmer | undefined;
-/** One warmer per page: the GPU process cache it fills is shared by every context. */
+/** One warmer per page for shared queuing and deduplication. */
 export function shaderWarmer(): ShaderWarmer {
   if (!warmer) {
     warmer = new ShaderWarmer();
