@@ -106,6 +106,21 @@ describe("creative project tools", () => {
     expect(state.scenes[0].status).toBe("implemented");
   });
 
+  it("links a production created in the conversation to its creative project automatically", async () => {
+    const { productionTools } = await import("../app/ai/tools/production-tools.server");
+    const saved: unknown[] = [];
+    const db = { rpc: async (name: string, args: { p_document: unknown }) => { saved.push(args.p_document);
+      return name === "studio_save_v2" ? { data: { version: 1, revision: null }, error: null } : { data: null, error: { message: name } }; } };
+    const h = await toolHarness("Create the Summary as a 4:5 draft.", db);
+    await h.run("start_creative_project", { title: "One face", format: "flow" });
+    const create = productionTools.find((t) => t.name === "create_production")!;
+    const created = await executeTool(create, create.input.parse({ title: "One face — Summary", width: 1080, height: 1350,
+      scenes: [{ name: "I", durationInFrames: 120 }] }), h.ctx);
+    expect(created.ok).toBe(true);
+    const state = (await h.store.listProjects())[0].state;
+    expect(state.productions).toEqual([{ productionId: (created.data as { id: string }).id, role: "summary", title: "One face — Summary" }]);
+  });
+
   it("finds existing Library entries by alias before anything is created", async () => {
     const h = await toolHarness("Find the Library concepts.", fakeDb({}, [
       { id: "11111111-1111-4111-8111-111111111111", slug: "tidal-locking", draft: { title: "Tidal locking", aliases: ["synchronous rotation", "captured rotation"], definition: "Rotation period equals orbital period." } },

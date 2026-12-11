@@ -271,11 +271,12 @@ export function buildAssistantGraph(deps: AssistantDeps, checkpointer: BaseCheck
       conversation = await describeImagesForTextModel(gateway, conversation, ctx);
       vision = false;
     }
-    const result = await gateway.complete({
+    const system = systemPrompt(authority, deps.context, skills.map((s) => renderSkill(s)), index, await creativeContext(state));
+    const ask = (messages: ChatMessage[], seeing: boolean) => gateway.complete({
       purpose: "assistant",
-      requirements: { tools: specs.length > 0, ...(vision ? { vision: true } : {}), role: vision ? "vision" : "reasoning" },
+      requirements: { tools: specs.length > 0, ...(seeing ? { vision: true } : {}), role: seeing ? "vision" : "reasoning" },
       preferred: deps.preferredModel,
-      messages: [{ role: "system", content: systemPrompt(authority, deps.context, skills.map((s) => renderSkill(s)), index, await creativeContext(state)) }, ...conversation,
+      messages: [{ role: "system", content: system }, ...messages,
         ...((deps.guidance?.() ?? []).length ? [{ role: "user" as const, content: "Guidance from the administrator while you were working (follow it; it overrides earlier plans):\n" +
           deps.guidance!().map((text) => "- " + text).join("\n") }] : [])],
       tools: specs,
@@ -287,6 +288,16 @@ export function buildAssistantGraph(deps: AssistantDeps, checkpointer: BaseCheck
         if (delta.text) ctx.emit({ type: "delta", text: delta.text });
       },
     });
+    let result;
+    try {
+      result = await ask(conversation, vision);
+    } catch (error) {
+      // Every vision-capable model failed (e.g. the provider's image screening is down). Continue on a text model
+      // with the images described, or explicitly marked as not inspected, instead of failing the whole turn.
+      if (!vision || ctx.signal.aborted) throw error;
+      ctx.emit({ type: "retry", model: "vision", attempt: 1, delayMs: 0, reason: "vision-unavailable" });
+      result = await ask(await describeImagesForTextModel(gateway, conversation, ctx), false);
+    }
     const assistant: ChatMessage = { role: "assistant", content: result.content, toolCalls: result.toolCalls.length ? result.toolCalls : undefined };
     const base = { skills: pinned, steps: state.steps + 1, retry: false, authority };
     if (!result.toolCalls.length) {

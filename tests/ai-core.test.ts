@@ -370,6 +370,32 @@ describe("assistant graph and durable runner", () => {
     expect(store.events.filter((e) => e.type === "tool.end").at(-1)).toMatchObject({ ok: false, summary: expect.stringMatching(/has not asked to publish/) });
   });
 
+  it("continues on a text model, honestly, when every vision model fails", async () => {
+    const store = new MemoryAiStore();
+    store.models = [model("seer", { ...full, vision: true }), model("text", full)];
+    const seen: { model: string; images: boolean; text: string }[] = [];
+    const gateway = (x: { emit: (e: never) => void }) => new ModelGateway({ models: async () => store.models, connection: () => ({ baseUrl: "x", apiKey: "k" }),
+      completeFn: async (_c, request) => {
+        const images = request.messages.some((m) => Array.isArray(m.content) && m.content.some((p) => p.type === "image"));
+        seen.push({ model: request.model, images, text: JSON.stringify(request.messages.at(-1)?.content) });
+        if (request.model === "seer") throw new ProviderError("overloaded", "content safety screening is temporarily unavailable", 503);
+        return result("I could not inspect the frames, so I cannot judge them visually yet.");
+      }, retry: fastRetry, health: new ModelHealth(), emit: x.emit });
+    const runner = new JobRunner({ workerId: "w1", renewEveryMs: 10, flushEveryMs: 5, environment: () => ({ store, db: {} as never }),
+      executors: { assistant: createAssistantExecutor({ gateway, tools: testTools, capabilities: () => everything }) } });
+    const conversation = await store.createConversation({ title: "t", mode: "unified" });
+    const text = "Does this frame look cinematic?";
+    const job = await store.createJob({ kind: "assistant", mode: "unified", title: text, conversationId: conversation.id,
+      input: { conversationId: conversation.id, authority: classifyTurn({ text }), humanText: text,
+        messages: [{ role: "user", content: [{ type: "text", text }, { type: "image", url: "data:image/png;base64,iVBORw0KGgo=" }] }] } });
+    runner.start(store.userId, job.id);
+    await settle(store, job.id, ["succeeded"]);
+    const final = seen.at(-1)!;
+    expect(final).toMatchObject({ model: "text", images: false });
+    expect(final.text).toMatch(/could not be inspected/);
+    expect(final.text).toMatch(/Do not claim to have seen them/);
+  });
+
   it("lets the human grant draft changes with one permission card, and honours a refusal", async () => {
     for (const approved of [true, false]) {
       executions.length = 0;

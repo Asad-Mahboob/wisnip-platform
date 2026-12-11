@@ -1,4 +1,5 @@
 // Production, scene, narration, subtitle and score tools over the shared production service.
+import { linkCreatedProduction } from "./project-tools.server";
 import { z } from "zod";
 import { createAudio, createId, createScene, createProduction, validateProduction, type Production, type ProductionScene } from "../../production";
 import { loadWorkingProduction, publishProductionRevision, saveProduction, verifyProductionResources } from "../../production/service.server";
@@ -140,6 +141,7 @@ export const productionTools = [
       if (issues.length) return { ok: false, summary: "Scene code problems:\n" + issues.join("\n") };
       const saved = await saveProduction(ctx.db, production, 0);
       ctx.emit({ type: "artifact", kind: "production", name: production.title, summary: "Created" });
+      await linkCreatedProduction(ctx, production);
       return { ok: true, summary: `Created "${production.title}" (${production.id}).`,
         data: { id: production.id, version: saved.version, studio: "/admin/studio?id=" + production.id, scenes: production.scenes.map((s) => ({ id: s.id, name: s.name })) } };
     },

@@ -33,6 +33,20 @@ async function mutateProject(ctx: ToolContext, projectId: string, change: (state
   }
 }
 
+/** Links a production the assistant just created to the conversation's creative project, so later turns
+ *  find it from memory instead of searching (or creating a duplicate). Best-effort: never fails the creation. */
+export async function linkCreatedProduction(ctx: ToolContext, production: { id: string; title: string; settings: { mode: string } }) {
+  try {
+    const projectId = await currentProjectId(ctx);
+    if (!projectId) return;
+    await mutateProject(ctx, projectId, (state) => {
+      if (!state.productions.some((p) => p.productionId === production.id))
+        state.productions.push({ productionId: production.id, role: production.settings.mode === "interactive" ? "exploration" : "summary", title: production.title });
+      return state;
+    });
+  } catch { /* memory is an aid; the production exists regardless */ }
+}
+
 const proposalList = z.array(proposalInput).max(12);
 
 export const projectTools = [

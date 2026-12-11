@@ -135,10 +135,10 @@ it.runIf(live)("live unified conversation benchmark", async () => {
   const store = new MemoryAiStore();
   const render = createFrameRendererWith({ async load(id) { return productions.get(id)?.production ?? null; }, async collect() { return { resources: [], signedAssets: {} }; } });
   const capabilities = new Set<AiCapability>(["ai.use", "ai.agent", "content.publish", "resources.manage"]);
-  const usage: { purpose: string; model: string; status: string; latencyMs: number; promptTokens: number; completionTokens: number }[] = [];
+  const usage: { purpose: string; model: string; status: string; latencyMs: number; promptTokens: number; completionTokens: number; error?: string }[] = [];
   const gateway = (x: { emit: (e: never) => void; budget: never }) => new ModelGateway({ models: async () => models, connection: () => connection,
     emit: x.emit, budget: x.budget, recordUsage: (r) => { usage.push({ purpose: r.purpose, model: r.model, status: r.status, latencyMs: r.latencyMs,
-      promptTokens: r.promptTokens ?? 0, completionTokens: r.completionTokens ?? 0 }); } });
+      promptTokens: r.promptTokens ?? 0, completionTokens: r.completionTokens ?? 0, ...(r.error ? { error: r.error } : {}) }); } });
   const runner = new JobRunner({
     environment: () => ({ store, db: db as never, render }),
     executors: { assistant: createAssistantExecutor({ gateway, tools: wisnipTools(), capabilities: () => capabilities }) },
