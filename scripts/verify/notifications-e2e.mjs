@@ -7,7 +7,7 @@
 // Nothing is read from or written to a real Supabase project.
 //
 // Usage (after `npm run build`):
-//   WISNIP_EXPORT_CHROMIUM=<chrome> node scripts/verify/notifications-e2e.mjs [--screenshots <dir>]
+//   WISNIP_EXPORT_CHROMIUM=<chrome> node scripts/verify/notifications-e2e.mjs [--screenshots <dir>] [--build <dir>]
 import { PGlite } from "@electric-sql/pglite";
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
@@ -211,8 +211,9 @@ const supabaseUrl = "http://127.0.0.1:" + supabase.address().port;
 // ---------------------------------------------------------------------------
 const port = Number(arg("port", "4431"));
 const origin = "http://127.0.0.1:" + port;
-const app = spawn(process.execPath, [resolve(root, "node_modules/@react-router/serve/dist/cli.js"), "./build/server/index.js"], {
-  cwd: root, env: { ...process.env, NODE_ENV: "production", PORT: String(port), SUPABASE_URL: supabaseUrl,
+const app = spawn(process.execPath, [resolve(root, "node_modules/@react-router/serve/dist/cli.js"), join(resolve(root, arg("build", "build")), "server/index.js")], {
+  // The server finds its static assets at ./build/client relative to its working directory.
+  cwd: resolve(root, arg("build", "build"), ".."), env: { ...process.env, NODE_ENV: "production", PORT: String(port), SUPABASE_URL: supabaseUrl,
     SUPABASE_PUBLISHABLE_KEY: "fixture-key", APP_ORIGIN: origin },
   stdio: ["ignore", "ignore", "inherit"], windowsHide: true,
 });
@@ -465,6 +466,20 @@ try {
   await empty.locator("text=You’re all caught up.").waitFor();
   check("retry recovers after the error", true);
   await emptyContext.close();
+
+  // Signed-in account pages, for design review.
+  for (const [width, theme] of [[1440, "light"], [1440, "dark"], [390, "light"], [390, "dark"]]) {
+    const mobile = width < 760;
+    const context = await contextFor(members.ana, { mobile, dark: theme === "dark" });
+    const page = await context.newPage();
+    if (!mobile) await page.setViewportSize({ width, height: 900 });
+    for (const path of ["/profile", "/settings"]) {
+      await page.goto(origin + path, { waitUntil: "load" });
+      await page.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => {});
+      await page.screenshot({ path: join(shots, `account${path.replace("/", "-")}-${width}-${theme}.png`), fullPage: true });
+    }
+    await context.close();
+  }
 
   check("no uncaught page errors", pageErrors.length === 0, pageErrors.join("; "));
 } catch (error) {

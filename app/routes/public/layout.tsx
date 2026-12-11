@@ -1,6 +1,7 @@
 import logo from "../../public/wisnip-logo.webp";
 import interLatin from "@fontsource-variable/inter/files/inter-latin-wght-normal.woff2?url";
-import { PublicPageSkeleton, Skeleton } from "../../public/skeleton";
+import { PublicPageSkeleton, Skeleton, useDelayedFlag } from "../../public/skeleton";
+import { routeIntent } from "../../public/route-preload";
 import { editionPreview } from "../../public/preview.server";
 import {
   data,
@@ -133,6 +134,9 @@ export async function loader({ request, context }: Route.LoaderArgs) {
     { headers: session.headers },
   );
 }
+
+/** How long a navigation may take before its destination placeholder appears. */
+const placeholderDelay = 280;
 
 export function shouldRevalidate({
   currentUrl,
@@ -390,7 +394,7 @@ const SiteHeader = memo(function SiteHeader({ user, onNavigate, openOverlay }: {
           {sections.map(([url, label]) => (
             <NavLink
               onClick={showNavigationIntent}
-              prefetch={url === "/flow" ? "none" : "intent"}
+              {...routeIntent(url)}
               to={url}
               key={url}
               end={url === "/"}
@@ -402,7 +406,7 @@ const SiteHeader = memo(function SiteHeader({ user, onNavigate, openOverlay }: {
         <div className="wp-account">
           <Link
             to="/library?search=1"
-            prefetch="intent"
+            {...routeIntent("/library")}
             aria-label="Search"
           >
             <Search size={21} strokeWidth={1.75} />
@@ -421,11 +425,11 @@ const SiteHeader = memo(function SiteHeader({ user, onNavigate, openOverlay }: {
                     );
                 }}
               >
-                <Link to="/profile" prefetch="intent">
+                <Link to="/profile" {...routeIntent("/profile")}>
                   <CircleUserRound size={18} strokeWidth={1.75} />
                   Profile
                 </Link>
-                <Link to="/settings" prefetch="intent">
+                <Link to="/settings" {...routeIntent("/settings")}>
                   <Settings size={18} strokeWidth={1.75} />
                   Settings
                 </Link>
@@ -471,7 +475,7 @@ const MobileNav = memo(function MobileNav({ onNavigate }: { onNavigate: (event: 
       {sections.map(([url, label, Icon]) => (
         <NavLink
           onClick={showNavigationIntent}
-          prefetch={url === "/flow" ? "none" : "intent"}
+          {...routeIntent(url)}
           to={url}
           key={url}
           end={url === "/"}
@@ -580,6 +584,15 @@ export default function PlatformLayout({ loaderData }: Route.ComponentProps) {
     changingPage
       ? pendingLocation
       : undefined;
+  // The current page stays in place while the next one loads; the
+  // destination's placeholder replaces it only when loading is slow enough to
+  // notice. Most navigations finish first and swap directly, without a
+  // placeholder flash. Nothing waits on this: content renders as soon as its
+  // data arrives.
+  const showPlaceholder = useDelayedFlag(
+    destination ? destination.pathname + destination.search : null,
+    placeholderDelay,
+  );
   const requestedLink = useRef<HTMLAnchorElement>(null);
   useEffect(() => {
     if (navigation.state !== "idle") return;
@@ -645,7 +658,7 @@ export default function PlatformLayout({ loaderData }: Route.ComponentProps) {
         </a>
         <SiteHeader user={user} onNavigate={showNavigationIntent} openOverlay={setOverlay} />
         <main id="main" aria-busy={!!destination}>
-          <div hidden={!!destination}>
+          <div hidden={!!destination && showPlaceholder}>
             {loaderData.maintenance && location.pathname !== "/sign-in"
               ? <section className="wp-maintenance" role="status" style={{ maxWidth: "36rem", margin: "15vh auto", padding: "0 1.5rem", textAlign: "center" }}>
                 <h1 style={{ fontSize: "1.75rem", fontWeight: 600 }}>We'll be right back</h1>
@@ -653,7 +666,7 @@ export default function PlatformLayout({ loaderData }: Route.ComponentProps) {
               </section>
               : <Outlet />}
           </div>
-          {destination && (
+          {destination && showPlaceholder && (
             <PublicPageSkeleton
               pathname={destination.pathname}
               search={destination.search}

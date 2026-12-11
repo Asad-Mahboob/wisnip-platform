@@ -7,7 +7,7 @@ import { seoMeta } from "../../public/seo";
 import { LibraryLink } from "../../public/ui";
 import { pageSize } from "../../public/pagination";
 import { Empty, Heading } from "../../public/ui";
-import { LibraryRowsSkeleton } from "../../public/skeleton";
+import { LibraryRowsSkeleton, useDelayedFlag } from "../../public/skeleton";
 import { usePlatform } from "./layout";
 import type { Route } from "./+types/library";
 import { PublicErrorPage } from "../../public/error-page";
@@ -65,6 +65,9 @@ export default function Library({ loaderData }: Route.ComponentProps) {
   const { open } = usePlatform();
   const navigation = useNavigation();
   const searching = navigation.state !== "idle" && navigation.location?.pathname === "/library";
+  // Current results stay in place during a quick search; placeholders appear
+  // only if the results take long enough to notice.
+  const slowSearch = useDelayedFlag(searching ? navigation.location?.search ?? "" : null, 280);
   const [search] = useSearchParams();
   const home = new URLSearchParams();
   for (const key of editionParams) {
@@ -89,7 +92,7 @@ export default function Library({ loaderData }: Route.ComponentProps) {
         <h2 id="library-results">{query ? "Results for “" + query + "”" : page === 0 ? "Recently added" : "Library entries"}</h2>
         {query && <Link to={"/library?" + home}>Clear search</Link>}
       </div>
-      {searching ? <LibraryRowsSkeleton/> : entries.length ? <ul className="wp-library-list">
+      {slowSearch ? <LibraryRowsSkeleton/> : entries.length ? <ul className="wp-library-list">
         {entries.map(entry => <li key={entry.id}>
           <LibraryLink className="wp-library-entry" id={entry.id} slug={entry.slug}>
             <span className="wp-library-entry-copy">
