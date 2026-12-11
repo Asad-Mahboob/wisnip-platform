@@ -3,7 +3,7 @@ name: library-authoring
 description: "Creating and editing programmable Wisnip Library entries: entry types, definitions, aliases, related entries, the interactive production body with meaningful explanation and visualization (not a dictionary card), duplicate avoidance, linking from Flows, and the publish relationship. Use for any Library entry, concept, term, definition, law or formula."
 compatibility: Wisnip catalogue library drafts (libraryProduction link to an interactive production)
 metadata:
-  version: "1.0.0"
+  version: "1.1.0"
   stages: "library,flow,program"
   triggers: "library,definition,concept,term,law,formula,glossary,entry,alias,related"
   depends: "wisnip-product-knowledge,interactive-simulation"
@@ -31,3 +31,6 @@ Subtitle cues reference entries with `libraryReferences: [{ entryId, start, end 
 
 ## Publishing (human step)
 Save the body as a revision, select it as `libraryProduction`, then a human publishes the entry. Never publish automatically.
+
+## Breadth follows curiosity, depth follows need
+The Flow decides where a learner starts, not where their curiosity ends. Identify concepts a curious learner may want to pursue, including advanced ones (a molecular-dynamics Exploration can lead to Verlet integration, numerical methods, differential equations, statistical mechanics). Regulate each entry's **depth**, not the breadth of what is available. Distinguish concepts the learner actually meets (on screen, in narration, in a control label) from implementation details they never see. Search with `search_library` first (titles, slugs, aliases, definitions), reuse and extend existing entries, add aliases rather than duplicates, and never invent an entry id. Record candidates and decisions in creative memory (`record_creative_work` → `library`), then finalise them against the authored content.

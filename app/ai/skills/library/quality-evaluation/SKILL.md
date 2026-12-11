@@ -3,7 +3,7 @@ name: quality-evaluation
 description: "Evidence-based evaluation of Wisnip productions on four separate dimensions (conceptual, technical, artistic, experiential) with calibrated 0–10 anchors, blocking conditions, explicit 'unverified' for anything not observed, judging rendered frames rather than intended designs, and regression comparison against the previous verified revision. Use whenever scoring, reviewing, approving or comparing productions or scenes."
 compatibility: Vision-capable models for artistic and experiential dimensions; any model for conceptual review
 metadata:
-  version: "1.0.0"
+  version: "1.1.0"
   stages: "evaluate,correct,chat"
   triggers: "evaluate,review,score,rate,quality,critique,assess,approve,compare,regression,feedback,judge"
   depends: "scientific-visualization"
@@ -40,3 +40,6 @@ For each scene give: observed problems (specific, visible, with frame numbers), 
 
 ## Regressions
 When evaluating a correction, compare to the previous verified revision scene by scene. If any dimension drops or a new blocking issue appears, recommend keeping the previous version of that scene.
+
+## Independent review (conversation)
+In conversation, use `review_production`: a separate reviewer that never sees the authoring conversation scores eleven dimensions (scientific accuracy, conceptual depth, narrative, artistic direction, cinematic execution, interactive experience, technical correctness, accessibility, performance, originality, overall) and marks each **observed** (seen in rendered images), **inferred** (from source or structure) or **unverified**. Report the basis with the score. Use `compareWith` to review reference productions under the same rubric. Scores compare; the evidence and the recommendations matter more. Do not count scenes, experiments or effects as quality, and do not penalise deliberate artistic choices that work.

@@ -5,12 +5,10 @@ import { exportSkillArchive, importSkillArchive } from "../app/ai/skills/store.s
 import { createZip, readZip } from "../app/lib/zip.server";
 import { checkSceneCode } from "../app/ai/tools/scene-code.server";
 
-const EXPECTED = ["character-animation", "cinematic-storytelling", "flow-authoring", "glsl-shaders", "interactive-simulation",
-  "library-authoring", "narration-audio-sync", "performance-optimization", "production-debugging", "quality-evaluation",
-  "scientific-visualization", "studio-production-schema", "svg-canvas-programming", "threejs-runtime", "wisnip-product-knowledge"];
+const EXPECTED = ["character-animation", "cinematic-storytelling", "creative-collaboration", "exploration-design", "flow-authoring", "glsl-shaders", "interactive-simulation", "journey-authoring", "library-authoring", "narration-audio-sync", "narrative-development", "performance-optimization", "production-debugging", "quality-evaluation", "scientific-discovery", "scientific-visualization", "sound-and-music", "studio-production-schema", "svg-canvas-programming", "threejs-runtime", "wisnip-product-knowledge", "wisnip-production-lessons"];
 
 describe("agent skills format", () => {
-  it("ships the fifteen initial skills, each valid under the Agent Skills specification", () => {
+  it("ships the built-in skills, each valid under the Agent Skills specification", () => {
     const skills = builtinSkills();
     expect([...skills.keys()].sort()).toEqual(EXPECTED);
     for (const [slug, document] of skills) {
