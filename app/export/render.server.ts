@@ -11,6 +11,16 @@ import { planVideoExport, type ExportOptions } from "./settings";
 import { analyzePng, type FrameStats } from "./image-analysis.server";
 
 const renderOrigin = "https://wisnip-render.invalid";
+
+/**
+ * The sandbox runtime as it will be inlined and hashed for the sandbox's CSP. The HTML parser
+ * normalizes CRLF and lone CR to LF before the browser hashes an inline script, so the hash must
+ * be computed over normalized text: a bundle checked out with CRLF line endings (git autocrlf on
+ * Windows) otherwise produces a hash the browser rejects and every capture fails.
+ */
+export function inlineScriptSource(bundle: string): string {
+  return bundle.replace(/\r\n?/g, "\n").replace(/<\/script/gi, "<\\/script");
+}
 const hostDocument = (background: string) => '<!doctype html><meta charset="utf-8"><style>html,body,#root,#root>div:first-child{margin:0;width:100%;height:100%;overflow:hidden;background:' + background + '}#root{position:relative;container-type:size;font-family:system-ui,sans-serif}#root>div:first-child{display:flex;align-items:center;justify-content:center;position:relative}</style><div id="root"></div><script src="/runtime/export-renderer.js"></script>';
 const host = hostDocument("#000");
 export type ExportProgress = { phase: "preparing" | "audio" | "rendering" | "encoding"; rendered: number; total: number;
@@ -130,7 +140,7 @@ async function openRenderSession(production: Production, viewport: { width: numb
       loadRuntimeScript("export-renderer.js"),
       loadRuntimeScript("visual-runtime.js"),
     ]);
-    const source = sandboxScript.toString("utf8").replace(/<\/script/gi, "<\\/script");
+    const source = inlineScriptSource(sandboxScript.toString("utf8"));
     const inlineRuntime = { source, sha256: createHash("sha256").update(source).digest("base64") };
     browser = await chromium.launch({ executablePath, headless: true, chromiumSandbox: true,
       args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"], timeout: 20_000 });
