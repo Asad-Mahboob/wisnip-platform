@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { codeText, definitionLead, isoDuration, summarize } from "../app/public/seo.server";
+import { codeText, definitionLead, isoDuration, summarize, websiteJsonLd } from "../app/public/seo.server";
+import { instagramUrl } from "../app/public/seo";
+
+it("associates the official Instagram account with the Wisnip organization", () => {
+  const { "@graph": graph } = websiteJsonLd("https://wisnip.in", "Explore knowledge.");
+  expect(graph).toContainEqual(expect.objectContaining({
+    "@type": "Organization",
+    sameAs: [instagramUrl],
+  }));
+});
 
 describe("text equivalents", () => {
   it("extracts authored prose from JSX without executing it", () => {

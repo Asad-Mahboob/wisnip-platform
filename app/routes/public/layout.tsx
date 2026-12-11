@@ -57,7 +57,6 @@ const LibraryDetail = lazy(() => import("../../public/library-detail"));
 
 export function links() {
   return [
-    { rel: "icon", type: "image/webp", href: logo },
     // The Latin subset covers almost all content; preloading it lets text
     // render in the final face without a late swap that re-wraps lines.
     { rel: "preload", href: interLatin, as: "font", type: "font/woff2", crossOrigin: "anonymous" },

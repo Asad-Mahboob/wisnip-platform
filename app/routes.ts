@@ -2,6 +2,10 @@ import { type RouteConfig, index, layout, route } from "@react-router/dev/routes
 export default [
   layout("routes/public/layout.tsx", [
     index("routes/home.tsx"),
+    route("about", "routes/public/information.tsx"),
+    route("contact", "routes/public/information.tsx", { id: "public-contact" }),
+    route("privacy", "routes/public/information.tsx", { id: "public-privacy" }),
+    route("terms", "routes/public/information.tsx", { id: "public-terms" }),
     route("flow", "routes/public/flow.tsx"),
     route("flow/:slug", "routes/public/flow.tsx", { id: "flow-entry" }),
     route("journeys", "routes/public/journeys.tsx"),

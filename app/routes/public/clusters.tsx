@@ -16,6 +16,7 @@ import { Composer, Empty, Filters, Heading } from "../../public/ui";
 import { ClusterPost, type Discussion } from "../../public/cluster-post";
 import type { Route } from "./+types/clusters";
 import { PublicErrorPage } from "../../public/error-page";
+import { indexableDiscussion } from "../../public/cluster-seo.server";
 
 export async function loader({ request, params, context }: Route.LoaderArgs) {
   const session = await publicSession(request, context);
@@ -85,23 +86,23 @@ export async function loader({ request, params, context }: Route.LoaderArgs) {
   if (root) {
     // Discussions with little substance are reachable but kept out of the
     // index so thin or low-value threads do not dilute search results.
-    const substantial = root.body.trim().length >= 140 || posts.length >= 2;
+    const substantial = indexableDiscussion(root);
     const path = "/clusters/" + root.id;
     const description = summarize(root.body);
     seo = {
       title: summarize(root.body, 70), description, url: origin + path, type: "article",
       robots: substantial ? undefined : "noindex, follow",
-      jsonLd: [
+      jsonLd: substantial ? [
         {
           "@context": "https://schema.org", "@type": "DiscussionForumPosting", headline: summarize(root.body, 110),
           text: root.body, url: origin + path, datePublished: root.created_at,
-          author: { "@type": "Person", name: root.author }, commentCount: posts.length,
+          author: { "@type": "Person", name: root.author },
           interactionStatistic: { "@type": "InteractionCounter", interactionType: "https://schema.org/LikeAction", userInteractionCount: root.likes },
           comment: posts.slice(0, 10).map((reply) => ({ "@type": "Comment", text: reply.body, datePublished: reply.created_at,
             author: { "@type": "Person", name: reply.author } })),
         },
         breadcrumbs(origin, [{ name: "Clusters", path: "/clusters" }, { name: summarize(root.body, 60), path }]),
-      ],
+      ] : undefined,
     };
   } else {
     seo = {

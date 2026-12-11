@@ -1,6 +1,7 @@
 import ts from "typescript";
 import { configuredApplicationOrigin, loopbackHosts } from "../lib/application-origin.mjs";
 import type { CodeModule, Production, VisualElement } from "../production";
+import { brandDefinition, instagramUrl } from "./seo";
 
 /**
  * Canonical origin for URLs in metadata, sitemaps and structured data.
@@ -146,18 +147,19 @@ export function isoDuration(seconds: number): string | undefined {
 // durations are invented. Duration comes from the production timeline.
 // ---------------------------------------------------------------------------
 export function organization(origin: string) {
-  return { "@type": "Organization", "@id": origin + "/#organization", name: "Wisnip", url: origin + "/" };
+  return { "@type": "Organization", "@id": origin + "/#organization", name: "Wisnip", url: origin + "/",
+    description: brandDefinition, sameAs: [instagramUrl],
+    logo: { "@type": "ImageObject", url: origin + "/icon-512.png", width: 512, height: 512 } };
 }
 
 export function websiteJsonLd(origin: string, description: string) {
   return {
     "@context": "https://schema.org",
     "@graph": [
-      { ...organization(origin), logo: origin + "/wisnip-logo.png" },
+      organization(origin),
       {
         "@type": "WebSite", "@id": origin + "/#website", name: "Wisnip", url: origin + "/", description,
         publisher: { "@id": origin + "/#organization" }, inLanguage: "en",
-        potentialAction: { "@type": "SearchAction", target: origin + "/library?q={search_term_string}", "query-input": "required name=search_term_string" },
       },
     ],
   };
@@ -172,16 +174,16 @@ export function breadcrumbs(origin: string, items: { name: string; path: string 
 
 export function learningResource(origin: string, resource: {
   name: string; description?: string; path: string; type: string; seconds?: number; about?: string[]; image?: string;
-  parts?: { name: string; path: string }[]; transcript?: string;
+  parts?: { name: string; path: string }[]; interactivity?: "mixed" | "expositive";
 }) {
   return {
     "@context": "https://schema.org", "@type": "LearningResource",
     name: resource.name, url: origin + resource.path, description: resource.description || undefined,
     learningResourceType: resource.type, inLanguage: "en", isAccessibleForFree: true,
-    interactivityType: "mixed", timeRequired: resource.seconds ? isoDuration(resource.seconds) : undefined,
+    interactivityType: resource.interactivity ?? "mixed", timeRequired: resource.seconds ? isoDuration(resource.seconds) : undefined,
     image: resource.image, about: resource.about?.length ? resource.about.map(name => ({ "@type": "Thing", name })) : undefined,
     hasPart: resource.parts?.map(part => ({ "@type": "LearningResource", name: part.name, url: origin + part.path })),
-    publisher: { "@id": origin + "/#organization" },
+    publisher: organization(origin),
   };
 }
 

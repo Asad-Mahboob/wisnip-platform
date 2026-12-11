@@ -4,6 +4,7 @@ import { Bookmark, History, MessagesSquare, Pencil, Settings, Upload } from "luc
 import { catalogueByIds, interactions, privatePage, publicSession } from "../../public/data.server";
 import { Avatar, Cards, Empty, type PlaybackProgress } from "../../public/ui";
 import { ClusterPost, type Discussion } from "../../public/cluster-post";
+import { InformationLinks, InstagramLink } from "../../public/information";
 import { avatarUrl } from "../../public/avatar-media";
 import { Modal } from "./layout";
 import { privateSeo, seoMeta } from "../../public/seo";
@@ -182,6 +183,10 @@ export default function Profile({ loaderData }: Route.ComponentProps) {
         ? posts.map(post => <ClusterPost key={post.id} post={post} reactions={reactions} references={references} showType/>)
         : <Empty>Your Cluster posts and replies will appear here. <Link to="/clusters">Explore Clusters</Link></Empty>)}
     </section>
+    <div className="wp-profile-information">
+      <InformationLinks />
+      <InstagramLink />
+    </div>
   </section>;
 }
 

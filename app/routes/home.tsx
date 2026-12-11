@@ -12,20 +12,26 @@ import { CardsSkeleton } from "../public/skeleton";
 import type { Publication } from "../catalogue/published.server";
 import type { Route } from "./+types/home";
 import { PublicErrorPage } from "../public/error-page";
+import { InformationLinks, InstagramLink } from "../public/information";
 
 const Player = lazy(() => import("../public/player"));
-const homeDescription = "Wisnip explains science and mathematics through narrated interactive Flows, guided Journeys and a Library of explorable concepts.";
+const homeDescription = "Explore knowledge through immersive visual storytelling, interactive experiences and meaningful exploration. Discover Flows, Journeys and the Library on Wisnip.";
 
-export const meta: Route.MetaFunction = ({ data }) => seoMeta(data?.seo);
+export const meta: Route.MetaFunction = ({ data }) => [
+  ...seoMeta(data?.seo),
+  ...(data?.verification ? [{ name: "google-site-verification", content: data.verification }] : []),
+];
 
 export async function loader({ request, context }: Route.LoaderArgs) {
   const session = await publicSession(request, context);
   const origin = siteOrigin(request);
-  const seo = { title: "Wisnip", description: homeDescription, url: origin + "/",
+  const seo = { title: "Wisnip", documentTitle: "Wisnip — Explore Knowledge", description: homeDescription, url: origin + "/",
     jsonLd: [websiteJsonLd(origin, homeDescription)] };
+  const verification = process.env.GOOGLE_SITE_VERIFICATION?.trim();
   if (!session)
     return {
       seo,
+      verification,
       journeys: [],
       flows: [],
       library: [],
@@ -116,6 +122,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
   return data(
     {
       seo,
+      verification,
       journeys: journeys.map(forClient),
       flows,
       library,
@@ -169,7 +176,7 @@ export default function Home({ loaderData }: Route.ComponentProps) {
             <p>
               {edition?.metadata.description ||
                 featured?.metadata.description ||
-                "Discover science through interactive stories, cinematic journeys, and conversations."}
+                "Explore ideas through interactive stories, cinematic journeys and conversations."}
             </p>
             <div className="wp-hero-actions">
               <Link
@@ -300,6 +307,13 @@ export default function Home({ loaderData }: Route.ComponentProps) {
           </Suspense>
         </section>
       </div>
+      <footer className="wp-wrap wp-home-information">
+        <div className="wp-home-identity">
+          <p>© {new Date().getUTCFullYear()} Wisnip</p>
+          <InstagramLink />
+        </div>
+        <InformationLinks />
+      </footer>
     </div>
   );
 }

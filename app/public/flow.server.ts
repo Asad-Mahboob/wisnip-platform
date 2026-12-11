@@ -17,7 +17,7 @@ export type FlowAbout = {
   concepts: { slug: string; title: string }[];
 };
 
-const flowDescription = "Short interactive explanations of science and mathematics, each with narration and an explorable visual model.";
+const flowDescription = "Explore ideas and how they work through short visual explanations, narration and interactive models on Wisnip.";
 
 async function aboutFlow(db: Parameters<typeof catalogue>[0], flow: Publication) {
   if (!("summary" in flow.metadata)) return null;
@@ -34,7 +34,8 @@ async function aboutFlow(db: Parameters<typeof catalogue>[0], flow: Publication)
     return entry?.kind === "library" ? [{ slug: entry.slug, title: entry.title }] : [];
   }) : [];
   return {
-    about: { id: flow.id, transcript: narration?.transcript ?? [], notes: (explore?.text ?? []).slice(0, 60), concepts } satisfies FlowAbout,
+    about: { id: flow.id, transcript: narration?.transcript ?? [],
+      notes: [...new Set([...(narration?.text ?? []), ...(explore?.text ?? [])])].slice(0, 60), concepts } satisfies FlowAbout,
     seconds: narration?.durationSeconds,
   };
 }
@@ -131,7 +132,8 @@ export async function loadFlow(request: Request, prepareOpening = false, context
     const topic = taxonomy.find(item => item.id === metadata.topic);
     const path = "/flow/" + pinned.slug;
     const about = described?.about;
-    const description = summarize(pinned.metadata.description || about?.transcript.join(" ") || about?.notes.join(" ") || flowDescription);
+    const description = summarize(pinned.metadata.description || about?.transcript.join(" ") || about?.notes.join(" ") ||
+      `Explore ${pinned.metadata.title} in an interactive Wisnip Flow.`);
     const image = artwork(pinned) ? new URL(artwork(pinned)!, origin).href : undefined;
     seo = {
       title: pinned.metadata.title, description, url: origin + path, type: "article", image,

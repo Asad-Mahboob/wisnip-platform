@@ -41,7 +41,8 @@ export async function loader({ request, params }: Route.LoaderArgs) {
   const revision = metadata.libraryProduction?.revisionId ?? null;
   const text = revision ? await readAuthorizedText(supabase, entry.id, revision).catch(() => null) : null;
   const prose = text?.text ?? [];
-  const lead = metadata.description || metadata.definition || definitionLead(metadata.title, prose);
+  const definition = metadata.definition || definitionLead(metadata.title, prose);
+  const lead = metadata.description || definition;
   const connections = ((relations.data ?? []) as Connection[]).flatMap(item => {
     const indexed = index.byId.get(item.id);
     if (!indexed) return [];
@@ -55,11 +56,11 @@ export async function loader({ request, params }: Route.LoaderArgs) {
   headers.set("Cache-Control", "private, no-cache");
   return data({
     id: entry.id, slug: entry.slug, title: metadata.title, type: metadata.entryType, aliases: metadata.aliases,
-    lead, prose, revision, connections,
+    lead, definition, prose, revision, connections,
     seo: {
       title: metadata.title, description, url: origin + path, type: "article" as const,
       jsonLd: [
-        definedTerm(origin, { name: metadata.title, description: lead ? summarize(lead, 500) : undefined, path, aliases: metadata.aliases }),
+        definedTerm(origin, { name: metadata.title, description: lead ? summarize(definition || lead, 500) : undefined, path, aliases: metadata.aliases }),
         breadcrumbs(origin, [{ name: "Library", path: "/library" }, { name: metadata.title, path }]),
       ],
     },
@@ -69,7 +70,7 @@ export async function loader({ request, params }: Route.LoaderArgs) {
 export const meta: Route.MetaFunction = ({ data }) => seoMeta(data?.seo);
 
 export default function LibraryEntry({ loaderData }: Route.ComponentProps) {
-  const { id, title, type, aliases, prose, revision, connections } = loaderData;
+  const { id, title, type, aliases, lead, definition, prose, revision, connections } = loaderData;
   const navigate = useNavigate();
   const related = connections.filter(item => item.kind === "library");
   const appearances = connections.filter(item => item.kind !== "library");
@@ -81,6 +82,7 @@ export default function LibraryEntry({ loaderData }: Route.ComponentProps) {
       <span className="wp-library-type">{type}</span>
       {aliases.length > 0 && <span>Also known as {aliases.join(", ")}</span>}
     </header>
+    {prose.length === 0 && (definition || lead) && <p className="wp-prose">{definition || lead}</p>}
     {revision
       ? <div className="wp-library-page-production">
         <Suspense fallback={<div className="wp-player wp-player-exploration"><Skeleton variant="exploration" label={"Loading " + title}/></div>}>

@@ -2,11 +2,11 @@ import { Skeleton } from "../../public/skeleton";
 import { data, Link, useSearchParams } from "react-router";
 import { lazy, Suspense, useState } from "react";
 import { catalogue, forClient, interactions, publicRequest, uuid } from "../../public/data.server";
-import { resolveSlug } from "../../public/catalogue-index.server";
+import { catalogueIndex, resolveSlug } from "../../public/catalogue-index.server";
 import { readAuthorizedText } from "../../public/production.server";
 import { breadcrumbs, learningResource, siteOrigin, summarize } from "../../public/seo.server";
 import { seoMeta } from "../../public/seo";
-import { Cards, Composer, Empty, Social } from "../../public/ui";
+import { Cards, Composer, Empty, Social, TextBlocks } from "../../public/ui";
 import { artwork } from "../../public/links";
 import type { Route } from "./+types/journey";
 import { PublicErrorPage } from "../../public/error-page";
@@ -17,7 +17,8 @@ export async function loader({ request, params, context }: Route.LoaderArgs) {
   if (!session) throw new Response("Journey unavailable", { status: 404 });
   const { supabase, viewer, headers } = session;
   // Readable slug URLs are canonical; identifier URLs keep working.
-  const id = uuid.safeParse(params.id).success ? params.id
+  const legacyId = uuid.safeParse(params.id).success;
+  const id = legacyId ? params.id
     : (await resolveSlug(supabase, "journey", params.id))?.id;
   if (!id) throw new Response("Journey unavailable", { status: 404 });
   const [journeys, items] = await Promise.all([
@@ -46,29 +47,39 @@ export async function loader({ request, params, context }: Route.LoaderArgs) {
   // Crawlers and shared links see the requested (or first) episode, not a
   // visitor's personal resume point, so the canonical content is stable.
   const featured = items.find(item => item.id === query.get("episode")) ?? items[0];
+  const episodePage = featured && featured !== items[0] ? featured : undefined;
   const featuredRevision = featured && "production" in featured.metadata ? featured.metadata.production?.revisionId : null;
   const text = featured && featuredRevision
     ? await readAuthorizedText(supabase, featured.id, featuredRevision).catch(() => null) : null;
   const origin = siteOrigin(request);
   const base = "/journeys/" + journey.slug;
-  const path = featured && featured !== items[0] ? base + "?episode=" + featured.id : base;
-  const description = summarize(journey.metadata.description || featured?.metadata.description || text?.transcript.join(" ") ||
-    `${journey.metadata.title}, a Wisnip Journey.`);
-  const image = artwork(journey, "banner") || artwork(journey);
+  const path = episodePage ? base + "?episode=" + episodePage.id : base;
+  const description = summarize((episodePage ? episodePage.metadata.description : journey.metadata.description || featured?.metadata.description) ||
+    text?.transcript.join(" ") || text?.text.join(" ") ||
+    (episodePage ? `${episodePage.metadata.title}, an episode of ${journey.metadata.title}.` : `${journey.metadata.title}, a Wisnip Journey.`));
+  const image = (episodePage && artwork(episodePage)) || artwork(journey, "banner") || artwork(journey);
+  // Slug resolution already populated this index. Legacy IDs keep their existing request path.
+  const index = !legacyId && (subject || topic) ? await catalogueIndex(supabase) : null;
+  const about = [subject, topic].flatMap(id => {
+    const heading = id ? index?.byId.get(id)?.title : undefined;
+    return heading ? [heading] : [];
+  });
   const seo = {
-    title: featured && featured !== items[0] ? featured.metadata.title + " · " + journey.metadata.title : journey.metadata.title,
+    title: episodePage ? episodePage.metadata.title + " · " + journey.metadata.title : journey.metadata.title,
     description, url: origin + path, type: "article" as const, image: image ? new URL(image, origin).href : undefined,
     jsonLd: [
       learningResource(origin, {
-        name: journey.metadata.title, description, path: base, type: items.length > 1 ? "Series" : "Video lesson",
+        name: episodePage?.metadata.title ?? journey.metadata.title, description, path,
+        type: !episodePage && items.length > 1 ? "Series" : "Video lesson",
+        about, interactivity: "expositive", seconds: episodePage || items.length === 1 ? text?.durationSeconds : undefined,
         image: image ? new URL(image, origin).href : undefined,
-        parts: items.map(item => ({ name: item.metadata.title, path: base + "?episode=" + item.id })),
+        parts: !episodePage && items.length > 1 ? items.slice(1).map(item => ({ name: item.metadata.title, path: base + "?episode=" + item.id })) : undefined,
       }),
       breadcrumbs(origin, [{ name: "Journeys", path: "/journeys" }, { name: journey.metadata.title, path: base }]),
     ],
   };
   return data({ journey: forClient(journey), items: items.map(forClient), episode, playable, start, reactions, related: related.map(forClient),
-    seo, transcript: { episode: featured?.metadata.title ?? null, lines: text?.transcript ?? [] } }, { headers });
+    seo, transcript: { episode: featured?.metadata.title ?? null, lines: text?.transcript ?? [], notes: text?.text.slice(0, 60) ?? [] } }, { headers });
 }
 
 export const meta: Route.MetaFunction = ({ data }) => seoMeta(data?.seo);
@@ -107,6 +118,10 @@ export default function Journey({ loaderData }: Route.ComponentProps) {
     {transcript.lines.length > 0 && <details className="wp-flow-notes wp-journey-transcript">
       <summary>Transcript{transcript.episode && items.length > 1 ? " · " + transcript.episode : ""}</summary>
       <div className="wp-flow-notes-body">{transcript.lines.map((line, index) => <p key={index}>{line}</p>)}</div>
+    </details>}
+    {transcript.notes.length > 0 && <details className="wp-flow-notes wp-journey-transcript">
+      <summary>Read as text{transcript.episode && items.length > 1 ? " · " + transcript.episode : ""}</summary>
+      <div className="wp-flow-notes-body"><TextBlocks blocks={transcript.notes} level={2}/></div>
     </details>}
     {episode && <section className="wp-journey-discussion"><h2>Discuss {episode.metadata.title}</h2>
       <Composer key={episode.id} content={episode.id} timestamp/>
