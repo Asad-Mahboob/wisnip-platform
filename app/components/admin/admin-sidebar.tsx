@@ -23,6 +23,7 @@ import {
   SlidersHorizontal,
   Award,
   GraduationCap,
+  Megaphone,
 } from "lucide-react";
 
 export const adminNavigation = [
@@ -49,6 +50,7 @@ export const adminNavigation = [
     label: "Community and people",
     items: [
       { label: "Clusters and moderation", to: "/admin/moderation", icon: MessagesSquare, available: true },
+      { label: "Announcements", to: "/admin/announcements", icon: Megaphone, available: true },
       { label: "Users and permissions", to: "/admin/users", icon: Users, available: true },
       { label: "Production team", to: "/admin/team", icon: UserCog, available: true },
     ],

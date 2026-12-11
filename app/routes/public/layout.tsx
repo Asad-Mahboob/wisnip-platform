@@ -52,6 +52,8 @@ import "../../public/platform.css";
 
 import { BrowserFlowHistory } from "../../public/flow-history.browser";
 import { interactionStore, type InteractionAction } from "../../public/interactions";
+import { notificationStore } from "../../public/notifications";
+import { NotificationBell } from "../../public/notification-bell";
 
 const LibraryDetail = lazy(() => import("../../public/library-detail"));
 
@@ -169,6 +171,10 @@ type Platform = {
     narration?: string;
     subtitles?: string;
     subtitleVisibility?: boolean;
+    notifyReplies?: boolean;
+    notifyReactions?: boolean;
+    notifyReleases?: boolean;
+    notifyAnnouncements?: boolean;
   } | null;
   flowHistory: BrowserFlowHistory;
   preview: boolean;
@@ -331,7 +337,7 @@ function SignOutDialog({ userId, close }: { userId: string; close: () => void })
         // Storage may be unavailable.
       }
       // A full load discards every account-specific client cache.
-      const privatePage = /^\/(profile|settings)(\/|$)/.test(location.pathname);
+      const privatePage = /^\/(profile|settings|notifications)(\/|$)/.test(location.pathname);
       window.location.replace(privatePage ? "/" : location.pathname + location.search);
     } catch {
       setState("error");
@@ -401,6 +407,7 @@ const SiteHeader = memo(function SiteHeader({ user, onNavigate, openOverlay }: {
           >
             <Search size={21} strokeWidth={1.75} />
           </Link>
+          {user && <NotificationBell />}
           {user ? (
             <details className="wp-account-menu">
               <summary aria-label="Account">
@@ -508,6 +515,7 @@ export default function PlatformLayout({ loaderData }: Route.ComponentProps) {
   }, [location.search]);
   useEffect(() => {
     interactionStore.setOwner(user?.id ?? null);
+    notificationStore.setOwner(user?.id ?? null);
     interactionStore.setAuthHandler(() => setOverlay({ type: "auth", reason: "Your session ended. Sign in again to keep your likes and saves." }));
     return () => interactionStore.setAuthHandler(null);
   }, [user?.id]);
