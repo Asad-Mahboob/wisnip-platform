@@ -1,4 +1,4 @@
-// Shared production context for the collaborative (Create mode) workflow: the creative direction
+// Shared production context for creative collaboration: the creative direction
 // every scene follows, the engine capabilities generated code must respect, and retrieval of
 // relevant reference work ranked by how much it has been reviewed by people.
 import { z } from "zod";

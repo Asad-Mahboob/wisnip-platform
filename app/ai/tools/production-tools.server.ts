@@ -265,7 +265,7 @@ export const productionTools = [
     },
   }),
   defineTool({
-    name: "publish_production_revision", risk: "sensitive", capability: "content.publish",
+    name: "publish_production_revision", risk: "sensitive", capability: "content.publish", scope: "publication",
     description: "Publish a saved production revision so Flows and Journeys can reference it.",
     input: z.strictObject({ productionId: uuid, revisionId: uuid }),
     async preview(input, ctx) {

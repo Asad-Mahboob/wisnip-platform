@@ -346,6 +346,38 @@ describe("agent skills and creative standards", () => {
     expect((await as("outsider", q => q("select * from public.creative_references"))).rows).toHaveLength(0);
   });
 
+  it("records unified conversations and jobs while keeping legacy modes valid", async () => {
+    const conversation = await one<{ mode: string }>("admin", "insert into public.ai_conversations(title) values ('Unified') returning mode");
+    expect(conversation.mode).toBe("unified");
+    const job = await one<{ id: string; mode: string }>("admin", "insert into public.ai_jobs(kind) values ('assistant') returning id, mode");
+    expect(job.mode).toBe("unified");
+    for (const mode of ["ask", "plan", "agent", "create"])
+      await as("admin", q => q("insert into public.ai_jobs(kind, mode) values ('assistant', $1)", [mode]));
+    await expect(as("admin", q => q("insert into public.ai_jobs(kind, mode) values ('assistant', 'freestyle')"))).rejects.toThrow(/check constraint/);
+    await as("admin", q => q("insert into public.ai_approvals(job_id, tool, risk, arguments) values ($1, 'request_change_permission', 'authority', '{}')", [job.id]));
+    await expect(as("admin", q => q("insert into public.ai_approvals(job_id, tool, risk, arguments) values ($1, 'x', 'draft', '{}')", [job.id]))).rejects.toThrow(/check constraint/);
+  });
+
+  it("keeps creative project memory owner-private, versioned and attachable only to its owner's conversations", async () => {
+    await as("admin", q => q("select public.admin_set_super_admin($1, true, 'second@example.test')", [users.second]));
+    const project = await one<{ id: string; version: number }>("admin",
+      "insert into public.ai_creative_projects(title, format, state, version) values ('Tidal locking', 'flow', '{\"entries\":[]}', 99) returning id, version");
+    expect(project.version).toBe(1); // the client cannot choose the version
+    const updated = await one<{ version: number }>("admin", "update public.ai_creative_projects set state = '{\"summary\":\"x\"}' where id = $1 and version = 1 returning version", [project.id]);
+    expect(updated.version).toBe(2);
+    // A stale write (old version) matches no row: optimistic concurrency.
+    expect((await as("admin", q => q("update public.ai_creative_projects set title = 'Stale' where id = $1 and version = 1 returning id", [project.id]))).rows).toHaveLength(0);
+    await expect(as("admin", q => q("update public.ai_creative_projects set owner_id = $2 where id = $1", [project.id, users.second]))).rejects.toThrow(/immutable|row-level/);
+    expect((await as("second", q => q("select * from public.ai_creative_projects"))).rows).toHaveLength(0);
+    expect((await as("creator", q => q("select * from public.ai_creative_projects"))).rows).toHaveLength(0);
+    await expect(as("creator", q => q("insert into public.ai_creative_projects(title) values ('x')"))).rejects.toThrow(/row-level security/);
+    await expect(as("admin", q => q("delete from public.ai_creative_projects where id = $1", [project.id]))).rejects.toThrow(/permission denied/);
+    const mine = await one<{ id: string }>("admin", "insert into public.ai_conversations(title) values ('Mine') returning id");
+    await as("admin", q => q("update public.ai_conversations set project_id = $2 where id = $1", [mine.id, project.id]));
+    const theirs = await one<{ id: string }>("second", "insert into public.ai_conversations(title) values ('Theirs') returning id");
+    await expect(as("second", q => q("update public.ai_conversations set project_id = $2 where id = $1", [theirs.id, project.id]))).rejects.toThrow(/own creative project/);
+  });
+
   it("allows paused and incomplete jobs to resume", async () => {
     const job = await one<{ id: string }>("admin", "insert into public.ai_jobs(kind, mode) values ('production', 'agent') returning id");
     await as("admin", q => q("update public.ai_jobs set status = 'incomplete' where id = $1", [job.id]));

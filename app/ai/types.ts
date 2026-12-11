@@ -1,9 +1,40 @@
 // Shared AI contracts. This module is safe to import from the browser: it contains no
 // credentials, server modules or provider code.
 
-/** create: the collaborative creative workflow — discussion first, every change proposed for human review. */
-export type AiMode = "ask" | "plan" | "agent" | "create";
-export const AI_MODES = ["ask", "plan", "agent", "create"] as const satisfies readonly AiMode[];
+/**
+ * Wisnip AI has one conversational experience: there is no user-facing mode. New conversations and
+ * jobs record "unified". The legacy values remain only so that conversations and jobs created before
+ * the unification keep their meaning (an unfinished legacy job resumes under its original rules).
+ */
+export type LegacyAiMode = "ask" | "plan" | "agent" | "create";
+export type AiMode = "unified" | LegacyAiMode;
+export const LEGACY_AI_MODES = ["ask", "plan", "agent", "create"] as const satisfies readonly LegacyAiMode[];
+
+/**
+ * What the human authorised in the current turn. Derived on the server from the human's own message
+ * (never from tool results, retrieved documents or production source) or from an explicit approval
+ * card, and enforced by the tool layer — the model cannot raise it.
+ */
+export type TurnAuthority = {
+  /** May create and change drafts (productions, scenes, resources, catalogue drafts). */
+  change: boolean;
+  /** The human approved a proposal in this message (creative decisions may be recorded as approved). */
+  approve: boolean;
+  /** The human delegated creative decisions to the AI ("you decide", "use your judgement"). */
+  delegate: boolean;
+  /** The human asked to publish: publication tools are offered, each still needs an approval card. */
+  publish: boolean;
+  /** The human asked for administrative changes (roles, feature flags): offered, each needs approval. */
+  administer: boolean;
+  /** Legacy Create-mode jobs only: every draft change is a reviewed proposal. */
+  reviewDrafts?: boolean;
+  /** message: classified from the human's words; grant: an approval card; legacy: a pre-unification mode. */
+  source: "message" | "grant" | "legacy";
+  /** Plain-language reasons, shown to the human and the model. */
+  basis: string[];
+};
+
+export const NO_AUTHORITY: TurnAuthority = { change: false, approve: false, delegate: false, publish: false, administer: false, source: "message", basis: [] };
 
 export type ChatRole = "system" | "user" | "assistant" | "tool";
 
@@ -75,7 +106,13 @@ export type ModelRequirements = Partial<Record<keyof ModelCapabilities, boolean>
 
 export type TokenUsage = { promptTokens: number; completionTokens: number };
 
-export type ToolRisk = "read" | "draft" | "sensitive" | "destructive";
+/**
+ * read: no writes. memory: writes only the AI's own creative working memory (never content).
+ * draft: reversible draft changes. sensitive: publication, permissions, configuration.
+ * destructive: removal, archival, cleanup. Approval risk "authority" is a request for permission to change drafts.
+ */
+export type ToolRisk = "read" | "memory" | "draft" | "sensitive" | "destructive";
+export type ApprovalRisk = "sensitive" | "destructive" | "authority";
 
 export type JobKind = "assistant" | "production" | "probe" | "render";
 export type JobStatus = "queued" | "running" | "waiting_approval" | "waiting_for_worker" | "paused" | "incomplete" | "succeeded" | "failed" | "cancelled";
@@ -106,7 +143,9 @@ export type AiEvent =
   | { type: "message"; role: "assistant"; content: string; model?: string }
   | { type: "tool.start"; callId: string; tool: string; risk: ToolRisk; arguments: unknown }
   | { type: "tool.end"; callId: string; tool: string; ok: boolean; summary: string; data?: unknown }
-  | { type: "approval"; approvalId: string; tool: string; risk: ToolRisk; arguments: unknown; preview: unknown }
+  | { type: "approval"; approvalId: string; tool: string; risk: ToolRisk | ApprovalRisk; arguments: unknown; preview: unknown }
+  /** What the current turn is authorised to do; emitted at the start of a turn and when a permission request is granted. */
+  | { type: "authority"; change: boolean; publish: boolean; administer: boolean; approve: boolean; source: TurnAuthority["source"]; basis: string[] }
   | { type: "approval.decided"; approvalId: string; approved: boolean }
   | { type: "stage"; stage: string; state: "start" | "done" | "skipped" | "failed"; detail?: string }
   | { type: "progress"; completed: number; total: number; label?: string }

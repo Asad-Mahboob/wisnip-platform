@@ -57,7 +57,7 @@ export const adminTools = [
     },
   }),
   defineTool({
-    name: "execute_cleanup", risk: "destructive", capability: "database.cleanup",
+    name: "execute_cleanup", risk: "destructive", capability: "database.cleanup", scope: "administration",
     description: "Execute a previewed cleanup. The database re-derives candidates and refuses if they changed since the preview.",
     input: z.strictObject({ category: z.enum(cleanupCategories), token: z.string().regex(/^[0-9a-f]{32}$/), limit: z.int().min(1).max(2000).default(500) }),
     async preview(input, ctx) {
@@ -86,7 +86,7 @@ export const adminTools = [
     },
   }),
   defineTool({
-    name: "set_team_role", risk: "sensitive", capability: "users.manage",
+    name: "set_team_role", risk: "sensitive", capability: "users.manage", scope: "administration",
     description: "Grant or revoke a production team role (creator, editor, reviewer, publisher) for an account id.",
     input: z.strictObject({ userId: z.uuid(), role: z.enum(teamRoles), grant: z.boolean() }),
     async preview(input) {
@@ -101,7 +101,7 @@ export const adminTools = [
     },
   }),
   defineTool({
-    name: "set_feature_flag", risk: "sensitive", capability: "config.manage",
+    name: "set_feature_flag", risk: "sensitive", capability: "config.manage", scope: "administration",
     description: "Enable or disable a platform feature flag.",
     input: z.strictObject({ flag: z.string().regex(/^[a-z][a-z0-9_.-]{1,60}$/), enabled: z.boolean() }),
     async preview(input, ctx) {

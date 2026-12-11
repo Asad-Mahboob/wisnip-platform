@@ -1,13 +1,13 @@
 import { useEffect, useReducer, useState } from "react";
 import { Link } from "react-router";
-import { AlertTriangle, Check, CircleDashed, Clock, Loader2, MessageSquarePlus, Pause, Play, RotateCcw, Square, X } from "lucide-react";
-import { emptyJobView, isSettled, reduceJobEvent, type ApprovalView, type JobView } from "../../ai/events";
+import { AlertTriangle, Check, KeyRound, CircleDashed, Clock, Loader2, MessageSquarePlus, Pause, Play, RotateCcw, Square, X } from "lucide-react";
+import { activityFor, currentActivity, emptyJobView, isSettled, reduceJobEvent, type ApprovalView, type JobView } from "../../ai/events";
 import { stableHash } from "../../ai/hash";
 import type { AiEvent } from "../../ai/types";
 import { adminButton, adminInput, adminPrimary } from "../admin/management-ui";
 import { MessageText } from "./message-text";
 
-export type JobSummary = { id: string; kind: string; mode: string; status: string; title: string; error: string | null; result?: unknown; createdAt?: string };
+export type JobSummary = { id: string; kind: string; mode?: string; status: string; title: string; error: string | null; result?: unknown; createdAt?: string };
 
 type Action = { type: "reset" } | { type: "event"; event: AiEvent & { id?: number } };
 const reducer = (view: JobView, action: Action) => action.type === "reset" ? emptyJobView() : reduceJobEvent(view, action.event);
@@ -69,7 +69,18 @@ function ApprovalCard({ approval, onDecided }: { approval: ApprovalView; onDecid
       onDecided();
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
   };
-  if (approval.decided) return <p className="text-xs text-muted">{approval.tool}: {approval.approved ? "approved" : "rejected"}.</p>;
+  if (approval.decided) return <p className="text-xs text-muted">{approval.risk === "authority" ? (approval.approved ? "You allowed changes for this request." : "You declined changes for this request.")
+    : `${approval.tool}: ${approval.approved ? "approved" : "rejected"}.`}</p>;
+  if (approval.risk === "authority") return <div className="rounded-md border border-accent/40 bg-accent/5 p-3 text-sm" role="group" aria-label="Permission to change drafts">
+    <p className="flex items-center gap-2 font-medium"><KeyRound size={15} /> Allow changes to drafts?</p>
+    <pre className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap rounded bg-soft p-2 text-xs">{String(approval.preview)}</pre>
+    <label className="mt-2 grid gap-1 text-xs">Note (optional)<input className={adminInput} value={note} onChange={(e) => setNote(e.target.value)} maxLength={2000} /></label>
+    {error && <p role="alert" className="mt-2 text-xs text-red-500">{error}</p>}
+    <div className="mt-3 flex gap-2">
+      <button type="button" className={adminPrimary} disabled={busy} onClick={() => decide(true)}>Allow</button>
+      <button type="button" className={adminButton} disabled={busy} onClick={() => decide(false)}>Not now</button>
+    </div>
+  </div>;
   return <div className={`rounded-md border p-3 text-sm ${destructive ? "border-red-500/50 bg-red-500/5" : "border-amber-500/50 bg-amber-500/5"}`} role="group" aria-label={"Approval for " + approval.tool}>
     <p className="flex items-center gap-2 font-medium"><AlertTriangle size={15} /> Approval needed: <code>{approval.tool}</code>
       <span className="text-xs uppercase text-muted">{approval.risk}</span></p>
@@ -113,6 +124,7 @@ export function JobCard({ job, onChanged, showText }: { job: JobSummary; onChang
   const production = job.kind === "production";
   const resumable = status === "waiting_for_worker" || status === "paused" || status === "incomplete";
   const [guidance, setGuidance] = useState<string | null>(null);
+  const activity = currentActivity(view);
 
   return <div className="space-y-2 rounded-lg border border-border bg-page/60 p-3 text-sm" aria-live="polite">
     <div className="flex items-center gap-2 text-xs text-muted">
@@ -135,10 +147,17 @@ export function JobCard({ job, onChanged, showText }: { job: JobSummary; onChang
       aria-valuenow={view.progress.completed} aria-label={view.progress.label}><div className="h-full bg-accent transition-[width]"
         style={{ width: `${Math.round(100 * view.progress.completed / Math.max(1, view.progress.total))}%` }} /></div>}
 
-    {view.tools.length > 0 && <ul className="space-y-1 text-xs" aria-label="Tool calls">
-      {view.tools.map((tool) => <li key={tool.callId} className="flex items-start gap-2"><StageIcon state={tool.state === "running" ? "start" : tool.state} />
-        <span className="min-w-0"><code>{tool.tool}</code>{tool.summary && <span className="text-muted"> — {tool.summary.slice(0, 240)}</span>}</span></li>)}
-    </ul>}
+    {active && activity && <p className="flex items-center gap-2 text-xs font-medium"><Loader2 size={13} className="animate-spin text-muted" aria-hidden />{activity}…</p>}
+    {view.authority && !production && (view.authority.change || view.authority.publish) && <p className="text-[11px] text-muted" title={view.authority.basis.join("; ")}>
+      {view.authority.source === "grant" ? "You allowed draft changes for this request." : view.authority.publish ? "Publication requested: each step waits for your approval." : "Draft changes allowed for this request."}</p>}
+    {view.tools.length > 0 && <details className="text-xs">
+      <summary className="cursor-pointer text-muted">{view.tools.length} step{view.tools.length === 1 ? "" : "s"}
+        {view.tools.some((t) => t.state === "failed") ? ` · ${view.tools.filter((t) => t.state === "failed").length} did not succeed` : ""}</summary>
+      <ul className="mt-1 space-y-1" aria-label="Steps">
+        {view.tools.map((tool) => <li key={tool.callId} className="flex items-start gap-2"><StageIcon state={tool.state === "running" ? "start" : tool.state} />
+          <span className="min-w-0"><span className="font-medium">{activityFor(tool.tool)}</span> <code className="text-muted">{tool.tool}</code>{tool.summary && <span className="text-muted"> — {tool.summary.slice(0, 240)}</span>}</span></li>)}
+      </ul>
+    </details>}
 
     {view.approvals.map((approval) => <ApprovalCard key={approval.approvalId} approval={approval} onDecided={() => { setGeneration((g) => g + 1); onChanged(); }} />)}
 

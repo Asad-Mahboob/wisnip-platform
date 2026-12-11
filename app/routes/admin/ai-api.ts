@@ -10,9 +10,9 @@ import { probeModel } from "../../ai/models/probe";
 import { listModels as listProviderModels } from "../../ai/providers/openai-compatible";
 import { effectiveCapabilities, isAvailable } from "../../ai/models/router";
 import type { AiStore, JobRow, MessageRow } from "../../ai/persistence/store";
-import { publicBriefInput } from "../../ai/pipeline/production-graph.server";
 import { BENCHMARK_TASKS, runTask, saveBenchmarks } from "../../ai/models/benchmark.server";
-import { AI_MODES, FINISHED_STATUSES, RESUMABLE_STATUSES, MODEL_ROLES, type AiEvent, type ChatMessage, type ContentPart } from "../../ai/types";
+import { classifyTurn } from "../../ai/intent";
+import { LEGACY_AI_MODES, FINISHED_STATUSES, RESUMABLE_STATUSES, MODEL_ROLES, type AiEvent, type ChatMessage, type ContentPart } from "../../ai/types";
 import { validatedMutationOrigin } from "../../lib/request-origin.server";
 import { stableHash } from "../../ai/hash";
 
@@ -23,11 +23,11 @@ const attachment = z.strictObject({ name: z.string().max(120), type: z.enum(["im
   dataUrl: z.string().max(2_800_000).regex(/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/) });
 
 const intents = z.discriminatedUnion("intent", [
-  z.strictObject({ intent: z.literal("send"), conversationId: uuid.optional(), mode: z.enum(AI_MODES), text: z.string().trim().min(1).max(20_000),
+  // There is no mode: the server works out what the message authorises. A stale client may still send its old
+  // mode; it is accepted and ignored, so it can neither grant nor restrict anything.
+  z.strictObject({ intent: z.literal("send"), conversationId: uuid.optional(), mode: z.enum(["unified", ...LEGACY_AI_MODES]).optional(), text: z.string().trim().min(1).max(20_000),
     context: z.unknown().optional(), model: z.string().max(200).nullable().optional(), references: z.array(reference).max(12).default([]),
     attachments: z.array(attachment).max(3).default([]) }),
-  // Only explicitly chosen brief fields are sent; the pipeline derives the rest from the request.
-  z.strictObject({ intent: z.literal("produce"), conversationId: uuid.optional(), ...publicBriefInput, request: z.string().trim().min(10).max(8000) }),
   z.strictObject({ intent: z.literal("decide"), approvalId: uuid, approved: z.boolean(), note: z.string().max(2000).default(""),
     argumentsHash: z.string().max(200) }),
   z.strictObject({ intent: z.literal("cancel"), jobId: uuid }),
@@ -154,6 +154,13 @@ function eventStream(request: Request, store: AiStore, jobId: string, after: num
  * Earlier turns for the next request. Assistant turns keep a compact record of the tools they ran and
  * the outcomes, so a follow-up ("now repair it") builds on the evidence instead of only on prose.
  */
+/** The authority recorded on the previous human message, used only to interpret "continue". */
+export function previousAuthority(rows: MessageRow[]): { change: boolean } | null {
+  const last = [...rows].reverse().find((row) => row.role === "user");
+  const part = last?.parts?.find((p): p is Extract<typeof p, { type: "authority" }> => p.type === "authority");
+  return part ? { change: part.change } : null;
+}
+
 export function historyMessages(rows: MessageRow[]): ChatMessage[] {
   return rows.filter((row) => (row.role === "user" || row.role === "assistant") && row.content && row.content !== "(no response)")
     .slice(-30).map((row) => {
@@ -183,36 +190,30 @@ export async function action({ request, context }: Route.ActionArgs) {
     switch (body.intent) {
       case "send": {
         const conversation = body.conversationId ? await store.getConversation(body.conversationId)
-          : await store.createConversation({ title: body.text.slice(0, 80), mode: body.mode });
+          : await store.createConversation({ title: body.text.slice(0, 80), mode: "unified" });
         if (!conversation) return json({ error: "Conversation not found." }, headers, 404);
         const active = (await store.listJobs({ limit: 20, statuses: ["queued", "running", "waiting_approval"] }))
           .find((job) => job.conversationId === conversation.id && job.kind === "assistant");
         if (active) return json({ error: "This conversation is still working. Wait for it, approve, or cancel it first." }, headers, 409);
-        const history = historyMessages(await store.listMessages(conversation.id, 60));
+        const rows = await store.listMessages(conversation.id, 60);
+        const history = historyMessages(rows);
+        // Authority comes from the human's own words only (not references, attachments or earlier tool output).
+        const authority = classifyTurn({ text: body.text, previousAssistant: [...rows].reverse().find((row) => row.role === "assistant")?.content,
+          previous: previousAuthority(rows) });
         const referenceText = body.references.length ? "\n\nReferenced items: " + JSON.stringify(body.references) : "";
         await store.appendMessage({ conversationId: conversation.id, role: "user", content: body.text + referenceText, jobId: null, model: null,
-          parts: body.attachments.map((a) => ({ type: "attachment", name: a.name, mimeType: a.type })) as never });
+          parts: [...body.attachments.map((a) => ({ type: "attachment" as const, name: a.name, mimeType: a.type })),
+            { type: "authority" as const, change: authority.change, approve: authority.approve, publish: authority.publish, administer: authority.administer, basis: authority.basis }] });
         const content: string | ContentPart[] = body.attachments.length
           ? [{ type: "text", text: body.text + referenceText }, ...body.attachments.map((a) => ({ type: "image" as const, url: a.dataUrl, detail: "auto" as const }))]
           : body.text + referenceText;
-        if (body.mode !== conversation.mode || (body.model ?? null) !== conversation.modelPreference)
-          await store.updateConversation(conversation.id, { mode: body.mode, modelPreference: body.model ?? null });
-        const job = await store.createJob({ kind: "assistant", mode: body.mode, title: body.text.slice(0, 120), conversationId: conversation.id,
+        if (conversation.mode !== "unified" || (body.model ?? null) !== conversation.modelPreference)
+          await store.updateConversation(conversation.id, { mode: "unified", modelPreference: body.model ?? null });
+        const job = await store.createJob({ kind: "assistant", mode: "unified", title: body.text.slice(0, 120), conversationId: conversation.id,
           input: { conversationId: conversation.id, messages: [...history, { role: "user", content }], context: sanitizeContext(body.context),
-            preferredModel: body.model ?? null } });
+            preferredModel: body.model ?? null, authority, humanText: body.text.slice(0, 4000) } });
         runner.start(user.id, job.id);
-        return json({ conversationId: conversation.id, jobId: job.id }, headers, 202);
-      }
-      case "produce": {
-        const conversation = body.conversationId ? await store.getConversation(body.conversationId)
-          : await store.createConversation({ title: body.request.slice(0, 80), mode: "agent" });
-        if (!conversation) return json({ error: "Conversation not found." }, headers, 404);
-        await store.appendMessage({ conversationId: conversation.id, role: "user", content: "Produce: " + body.request, jobId: null, model: null, parts: [] });
-        const { intent: _intent, conversationId: _id, ...brief } = body;
-        const job = await store.createJob({ kind: "production", mode: "agent", title: body.request.slice(0, 120), conversationId: conversation.id,
-          input: { ...brief, conversationId: conversation.id } });
-        runner.start(user.id, job.id);
-        return json({ conversationId: conversation.id, jobId: job.id }, headers, 202);
+        return json({ conversationId: conversation.id, jobId: job.id, authority: { change: authority.change, publish: authority.publish, basis: authority.basis } }, headers, 202);
       }
       case "decide": {
         const approval = await store.getApproval(body.approvalId);

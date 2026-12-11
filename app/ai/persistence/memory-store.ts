@@ -3,8 +3,8 @@
 import { createHash } from "node:crypto";
 import type { AiEvent, ModelDescriptor, StoredAiEvent } from "../types";
 import { FINISHED_STATUSES } from "../types";
-import type { AiStore, ApprovalRow, ArtifactKind, CheckpointRow, CheckpointWriteRow, ConversationRow, JobPatch, JobRow,
-  MessageRow, ModelPatch, ModelUpsert, ProviderRow } from "./store";
+import { readProject, type ProjectRow } from "../creative/project";
+import { ProjectConflict, type AiStore, type ApprovalRow, type ArtifactKind, type CheckpointRow, type CheckpointWriteRow, type ConversationRow, type JobPatch, type JobRow, type MessageRow, type ModelPatch, type ModelUpsert, type ProviderRow } from "./store";
 
 const now = () => new Date().toISOString();
 const hash = (value: unknown) => createHash("md5").update(JSON.stringify(value)).digest("hex");
@@ -22,6 +22,7 @@ export class MemoryAiStore implements AiStore {
   checkpoints: CheckpointRow[] = [];
   writes: CheckpointWriteRow[] = [];
   usage: unknown[] = [];
+  projects = new Map<string, ProjectRow>();
   auditLog: unknown[] = [];
   private sequence = 0;
 
@@ -44,7 +45,7 @@ export class MemoryAiStore implements AiStore {
   async getConfig<T>(key: string) { return (this.config.get(key) as T) ?? null; }
 
   async createConversation(input: { title: string; mode: ConversationRow["mode"] }) {
-    const row: ConversationRow = { id: crypto.randomUUID(), title: input.title, mode: input.mode, modelPreference: null, createdAt: now(), updatedAt: now() };
+    const row: ConversationRow = { id: crypto.randomUUID(), title: input.title, mode: input.mode, modelPreference: null, createdAt: now(), updatedAt: now(), projectId: null };
     this.conversations.set(row.id, row);
     return row;
   }
@@ -62,6 +63,27 @@ export class MemoryAiStore implements AiStore {
     const conversation = this.conversations.get(input.conversationId);
     if (conversation) conversation.updatedAt = now();
     return row;
+  }
+  async attachProject(conversationId: string, projectId: string | null) {
+    const row = this.conversations.get(conversationId);
+    if (!row) throw new Error("Conversation not found.");
+    if (projectId && !this.projects.has(projectId)) throw new Error("Creative project not found.");
+    row.projectId = projectId; row.updatedAt = now();
+  }
+  async createProject(input: Parameters<AiStore["createProject"]>[0]) {
+    const row: ProjectRow = { id: crypto.randomUUID(), title: input.title, format: input.format, state: structuredClone(input.state), version: 1, createdAt: now(), updatedAt: now() };
+    this.projects.set(row.id, row);
+    return structuredClone(row);
+  }
+  async getProject(id: string) { const row = this.projects.get(id); return row ? { ...structuredClone(row), state: readProject(row.state) } : null; }
+  async listProjects(limit = 50) { return [...this.projects.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, limit).map((r) => structuredClone(r)); }
+  async saveProject(id: string, expectedVersion: number, patch: Parameters<AiStore["saveProject"]>[2]) {
+    const row = this.projects.get(id);
+    if (!row) throw new Error("Creative project not found.");
+    if (row.version !== expectedVersion) throw new ProjectConflict();
+    Object.assign(row, { ...(patch.title ? { title: patch.title } : {}), ...(patch.format ? { format: patch.format } : {}),
+      state: structuredClone(patch.state), version: row.version + 1, updatedAt: now() });
+    return structuredClone(row);
   }
   async listMessages(conversationId: string, limit = 200) {
     return this.messages.filter((m) => m.conversationId === conversationId).slice(-limit);

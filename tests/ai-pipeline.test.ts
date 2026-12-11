@@ -324,11 +324,11 @@ describe("production pipeline", () => {
     expect(lintSceneRuntime("scene.add(new THREE.Mesh(g, m)); const c = 0xff00ff;")).toEqual([]);
   });
 
-  it("refuses to run outside Agent mode", async () => {
+  it("refuses production jobs that were not started by an authorised request", async () => {
     const { store, makeRunner } = setup();
     const job = await store.createJob({ kind: "production", mode: "ask", title: "Salt", input: brief });
     makeRunner("w1").start(store.userId, job.id);
     const done = await settle(store, job.id, ["failed"]);
-    expect(done.error).toMatch(/Agent mode/);
+    expect(done.error).toMatch(/authorised request/);
   });
 });

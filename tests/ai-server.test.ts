@@ -29,8 +29,12 @@ describe("page context sanitizing", () => {
     expect(context?.studio).toEqual({ productionId: id, sceneId: "scene_1", sceneName: "Lattice  for [email]", unsaved: true, savedVersion: undefined, mode: "timeline" });
     expect(sanitizeContext({ path: "/admin", studio: { productionId: "not-a-uuid", unsaved: true } })?.studio).toBeUndefined();
     const { systemPrompt } = await import("../app/ai/graphs/assistant.server");
-    expect(systemPrompt("agent", context)).toMatch(/UNSAVED edits/);
-    expect(systemPrompt("agent", { path: "/admin", studio: { productionId: id, unsaved: false } })).toMatch(/reload Studio/);
+    const { classifyTurn } = await import("../app/ai/intent");
+    const authority = classifyTurn({ text: "Improve the lighting." });
+    expect(systemPrompt(authority, context)).toMatch(/UNSAVED edits/);
+    expect(systemPrompt(authority, { path: "/admin", studio: { productionId: id, unsaved: false } })).toMatch(/reload Studio/);
+    expect(systemPrompt(authority, null)).toMatch(/you may change drafts/);
+    expect(systemPrompt(classifyTurn({ text: "Why does ice float?" }), null)).toMatch(/no content changes/);
   });
 });
 

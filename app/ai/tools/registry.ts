@@ -5,7 +5,8 @@ import { z } from "zod";
 import type { Budget } from "../budget";
 import type { AiStore } from "../persistence/store";
 import type { ToolSpec } from "../providers/openai-compatible";
-import type { AiEvent, AiMode, ToolRisk } from "../types";
+import type { AiEvent, ToolRisk, TurnAuthority } from "../types";
+import type { ModelGateway } from "../gateway";
 import type { Production } from "../../production";
 
 export type AiCapability = "ai.use" | "ai.agent" | "ai.configure" | "ai.jobs" | "database.inspect" | "database.cleanup"
@@ -45,6 +46,15 @@ export type ToolContext = {
    * recorded here instead of being saved (see mutateProduction).
    */
   dryRun?: { productionId: string; before: Production; after: Production }[];
+  /** Conversation the job answers (creative project memory is attached to it). */
+  conversationId?: string | null;
+  /**
+   * The current turn: what the human authorised and their own words. Set by the assistant graph
+   * before each tool runs; tools that record human decisions check it themselves.
+   */
+  turn?: { authority: TurnAuthority; humanText: string };
+  /** Model access for tools that run their own independent model call (e.g. an unbiased review). */
+  gateway?: ModelGateway;
 };
 
 /** Images a tool returns for the model to look at (rendered frames, contact sheets). Kept out of `data`. */
@@ -56,6 +66,11 @@ export type ToolDefinition<I = any> = {
   description: string;
   risk: ToolRisk;
   capability: AiCapability;
+  /**
+   * publication: offered only when the human asked to publish. administration: only when the human asked
+   * for an administrative change. Both still require an approval card for every call.
+   */
+  scope?: "publication" | "administration";
   input: z.ZodType<I>;
   /** Describes the exact effect for the approval dialog. Required for sensitive and destructive tools. */
   preview?: (input: I, ctx: ToolContext) => Promise<unknown>;
@@ -69,15 +84,25 @@ export function defineTool<I>(definition: ToolDefinition<I>): ToolDefinition<I> 
   return definition;
 }
 
-/** Ask is read-only; Plan may inspect but not change anything; Agent and Create may use every authorized tool. */
-export function modeAllows(mode: AiMode, risk: ToolRisk): boolean {
-  return mode === "agent" || mode === "create" || risk === "read";
+/**
+ * Whether the current turn's authority allows a tool at all. Read and memory tools are always
+ * available; draft and destructive tools need a change request (destructive ones also an approval
+ * card); publication and administration need the human to have asked for exactly that.
+ */
+export function authorityAllows(authority: TurnAuthority, tool: Pick<ToolDefinition, "risk" | "scope">): boolean {
+  if (tool.scope === "publication") return authority.publish;
+  if (tool.scope === "administration") return authority.administer;
+  if (tool.risk === "read" || tool.risk === "memory") return true;
+  return authority.change;
 }
 
-/** In Create mode every change is a proposal the administrator accepts or rejects; elsewhere only sensitive and destructive ones. */
-export function requiresApproval(risk: ToolRisk, mode?: AiMode) {
-  return risk === "sensitive" || risk === "destructive" || (mode === "create" && risk === "draft");
+/** Sensitive and destructive tools always need the human's approval of the exact call; drafts only for legacy Create jobs. */
+export function requiresApproval(risk: ToolRisk, authority?: Pick<TurnAuthority, "reviewDrafts">) {
+  return risk === "sensitive" || risk === "destructive" || (risk === "draft" && !!authority?.reviewDrafts);
 }
+
+/** Tools that never require the ai.agent capability: reading and the AI's own working memory. */
+const passive = (risk: ToolRisk) => risk === "read" || risk === "memory";
 
 export class ToolRegistry {
   private tools = new Map<string, ToolDefinition>();
@@ -90,17 +115,17 @@ export class ToolRegistry {
   get(name: string) { return this.tools.get(name); }
   all() { return [...this.tools.values()]; }
 
-  /** Tools the model may see for a mode and a set of capabilities. */
-  available(mode: AiMode, capabilities: ReadonlySet<AiCapability>) {
-    return this.all().filter((tool) => modeAllows(mode, tool.risk) && capabilities.has(tool.capability)
-      && (tool.risk === "read" || capabilities.has("ai.agent")));
+  /** Tools the model may see for the turn's authority and the user's capabilities. */
+  available(authority: TurnAuthority, capabilities: ReadonlySet<AiCapability>) {
+    return this.all().filter((tool) => authorityAllows(authority, tool) && capabilities.has(tool.capability)
+      && (passive(tool.risk) || capabilities.has("ai.agent")));
   }
 
-  specs(mode: AiMode, capabilities: ReadonlySet<AiCapability>, options: { readOnly?: boolean } = {}): ToolSpec[] {
-    return this.available(mode, capabilities).filter((tool) => !options.readOnly || tool.risk === "read").map((tool) => {
+  specs(authority: TurnAuthority, capabilities: ReadonlySet<AiCapability>): ToolSpec[] {
+    return this.available(authority, capabilities).map((tool) => {
       const schema = z.toJSONSchema(tool.input, { target: "draft-7", unrepresentable: "any" }) as Record<string, unknown>;
       delete schema.$schema;
-      const risk = tool.risk === "read" ? "" : tool.risk === "draft" && mode !== "create" ? " Changes drafts only." : " Requires human approval.";
+      const risk = passive(tool.risk) ? "" : requiresApproval(tool.risk, authority) ? " Requires human approval of this exact call." : " Changes drafts only.";
       return { name: tool.name, description: tool.description + risk, parameters: schema };
     });
   }
@@ -114,11 +139,11 @@ export class ToolDenied extends Error {
  * Validates and authorizes a call. Returns parsed input. Authorization is re-checked here even
  * though unavailable tools are never offered, because model output is untrusted.
  */
-export function authorizeCall(registry: ToolRegistry, name: string, rawArguments: string, mode: AiMode, capabilities: ReadonlySet<AiCapability>) {
+export function authorizeCall(registry: ToolRegistry, name: string, rawArguments: string, authority: TurnAuthority, capabilities: ReadonlySet<AiCapability>) {
   const tool = registry.get(name);
   if (!tool) throw new ToolDenied(`Unknown tool "${name}".`);
-  if (!modeAllows(mode, tool.risk)) throw new ToolDenied(`"${name}" changes data and is not available in ${mode} mode.`);
-  if (!capabilities.has(tool.capability) || (tool.risk !== "read" && !capabilities.has("ai.agent")))
+  if (!authorityAllows(authority, tool)) throw new ToolDenied(deniedReason(name, tool));
+  if (!capabilities.has(tool.capability) || (!passive(tool.risk) && !capabilities.has("ai.agent")))
     throw new ToolDenied(`You are not authorized to use "${name}".`);
   let json: unknown;
   try { json = rawArguments.trim() ? JSON.parse(rawArguments) : {}; }
@@ -128,6 +153,13 @@ export function authorizeCall(registry: ToolRegistry, name: string, rawArguments
     throw new ToolDenied(`Invalid arguments for "${name}": ` + parsed.error.issues.slice(0, 6)
       .map((issue) => (issue.path.join(".") || "input") + " " + issue.message).join("; "));
   return { tool, input: parsed.data };
+}
+
+function deniedReason(name: string, tool: ToolDefinition) {
+  if (tool.scope === "publication") return `Not executed: "${name}" publishes content, and the administrator has not asked to publish in this message. Publication happens only when they ask for it.`;
+  if (tool.scope === "administration") return `Not executed: "${name}" changes administrative settings, and the administrator has not asked for that in this message.`;
+  return `Not executed: "${name}" changes content, and the administrator's message did not ask for a change. ` +
+    "Describe the change you propose, or call request_change_permission so they can allow it with one click.";
 }
 
 const fatalErrors = new Set(["CredentialsUnavailable", "BudgetExceeded", "AbortError"]);
@@ -144,7 +176,7 @@ export async function executeTool(tool: ToolDefinition, input: unknown, ctx: Too
     if (ctx.signal.aborted || (error instanceof Error && fatalErrors.has(error.name))) throw error;
     result = { ok: false, summary: error instanceof Error ? error.message.slice(0, 1000) : String(error) };
   }
-  if (tool.risk !== "read") {
+  if (!passive(tool.risk)) {
     await ctx.store.audit({ action: "ai.tool." + tool.name, targetType: "ai-tool", targetId: tool.name,
       summary: (result.ok ? "" : "Failed: ") + result.summary.slice(0, 500), changes: { input: truncate(input, 8000), ok: result.ok }, jobId: ctx.jobId })
       .catch((error) => console.warn("AI audit failed:", error));

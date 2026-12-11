@@ -4,8 +4,8 @@ import { loadReliability } from "../models/benchmark.server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { AiEvent, ModelDescriptor, StoredAiEvent } from "../types";
 import type { UsageRecord } from "../gateway";
-import type { AiStore, ApprovalRow, ArtifactKind, CheckpointRow, CheckpointWriteRow, ConversationRow, JobPatch, JobRow,
-  MessageRow, ModelPatch, ModelUpsert, ProviderRow } from "./store";
+import { readProject, type ProjectRow } from "../creative/project";
+import { ProjectConflict, type AiStore, type ApprovalRow, type ArtifactKind, type CheckpointRow, type CheckpointWriteRow, type ConversationRow, type JobPatch, type JobRow, type MessageRow, type ModelPatch, type ModelUpsert, type ProviderRow } from "./store";
 
 type Row = Record<string, any>;
 
@@ -34,6 +34,8 @@ const job = (r: Row): JobRow => ({
   createdAt: r.created_at, updatedAt: r.updated_at, startedAt: r.started_at, finishedAt: r.finished_at,
 });
 const conversation = (r: Row): ConversationRow => ({ id: r.id, title: r.title, mode: r.mode, modelPreference: r.model_preference,
+  createdAt: r.created_at, updatedAt: r.updated_at, projectId: r.project_id ?? null });
+const project = (r: Row): ProjectRow => ({ id: r.id, title: r.title, format: r.format, state: readProject(r.state), version: Number(r.version),
   createdAt: r.created_at, updatedAt: r.updated_at });
 const message = (r: Row): MessageRow => ({ id: Number(r.id), conversationId: r.conversation_id, role: r.role, content: r.content,
   parts: r.parts ?? [], model: r.model, jobId: r.job_id, createdAt: r.created_at });
@@ -106,6 +108,28 @@ export class SupabaseAiStore implements AiStore {
       content: input.content.slice(0, 200_000), parts: input.parts, model: input.model, job_id: input.jobId }).select("*").single());
     void this.db.from("ai_conversations").update({ updated_at: new Date().toISOString() }).eq("id", input.conversationId).then(() => {});
     return message(row);
+  }
+  async attachProject(conversationId: string, projectId: string | null) {
+    maybe(await this.db.from("ai_conversations").update({ project_id: projectId, updated_at: new Date().toISOString() }).eq("id", conversationId));
+  }
+  async createProject(input: Parameters<AiStore["createProject"]>[0]) {
+    return project(check(await this.db.from("ai_creative_projects").insert({ title: input.title.slice(0, 200), format: input.format, state: input.state })
+      .select("*").single()));
+  }
+  async getProject(id: string) {
+    const row = maybe(await this.db.from("ai_creative_projects").select("*").eq("id", id).is("archived_at", null).maybeSingle());
+    return row ? project(row) : null;
+  }
+  async listProjects(limit = 50) {
+    return check(await this.db.from("ai_creative_projects").select("id,title,format,version,created_at,updated_at,state")
+      .is("archived_at", null).order("updated_at", { ascending: false }).limit(limit)).map(project);
+  }
+  async saveProject(id: string, expectedVersion: number, patch: Parameters<AiStore["saveProject"]>[2]) {
+    // The version is advanced by a trigger; matching on it makes the write conditional.
+    const row = maybe(await this.db.from("ai_creative_projects").update({ ...(patch.title ? { title: patch.title.slice(0, 200) } : {}),
+      ...(patch.format ? { format: patch.format } : {}), state: patch.state }).eq("id", id).eq("version", expectedVersion).select("*").maybeSingle());
+    if (!row) throw new ProjectConflict();
+    return project(row);
   }
   async listMessages(conversationId: string, limit = 200) {
     const rows = check(await this.db.from("ai_messages").select("*").eq("conversation_id", conversationId).order("id", { ascending: false }).limit(limit));

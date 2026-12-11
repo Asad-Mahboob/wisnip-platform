@@ -2,24 +2,17 @@
 // only once opened, so it adds nothing to public bundles or to admin pages until used.
 import { currentStudioContext } from "../../ai/studio-context";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Clapperboard, ImagePlus, Maximize2, Minimize2, Plus, Send, X } from "lucide-react";
-import type { AiMode, AiPageContext } from "../../ai/types";
-import { adminButton, adminInput, adminPrimary } from "../admin/management-ui";
+import { ImagePlus, Maximize2, Minimize2, Plus, Send, X } from "lucide-react";
+import type { AiPageContext } from "../../ai/types";
+import { adminInput, adminPrimary } from "../admin/management-ui";
 import { JobCard, type JobSummary } from "./job-card";
 import { MessageText } from "./message-text";
 
-type Conversation = { id: string; title: string; mode: AiMode; modelPreference: string | null; updatedAt: string };
-type Message = { id: number; role: string; content: string; jobId: string | null; parts: { type: string; name?: string }[]; createdAt: string };
+type Conversation = { id: string; title: string; modelPreference: string | null; updatedAt: string; projectId?: string | null };
+type Message = { id: number; role: string; content: string; jobId: string | null; parts: { type: string; name?: string; change?: boolean; publish?: boolean; basis?: string[] }[]; createdAt: string };
 type ModelOption = { id: string; model: string; label: string; enabled: boolean; available: boolean; capabilities: Record<string, boolean> };
 type Bootstrap = { conversations: Conversation[]; models: ModelOption[]; jobs: JobSummary[]; providers: { id: string; label: string; configured: boolean }[] };
 type Attachment = { name: string; type: "image/png" | "image/jpeg" | "image/webp"; dataUrl: string };
-
-const MODES: { value: AiMode; label: string; hint: string }[] = [
-  { value: "ask", label: "Ask", hint: "Read-only answers grounded in your data" },
-  { value: "plan", label: "Plan", hint: "Researches and proposes steps; changes nothing" },
-  { value: "agent", label: "Agent", hint: "Makes draft changes; publishing and destructive actions need approval" },
-  { value: "create", label: "Create", hint: "Creative partner: discusses first, builds only when asked, and every change waits for your review" },
-];
 
 const store = {
   get: (key: string) => { try { return localStorage.getItem("wisnip-ai:" + key); } catch { return null; } },
@@ -52,7 +45,6 @@ export default function AiPanel({ context, expanded, onToggleExpand, onClose }: 
   const [conversationId, setConversationId] = useState<string | null>(() => store.get("conversation"));
   const [messages, setMessages] = useState<Message[]>([]);
   const [jobs, setJobs] = useState<JobSummary[]>([]);
-  const [mode, setMode] = useState<AiMode>(() => (store.get("mode") as AiMode) || "ask");
   const [model, setModel] = useState<string>(() => store.get("model") ?? "");
   const [text, setText] = useState("");
   const [attachments, setAttachments] = useState<Attachment[]>([]);
@@ -79,7 +71,8 @@ export default function AiPanel({ context, expanded, onToggleExpand, onClose }: 
     }
   }, []);
   useEffect(() => { void loadConversation(conversationId); }, [conversationId, loadConversation]);
-  useEffect(() => { store.set("mode", mode); }, [mode]);
+  // Modes no longer exist; forget the preference older versions stored.
+  useEffect(() => { store.set("mode", null); }, []);
   useEffect(() => { store.set("model", model || null); }, [model]);
   useEffect(() => { scroller.current?.scrollTo({ top: scroller.current.scrollHeight }); }, [messages.length, jobs.length]);
   useEffect(() => { input.current?.focus(); }, []);
@@ -101,14 +94,12 @@ export default function AiPanel({ context, expanded, onToggleExpand, onClose }: 
   const select = (id: string | null) => { setConversationId(id); store.set("conversation", id); setError(null); };
   const refresh = useCallback(() => { void loadConversation(conversationId); void loadBoot(); }, [conversationId, loadConversation, loadBoot]);
 
-  const submit = async (intent: "send" | "produce") => {
+  const submit = async () => {
     const value = text.trim();
     if (!value || sending) return;
     setSending(true); setError(null);
     try {
-      const body = intent === "send"
-        ? { intent, conversationId: conversationId ?? undefined, mode, text: value, context: effectiveContext ?? undefined, model: model || null, attachments }
-        : { intent, conversationId: conversationId ?? undefined, request: value };
+      const body = { intent: "send", conversationId: conversationId ?? undefined, text: value, context: effectiveContext ?? undefined, model: model || null, attachments };
       const response = await fetch("/admin/ai-api", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(payload.error ?? `Request failed (${response.status}).`);
@@ -146,26 +137,29 @@ export default function AiPanel({ context, expanded, onToggleExpand, onClose }: 
       {boot && !configured && <p className="rounded-md border border-amber-500/50 p-2 text-xs">No AI provider credential is configured on this server. Set NVIDIA_API_KEY (and optionally NVIDIA_BASE_URL) in the server environment.</p>}
       {boot && configured && !availableModels.length && <p className="rounded-md border border-amber-500/50 p-2 text-xs">No probed models are available yet. Discover and probe models in <a className="text-accent underline" href="/admin/ai">AI administration</a>.</p>}
       {!timeline.length && <div className="space-y-2 pt-6 text-sm text-muted">
-        <p className="font-medium text-text">Ask about, plan or change anything you administer.</p>
-        <p>Examples: “Which Flows are unpublished?”, “Plan a Journey on thermodynamics”, “Create a cinematic chemistry Flow about ionic bonding”.</p>
-        <p className="text-xs">Agent changes are drafts. Publishing, permissions, cleanup and destructive actions always wait for your approval.</p>
+        <p className="font-medium text-text">Think, create and refine together.</p>
+        <p>Discuss an idea, explore a phenomenon, develop a story, build or improve a scene, review a Flow, or ask about anything you administer — all in one conversation.</p>
+        <p className="text-xs">I change drafts only when you ask me to. Publishing, permissions and destructive actions always wait for your approval.</p>
       </div>}
       {timeline.map(({ key, message, job }) => message
         ? <div key={key} className={message.role === "user" ? "ml-6 rounded-lg bg-accent/10 px-3 py-2" : ""}>
           {message.role === "user" ? <p className="whitespace-pre-wrap break-words text-sm">{message.content}</p> : <MessageText text={message.content} />}
+          {message.role === "user" && message.parts?.some((p) => p.type === "authority" && (p.change || p.publish)) &&
+            <p className="mt-1 text-[11px] text-muted" title={message.parts.find((p) => p.type === "authority")?.basis?.join("; ")}>
+              {message.parts.some((p) => p.type === "authority" && p.publish) ? "Publication requested — each step needs your approval" : "Changes to drafts allowed"}</p>}
           {message.parts?.filter((p) => p.type === "attachment").map((p, i) => <p key={i} className="mt-1 text-xs text-muted">Attached {p.name}</p>)}
         </div>
         : <JobCard key={key} job={job!} showText={job!.kind === "assistant"} onChanged={() => refresh()} />)}
     </div>
 
-    <form className="shrink-0 space-y-2 border-t border-border p-2" onSubmit={(e) => { e.preventDefault(); void submit("send"); }}>
+    <form className="shrink-0 space-y-2 border-t border-border p-2" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
       {includeContext && (context.entity || selection?.length) && <p className="truncate text-xs text-muted" title={JSON.stringify(effectiveContext)}>
         Context: {context.title ?? context.path}{context.entity ? ` · ${context.entity.type} ${context.entity.label ?? context.entity.id}` : ""}{selection?.length ? ` · ${selection.length} selected` : ""}</p>}
       {attachments.length > 0 && <ul className="flex flex-wrap gap-1">{attachments.map((a, i) => <li key={i} className="flex items-center gap-1 rounded bg-soft px-2 py-0.5 text-xs">
         {a.name}<button type="button" aria-label={"Remove " + a.name} onClick={() => setAttachments((list) => list.filter((_, n) => n !== i))}><X size={12} /></button></li>)}</ul>}
-      <textarea ref={input} className={adminInput + " min-h-20 resize-none"} placeholder={mode === "create" ? "Discuss an idea, or ask me to create or change a scene…" : mode === "agent" ? "Describe what to change or create…" : mode === "plan" ? "What should be planned?" : "Ask a question…"}
+      <textarea ref={input} className={adminInput + " min-h-20 resize-none"} placeholder="Message Wisnip AI…"
         aria-label="Message" value={text} onChange={(e) => setText(e.target.value)} maxLength={20_000}
-        onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void submit("send"); } }}
+        onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void submit(); } }}
         onPaste={async (e) => {
           const files = [...e.clipboardData.files].slice(0, 3 - attachments.length);
           if (!files.length) return;
@@ -175,11 +169,7 @@ export default function AiPanel({ context, expanded, onToggleExpand, onClose }: 
         }} />
       {error && <p role="alert" className="text-xs text-red-500">{error}</p>}
       <div className="flex flex-wrap items-center gap-1.5">
-        <div role="radiogroup" aria-label="Mode" className="flex rounded-md border border-border p-0.5">
-          {MODES.map((option) => <button key={option.value} type="button" role="radio" aria-checked={mode === option.value} title={option.hint}
-            onClick={() => setMode(option.value)} className={`rounded px-2 py-1 text-xs font-medium ${mode === option.value ? "bg-accent/15 text-text" : "text-muted hover:text-text"}`}>{option.label}</button>)}
-        </div>
-        <select aria-label="Model" className="max-w-36 truncate rounded-md border border-border bg-page px-1.5 py-1 text-xs" value={model} onChange={(e) => setModel(e.target.value)}>
+        <select aria-label="Model" title="Model: Auto routes each task to a suitable model" className="max-w-36 truncate rounded-md border border-border bg-page px-1.5 py-1 text-xs" value={model} onChange={(e) => setModel(e.target.value)}>
           <option value="">Auto</option>
           {availableModels.map((m) => <option key={m.id} value={m.id}>{m.label.split("/").pop()}</option>)}
         </select>
@@ -196,8 +186,6 @@ export default function AiPanel({ context, expanded, onToggleExpand, onClose }: 
           <input type="checkbox" checked={includeContext} onChange={(e) => setIncludeContext(e.target.checked)} /> Page
         </label>
         <span className="flex-1" />
-        {mode === "agent" && <button type="button" className={adminButton + " min-h-8 px-2 text-xs"} disabled={sending || text.trim().length < 10}
-          onClick={() => void submit("produce")} title="Run the full production pipeline on this brief"><Clapperboard size={14} /> Produce</button>}
         <button type="submit" className={adminPrimary + " min-h-8 px-2"} disabled={sending || !text.trim()} aria-label="Send"><Send size={14} /></button>
       </div>
     </form>

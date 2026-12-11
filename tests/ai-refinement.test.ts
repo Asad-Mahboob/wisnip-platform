@@ -18,6 +18,7 @@ import type { CompletionRequest, CompletionResult } from "../app/ai/providers/op
 import { lintSceneRuntime } from "../app/ai/tools/scene-code.server";
 import { defineTool, forModel, ToolRegistry, type AiCapability, type ToolContext } from "../app/ai/tools/registry";
 import { wisnipTools } from "../app/ai/tools/index.server";
+import { classifyTurn } from "../app/ai/intent";
 import type { AiEvent, ModelDescriptor } from "../app/ai/types";
 import { createAudio, createProduction, createScene } from "../app/production";
 
@@ -87,11 +88,15 @@ describe("runtime lint", () => {
 });
 
 describe("tool surface", () => {
-  it("offers granular Studio, narration, skill and creative tools with mode boundaries", () => {
+  it("offers granular Studio, narration, skill, creative and memory tools within turn authority", () => {
     const everything = new Set<AiCapability>(["ai.use", "ai.agent", "ai.configure", "ai.jobs", "database.inspect", "database.cleanup", "config.manage",
       "users.manage", "audit.read", "content.publish", "resources.manage"]);
-    const ask = wisnipTools().specs("ask", everything).map((t) => t.name);
-    const agent = wisnipTools().specs("agent", everything).map((t) => t.name);
+    const ask = wisnipTools().specs(classifyTurn({ text: "What is in scene 2?" }), everything).map((t) => t.name);
+    const agent = wisnipTools().specs(classifyTurn({ text: "Fix the narration timing in scene 2." }), everything).map((t) => t.name);
+    // Creative memory and independent review are available in any conversation; publication only when asked.
+    for (const name of ["start_creative_project", "record_creative_work", "record_human_decisions", "get_creative_project", "search_library", "review_production"])
+      expect(ask).toContain(name);
+    for (const name of ["publish_catalogue_entry", "publish_production_revision", "set_team_role", "set_feature_flag", "execute_cleanup"]) expect(agent).not.toContain(name);
     for (const name of ["get_scene_details", "inspect_narration", "get_studio_state", "list_revisions", "list_skills", "load_skill", "read_skill_file",
       "search_creative_references", "render_production_frames"]) expect(ask).toContain(name);
     for (const name of ["sync_narration_timing", "update_audio_clip", "update_subtitle_cue", "update_layer", "add_layer", "restore_revision",
@@ -110,7 +115,7 @@ const result = (content: string, toolCalls: CompletionResult["toolCalls"] = [], 
   content, reasoning: "", toolCalls, usage: { promptTokens: 1, completionTokens: 1 }, finishReason: "stop", model: name, latencyMs: 1 });
 const RED = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEklEQVR4nGP4z8CAFWEXHbQSACj/P8Fu7N9hAAAAAElFTkSuQmCC";
 
-async function runAssistant(models: ModelDescriptor[], script: (request: CompletionRequest, model: string) => CompletionResult, tools: ToolRegistry, mode: "ask" | "agent" = "ask") {
+async function runAssistant(models: ModelDescriptor[], script: (request: CompletionRequest, model: string) => CompletionResult, tools: ToolRegistry, text = "Render scene 2 and tell me what you see.") {
   const store = new MemoryAiStore();
   const job = await store.createJob({ kind: "assistant", mode: "ask", title: "t", input: {} });
   const events: AiEvent[] = [];
@@ -119,8 +124,8 @@ async function runAssistant(models: ModelDescriptor[], script: (request: Complet
     completeFn: async (_c, request) => { requests.push({ model: request.model, request }); return script(request, request.model); } });
   const ctx: ToolContext = { db: {} as never, userId: store.userId, jobId: job.id, store, signal: new AbortController().signal,
     capabilities: new Set<AiCapability>(["ai.use"]), emit: (e) => events.push(e) };
-  const graph = buildAssistantGraph({ gateway, tools, ctx, mode }, new StoreCheckpointSaver(store));
-  const state = await graph.invoke({ messages: [{ role: "user", content: "Render scene 2 and tell me what you see." }] } as never,
+  const graph = buildAssistantGraph({ gateway, tools, ctx, authority: classifyTurn({ text }) }, new StoreCheckpointSaver(store));
+  const state = await graph.invoke({ messages: [{ role: "user", content: text }] } as never,
     { configurable: { thread_id: job.id } }) as { final: string };
   return { state, events, requests };
 }
@@ -148,13 +153,13 @@ describe("agent execution reliability", () => {
     expect(silent.requests.length).toBeLessThanOrEqual(3); // bounded nudges, no infinite loop
   });
 
-  it("in Agent mode, an announcement without a tool call is pushed to actually act", async () => {
+  it("an announcement without a tool call is pushed to actually act, even for read-only work", async () => {
     let acted = false;
     const { state, requests } = await runAssistant([model("m", all)], (request) => {
       if (request.messages.some((m) => m.role === "tool")) { acted = true; return result("Rendered: the frame is red."); }
       const nudged = request.messages.some((m) => m.role === "user" && typeof m.content === "string" && m.content !== "Render scene 2 and tell me what you see.");
       return nudged ? result("", [{ id: "c1", name: "render_frames", arguments: "{}" }]) : result("I'll render scene 2 now.");
-    }, renderTool, "agent");
+    }, renderTool);
     expect(acted).toBe(true);
     expect(state.final).toBe("Rendered: the frame is red.");
     expect(requests.length).toBe(3);

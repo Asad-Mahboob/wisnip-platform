@@ -11,7 +11,8 @@ export function createProductionExecutor(deps: {
   sceneConcurrency?: number;
 }): Executor {
   return async (x) => {
-    if (x.job.mode !== "agent") throw new Error("Production jobs run in Agent mode.");
+    // Production jobs are started only by an authorised request (unified) or by a legacy Agent job.
+    if (x.job.mode !== "agent" && x.job.mode !== "unified") throw new Error("Production jobs must be started by an authorised request.");
     const brief = briefSchema.parse(x.job.input);
     const ctx = toolContext(x, deps.capabilities(x));
     const graph = buildProductionGraph({ gateway: deps.gateway(x), ctx, services: deps.services?.(x), sceneConcurrency: deps.sceneConcurrency,

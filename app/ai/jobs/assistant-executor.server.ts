@@ -3,7 +3,8 @@ import type { ModelGateway } from "../gateway";
 import { buildAssistantGraph, type ApprovalDecision, type ApprovalRequest, type AssistantState } from "../graphs/assistant.server";
 import type { MessagePart } from "../persistence/store";
 import { stableHash, type AiCapability, type ToolContext, type ToolRegistry } from "../tools/registry";
-import type { AiMode, AiPageContext, ChatMessage } from "../types";
+import { legacyAuthority } from "../intent";
+import type { AiPageContext, ChatMessage, TurnAuthority } from "../types";
 import type { Executor, JobExecution } from "./runner";
 
 export type AssistantJobInput = {
@@ -11,11 +12,22 @@ export type AssistantJobInput = {
   messages: ChatMessage[];
   context?: AiPageContext | null;
   preferredModel?: string | null;
+  /** Server-derived authority for this turn (absent on jobs created before unification). */
+  authority?: TurnAuthority;
+  /** The human's own message for this turn. */
+  humanText?: string;
 };
+
+/** A job's authority: recorded at creation for unified jobs; derived from the legacy mode for older jobs. */
+export function jobAuthority(mode: string, input: Pick<AssistantJobInput, "authority">): TurnAuthority {
+  if (mode === "unified" && input.authority) return { ...input.authority, reviewDrafts: false };
+  if (mode === "unified") return legacyAuthority("ask");
+  return legacyAuthority(mode);
+}
 
 export function toolContext(x: JobExecution, capabilities: ReadonlySet<AiCapability>): ToolContext {
   return { db: x.db, userId: x.store.userId, jobId: x.job.id, store: x.store, signal: x.signal, capabilities, emit: x.emit,
-    budget: x.budget, render: x.render, startJob: x.startJob };
+    budget: x.budget, render: x.render, startJob: x.startJob, conversationId: (x.job.input as { conversationId?: string }).conversationId ?? x.job.conversationId };
 }
 
 /**
@@ -42,8 +54,9 @@ export function createAssistantExecutor(deps: {
 }): Executor {
   return async (x) => {
     const input = x.job.input as AssistantJobInput;
-    const ctx = toolContext(x, deps.capabilities(x));
-    const graph = buildAssistantGraph({ gateway: deps.gateway(x), tools: deps.tools, ctx, mode: x.job.mode as AiMode,
+    const gateway = deps.gateway(x);
+    const ctx = { ...toolContext(x, deps.capabilities(x)), gateway };
+    const graph = buildAssistantGraph({ gateway, tools: deps.tools, ctx, authority: jobAuthority(x.job.mode, input), humanText: input.humanText,
       context: input.context, preferredModel: input.preferredModel, guidance: x.guidance }, x.checkpointer);
     const config = { configurable: { thread_id: x.job.id }, signal: x.signal, durability: "sync" as const, recursionLimit: 120 };
     let run: unknown = { messages: input.messages };

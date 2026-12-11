@@ -137,7 +137,7 @@ export const catalogueTools = [
     },
   }),
   defineTool({
-    name: "publish_catalogue_entry", risk: "sensitive", capability: "content.publish",
+    name: "publish_catalogue_entry", risk: "sensitive", capability: "content.publish", scope: "publication",
     description: "Publish a catalogue entry after validating its relationships, production pins and assets.",
     input: z.strictObject({ id: uuid }),
     async preview(input, ctx) {

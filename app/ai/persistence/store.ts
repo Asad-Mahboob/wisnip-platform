@@ -1,15 +1,20 @@
-import type { AiEvent, AiMode, JobKind, JobStatus, ModelDescriptor, ModelProbe, ModelRole, StoredAiEvent, ToolRisk } from "../types";
+import type { ProjectFormat, ProjectRow, ProjectState } from "../creative/project";
+import type { AiEvent, AiMode, ApprovalRisk, JobKind, JobStatus, ModelDescriptor, ModelProbe, ModelRole, StoredAiEvent, ToolRisk } from "../types";
 import type { UsageRecord } from "../gateway";
 
 export type ProviderRow = { id: string; label: string; kind: "openai-compatible"; baseUrl: string; apiKeyEnv: string; enabled: boolean };
 
-export type ConversationRow = { id: string; title: string; mode: AiMode; modelPreference: string | null; createdAt: string; updatedAt: string };
+export type ConversationRow = { id: string; title: string; mode: AiMode; modelPreference: string | null; createdAt: string; updatedAt: string;
+  /** Creative project memory attached to this conversation, if any. */
+  projectId?: string | null };
 
 export type MessagePart =
   | { type: "context"; context: unknown }
   | { type: "reference"; reference: unknown }
   | { type: "attachment"; name: string; mimeType: string; dataUrl?: string; text?: string }
-  | { type: "tool"; callId: string; tool: string; ok: boolean; summary: string };
+  | { type: "tool"; callId: string; tool: string; ok: boolean; summary: string }
+  /** Recorded on the human's message: what the server understood them to authorise. */
+  | { type: "authority"; change: boolean; approve: boolean; publish: boolean; administer: boolean; basis: string[] };
 
 export type MessageRow = { id: number; conversationId: string; role: "user" | "assistant" | "tool" | "system";
   content: string; parts: MessagePart[]; model: string | null; jobId: string | null; createdAt: string };
@@ -25,7 +30,7 @@ export type JobRow = {
 export type JobPatch = Partial<Pick<JobRow, "status" | "result" | "error" | "usage" | "progress" | "cancelRequested" | "title" | "budget"
   | "leaseOwner" | "leaseExpiresAt" | "finishedAt">>;
 
-export type ApprovalRow = { id: string; jobId: string; tool: string; risk: Exclude<ToolRisk, "read" | "draft">;
+export type ApprovalRow = { id: string; jobId: string; tool: string; risk: ApprovalRisk;
   arguments: unknown; preview: unknown; argumentsHash: string; status: "pending" | "approved" | "rejected" | "expired";
   note: string; decidedAt: string | null; createdAt: string };
 
@@ -55,6 +60,14 @@ export interface AiStore {
   getConversation(id: string): Promise<ConversationRow | null>;
   updateConversation(id: string, patch: Partial<Pick<ConversationRow, "title" | "mode" | "modelPreference">> & { archived?: boolean }): Promise<void>;
   appendMessage(input: Omit<MessageRow, "id" | "createdAt">): Promise<MessageRow>;
+  /** Attaches (or detaches, with null) a creative project to a conversation. */
+  attachProject(conversationId: string, projectId: string | null): Promise<void>;
+
+  createProject(input: { title: string; format: ProjectFormat; state: ProjectState }): Promise<ProjectRow>;
+  getProject(id: string): Promise<ProjectRow | null>;
+  listProjects(limit?: number): Promise<ProjectRow[]>;
+  /** Optimistic update: fails with ProjectConflict when the stored version is not `expectedVersion`. */
+  saveProject(id: string, expectedVersion: number, patch: { title?: string; format?: ProjectFormat; state: ProjectState }): Promise<ProjectRow>;
   listMessages(conversationId: string, limit?: number): Promise<MessageRow[]>;
 
   createJob(input: { kind: JobKind; mode: AiMode; title: string; input: Record<string, unknown>; conversationId?: string | null;
@@ -87,4 +100,8 @@ export interface AiStore {
 
   recordUsage(record: UsageRecord & { jobId?: string | null }): Promise<void>;
   audit(input: { action: string; targetType: string; targetId?: string | null; summary: string; changes?: Record<string, unknown>; jobId?: string | null }): Promise<void>;
+}
+
+export class ProjectConflict extends Error {
+  constructor() { super("The creative project changed since it was read. Read it again and retry."); this.name = "ProjectConflict"; }
 }
