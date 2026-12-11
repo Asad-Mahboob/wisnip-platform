@@ -2607,36 +2607,11 @@
   inset: 0;
   z-index: -1;
   pointer-events: none;
-  background:
-    radial-gradient(
-      ellipse at 78% 28%,
-      color-mix(in srgb, var(--wp-primary) 20%, transparent),
-      transparent 48%
-    ),
-    radial-gradient(
-      ellipse at 95% 5%,
-      color-mix(in srgb, var(--wp-secondary) 18%, transparent),
-      transparent 60%
-    ),
-    linear-gradient(145deg, var(--wp-surface), var(--wp-page));
-}
-.wp-hero:not(:has(.wp-cover))::after {
-  content: "";
-  position: absolute;
-  z-index: -1;
-  pointer-events: none;
-  width: 68%;
-  aspect-ratio: 1;
-  right: -12%;
-  top: -38%;
-  border-radius: 50%;
-  background: repeating-radial-gradient(
-    circle,
-    transparent 0 22px,
-    color-mix(in srgb, var(--wp-primary) 18%, transparent) 23px 24px,
-    transparent 25px 42px
+  background: radial-gradient(
+    ellipse 70% 90% at 100% 0%,
+    color-mix(in srgb, var(--wp-primary) 9%, transparent),
+    transparent 70%
   );
-  mask-image: linear-gradient(135deg, #000, transparent 85%);
 }
 .wp-hero-copy {
   padding: clamp(1.75rem, 5vw, 4rem);
@@ -2697,41 +2672,13 @@
 .wp-journeys-shelf .wp-art-placeholder {
   position: relative;
   overflow: hidden;
-  background:
-    radial-gradient(
-      ellipse at 70% 35%,
-      color-mix(in srgb, var(--wp-secondary) 24%, var(--wp-surface)),
-      transparent 65%
-    ),
-    var(--wp-surface);
-}
-.wp-shelf .wp-art-placeholder::after,
-.wp-journeys-shelf .wp-art-placeholder::after {
-  content: "";
-  position: absolute;
-  inset: 12%;
-  border-radius: 50%;
-  background: repeating-radial-gradient(
-    ellipse,
-    transparent 0 12px,
-    color-mix(in srgb, var(--wp-primary) 22%, transparent) 13px 14px,
-    transparent 15px 23px
-  );
-  transform: rotate(-24deg) scaleY(0.7);
-  pointer-events: none;
-}
-.wp-shelf .wp-card:nth-child(2n) .wp-art-placeholder::after {
-  transform: rotate(35deg) scaleY(0.55);
+  background: color-mix(in srgb, var(--wp-primary) 6%, var(--wp-elevated));
 }
 .wp-shelf .wp-flow-entry {
   min-height: 6rem;
   padding: 1.1rem;
   border-radius: 1rem;
-  background: linear-gradient(
-    120deg,
-    color-mix(in srgb, var(--wp-primary) 7%, var(--wp-surface)),
-    var(--wp-surface)
-  );
+  background: var(--wp-surface);
   transition:
     border-color 0.2s,
     transform 0.2s;
@@ -2769,16 +2716,7 @@
   max-width: 1040px;
 }
 .wp-library-intro {
-  padding: clamp(1.5rem, 4vw, 3rem);
-  border: 1px solid var(--wp-border);
-  border-radius: 1.5rem;
-  background:
-    radial-gradient(
-      ellipse at 95% 0%,
-      color-mix(in srgb, var(--wp-primary) 12%, transparent),
-      transparent 60%
-    ),
-    var(--wp-surface);
+  padding: 0;
 }
 .wp-library-intro > p {
   line-height: 1.65;
@@ -2838,6 +2776,7 @@
   min-height: 70dvh;
 }
 .wp-signin > :first-child:not(.wp-sign-card) {
+  border: 1px solid var(--wp-border);
   position: relative;
   isolation: isolate;
   overflow: hidden;
@@ -2849,29 +2788,11 @@
   border-radius: 1.5rem;
   background:
     radial-gradient(
-      ellipse at 80% 20%,
-      color-mix(in srgb, var(--wp-primary) 25%, transparent),
-      transparent 65%
+      ellipse 70% 90% at 100% 0%,
+      color-mix(in srgb, var(--wp-primary) 9%, transparent),
+      transparent 70%
     ),
     var(--wp-surface);
-}
-.wp-signin > :first-child:not(.wp-sign-card)::before {
-  content: "";
-  position: absolute;
-  z-index: -1;
-  width: 95%;
-  aspect-ratio: 1;
-  top: -45%;
-  right: -25%;
-  border-radius: 50%;
-  background: repeating-radial-gradient(
-    circle,
-    transparent 0 18px,
-    color-mix(in srgb, var(--wp-secondary) 25%, transparent) 19px 20px,
-    transparent 21px 34px
-  );
-  mask-image: linear-gradient(#000, transparent);
-  pointer-events: none;
 }
 .wp-signin h1 {
   font-size: clamp(2.4rem, 5vw, 4.5rem);
@@ -2894,17 +2815,12 @@
   padding: clamp(1.25rem, 4vw, 2rem);
   border-radius: 1.25rem;
 }
+/* The profile opens like every other page: identity first, without a card. */
 .wp-profile-page .wp-profile-header {
-  padding: clamp(1.25rem, 4vw, 2.5rem);
-  border-radius: 1.25rem;
-  border: 1px solid var(--wp-border);
-  background:
-    radial-gradient(
-      ellipse at 100% 0%,
-      color-mix(in srgb, var(--wp-primary) 12%, transparent),
-      transparent 65%
-    ),
-    var(--wp-surface);
+  align-items: center;
+  padding: 0 0 clamp(1.25rem, 3vw, 1.75rem);
+  margin-bottom: clamp(1.25rem, 3vw, 1.75rem);
+  border-bottom: 1px solid var(--wp-border);
 }
 .wp-profile-page .wp-learning {
   border-radius: 1rem;
@@ -4135,4 +4051,454 @@ html {
 .wp-shelf > header > a {
   min-height: 2.75rem;
   padding-inline: 0.25rem;
+}
+
+/* ===========================================================================
+   Public platform polish
+   One frame, one page-heading scale, one placeholder system and one set of
+   navigation states. Colours come only from Edition tokens (--wp-*), so every
+   rule follows Edition customisation in light and dark.
+   =========================================================================== */
+.wp-platform {
+  /* The content frame shared by navigation, Home, Journeys and the Library. */
+  --wp-frame: 1180px;
+  /* Placeholder blocks: the Edition's text colour at low strength reads on
+     any page colour, light or dark. */
+  --wp-placeholder: color-mix(in srgb, var(--wp-text) 8%, transparent);
+}
+
+/* ---- Navigation ---------------------------------------------------------- */
+/* The desktop bar spans the content frame, so the brand lines up with page
+   content rather than floating inside a narrower pill. */
+@media (min-width: 760px) {
+  .wp-platform .wp-nav-inner {
+    width: min(100% - 2rem, calc(var(--wp-frame) + 1.5rem));
+  }
+}
+/* The brand is a link but never reads as underlined text. */
+.wp-platform .wp-brand,
+.wp-platform .wp-brand:hover {
+  text-decoration: none;
+}
+.wp-platform .wp-brand:focus-visible {
+  outline-offset: 3px;
+}
+/* Signed-out account control: a quiet pill on desktop, and on phones a plain
+   icon button that matches Search instead of a boxed square. */
+.wp-platform .wp-guest-account {
+  min-height: 2.5rem;
+  padding-inline: 0.75rem 0.95rem;
+  border-color: var(--wp-border);
+  border-radius: 999px;
+  background: transparent;
+  font-weight: 550;
+}
+.wp-platform .wp-guest-account:hover {
+  background: color-mix(in srgb, var(--wp-text) 6%, transparent);
+}
+@media (max-width: 759px) {
+  .wp-platform .wp-guest-account {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+    padding: 0;
+    border-color: transparent;
+  }
+}
+
+/* Active and pending are separate states. The active item marks the page
+   being shown; once a navigation starts, its destination takes the pending
+   style and the previous item steps back, so exactly one item is ever
+   emphasised. Pending reads as "on its way": the destination's label
+   brightens and its indicator is a slim line that grows, distinct from the
+   settled active underline or pill. */
+.wp-platform .wp-desktop a::after {
+  transform-origin: center;
+  transition: opacity 0.15s, transform 0.2s;
+}
+.wp-platform .wp-desktop a:is(.pending, [data-requested]):not(.active)::after {
+  opacity: 0.7;
+  transform: scaleX(0.45);
+  animation: wp-nav-pending 1.1s ease-in-out infinite alternate;
+}
+.wp-platform nav:has(a:is(.pending, [data-requested]):not(.active)) a.active::after {
+  opacity: 0;
+}
+.wp-platform nav:has(a:is(.pending, [data-requested]):not(.active)) a.active {
+  color: var(--wp-muted-text);
+}
+@keyframes wp-nav-pending {
+  to {
+    transform: scaleX(0.9);
+  }
+}
+@media (max-width: 759px) {
+  .wp-platform .wp-bottom a {
+    transition: background-color 0.15s, color 0.15s;
+  }
+  .wp-platform .wp-bottom a:is(.pending, [data-requested]):not(.active) {
+    color: var(--wp-text);
+    background: transparent;
+  }
+  .wp-platform .wp-bottom a:is(.pending, [data-requested]):not(.active)::after {
+    content: "";
+    inset-inline: 38%;
+    bottom: 0.2rem;
+    opacity: 1;
+    transform: scaleX(0.4);
+    animation: wp-nav-pending 1.1s ease-in-out infinite alternate;
+  }
+  .wp-platform .wp-bottom:has(a:is(.pending, [data-requested]):not(.active)) a.active {
+    color: var(--wp-muted-text);
+    background: transparent;
+  }
+}
+/* One indicator per item: the short line. An older full-width bottom border
+   doubled it on the active item and stayed visible during navigation. */
+.wp-platform .wp-desktop a {
+  border-bottom: 0;
+}
+/* Navigation never shifts: labels keep one weight in every state. */
+.wp-platform :is(.wp-desktop, .wp-bottom) a {
+  font-weight: 550;
+}
+
+/* A navigation that takes longer than a moment shows a slim progress line
+   at the top of the viewport. The delay keeps fast navigations free of any
+   indicator; it reports loading, it does not cause it. */
+.wp-platform::before {
+  content: "";
+  position: fixed;
+  z-index: 30;
+  inset: 0 0 auto;
+  height: 2px;
+  background: var(--wp-primary);
+  transform: scaleX(0);
+  transform-origin: left;
+  opacity: 0;
+  pointer-events: none;
+}
+.wp-platform[aria-busy="true"]::before {
+  opacity: 1;
+  animation: wp-route-progress 8s cubic-bezier(0.1, 0.7, 0.2, 1) 0.15s both;
+}
+@keyframes wp-route-progress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(0.92);
+  }
+}
+
+/* ---- Page headings ------------------------------------------------------- */
+/* Every section page opens with the same title scale and spacing. */
+.wp-platform :is(.wp-heading, .wp-journeys-header, .wp-hub-header .wp-heading) h1,
+.wp-platform .wp-info > h1,
+.wp-platform .wp-profile-copy h1 {
+  margin: 0;
+  font-size: clamp(2.25rem, 4.6vw, 3.5rem);
+  letter-spacing: -0.05em;
+  line-height: 1.04;
+}
+.wp-platform .wp-heading {
+  margin-bottom: clamp(1.25rem, 3vw, 1.75rem);
+}
+.wp-platform .wp-heading-lead,
+.wp-platform .wp-library-intro > p {
+  max-width: 38rem;
+  margin: 0.75rem 0 0;
+  color: var(--wp-muted-text);
+  font-size: clamp(1rem, 1.6vw, 1.0625rem);
+  line-height: 1.6;
+}
+.wp-platform .wp-journeys-header {
+  margin-bottom: clamp(1rem, 2.5vw, 1.5rem);
+}
+
+/* ---- Home ---------------------------------------------------------------- */
+/* Section titles and their "Browse" links share a baseline. */
+.wp-platform .wp-shelf header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+.wp-platform .wp-shelf header a,
+.wp-platform .wp-sk-browse {
+  color: var(--wp-accent-text);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.wp-platform .wp-hero:not(:has(.wp-cover)) {
+  border: 1px solid var(--wp-border);
+}
+.wp-platform .wp-hero-copy p {
+  max-width: 34rem;
+  color: color-mix(in srgb, var(--wp-text) 82%, var(--wp-muted));
+}
+@media (max-width: 759px) {
+  .wp-platform .wp-hero {
+    min-height: 0;
+    border-radius: var(--wp-radius-surface);
+  }
+  .wp-platform .wp-hero-copy {
+    padding: 1.75rem 1.5rem;
+  }
+  .wp-platform .wp-hero-copy h1 {
+    font-size: clamp(2.35rem, 11vw, 3rem);
+  }
+  .wp-platform .wp-hero-actions {
+    gap: 0.5rem 1.25rem;
+  }
+}
+/* Featured Flows: flat surfaces with a clear hover, like the Library cards. */
+.wp-platform .wp-shelf .wp-flow-entry:hover {
+  transform: none;
+  border-color: color-mix(in srgb, var(--wp-primary) 45%, var(--wp-border));
+  text-decoration: none;
+}
+/* Type labels are metadata: muted, small, without a decorative dot. */
+.wp-platform .wp-home-library-type::before,
+.wp-platform .wp-refined-library .wp-library-entry-copy .wp-library-meta::before {
+  content: none;
+}
+.wp-platform .wp-home-library-type,
+.wp-platform .wp-refined-library .wp-library-entry-copy .wp-library-meta {
+  font-size: 0.6875rem;
+  letter-spacing: 0.07em;
+}
+/* Footer: identity on one side, information links on the other; on phones
+   the links wrap as one quiet line instead of a widely spaced grid. */
+.wp-platform .wp-wrap.wp-home-information {
+  gap: 0.25rem 1.5rem;
+  margin-top: clamp(1rem, 4vw, 2.5rem);
+  padding-block: 1rem 1.75rem;
+}
+.wp-platform .wp-home-identity p {
+  margin: 0;
+}
+@media (max-width: 540px) {
+  .wp-platform .wp-info-links ul {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 1.25rem;
+  }
+  .wp-platform .wp-home-identity {
+    justify-content: space-between;
+    width: 100%;
+  }
+}
+
+/* ---- Library ------------------------------------------------------------- */
+/* The Library shares the content frame; its introduction is part of the
+   page rather than a card, so search is the first control in reach. */
+.wp-platform .wp-refined-library {
+  max-width: none;
+}
+.wp-platform .wp-library-intro {
+  margin-bottom: clamp(2rem, 5vw, 3rem);
+  border: 0;
+  background: none;
+}
+.wp-platform .wp-library-intro .wp-heading {
+  margin-bottom: 0;
+}
+.wp-platform .wp-library-intro .wp-library-search {
+  max-width: 46rem;
+  margin-top: 1.5rem;
+}
+.wp-platform .wp-library-search-field {
+  background: var(--wp-surface);
+}
+
+/* ---- Clusters ------------------------------------------------------------ */
+/* The composer is one field with its actions, not a card within a card. */
+.wp-platform .wp-discussions .wp-composer {
+  padding: 0;
+  border: 0;
+  background: none;
+  margin-block: 1.5rem 0.5rem;
+}
+.wp-platform .wp-discussions .wp-composer textarea {
+  background: var(--wp-surface);
+}
+/* Filters use the standard control shape. */
+.wp-platform .wp-discussions .wp-filters select {
+  border-radius: var(--wp-radius-control);
+}
+.wp-platform .wp-replies-heading {
+  margin: 1.75rem 0 0;
+  color: var(--wp-muted-text);
+  font-size: 0.8125rem;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+/* ---- Flow ---------------------------------------------------------------- */
+/* Subjects that scroll under the pinned Topics control fade out instead of
+   being cut through a label. */
+.wp-platform .wp-flow-subjects {
+  mask-image: linear-gradient(to right, #000 calc(100% - 1.75rem), transparent);
+}
+
+/* ---- Loading placeholders ------------------------------------------------ */
+.wp-platform .wp-skeleton-block {
+  background-color: var(--wp-placeholder);
+  border-color: transparent;
+}
+.wp-platform :is(.wp-skeleton-subject-strip i, .wp-skeleton-identity i, .wp-skeleton-caption i,
+  .wp-skeleton-summary, .wp-skeleton-exploration, .wp-skeleton-video, .wp-skeleton-flow) {
+  background-color: var(--wp-placeholder);
+}
+/* A text line: the height of a lowercase line of the element's own font,
+   centred in its line box, so wrapping and spacing match the final text. */
+.wp-platform .wp-sk-line {
+  display: block;
+  max-width: 100%;
+  height: 0.62em;
+  margin-block: calc((1lh - 0.62em) / 2);
+  border-radius: 999px;
+}
+.wp-platform .wp-sk-line + .wp-sk-line {
+  margin-top: calc(1lh - 0.62em);
+}
+/* Placeholder surfaces keep the card's outline but no hover or link styling. */
+.wp-platform .wp-sk-card {
+  pointer-events: none;
+}
+.wp-platform .wp-sk-card .wp-art-placeholder,
+.wp-platform .wp-sk-card .wp-flow-avatar {
+  display: block;
+}
+.wp-platform .wp-sk-card .wp-flow-avatar,
+.wp-platform .wp-hub-header > .wp-flow-avatar,
+.wp-platform .wp-sk-post > .wp-avatar,
+.wp-platform .wp-profile-header > .wp-skeleton-block.wp-avatar,
+.wp-platform .wp-sk-notifications .wp-notification-icon {
+  border-radius: 50%;
+  border: 0;
+}
+.wp-platform .wp-sk-social {
+  display: flex;
+  gap: 1.25rem;
+  margin-top: 0.5rem;
+}
+.wp-platform .wp-sk-social > i {
+  width: 1.25rem;
+  height: 1.25rem;
+  border-radius: 50%;
+}
+.wp-platform .wp-sk-composer .wp-sk-field {
+  grid-column: 1 / -1;
+  width: 100%;
+  height: 6.5rem;
+  border-radius: var(--wp-radius-control);
+}
+.wp-platform .wp-sk-select {
+  width: 9rem;
+  height: 2.5rem;
+  border-radius: var(--wp-radius-control);
+}
+.wp-platform .wp-sk-button {
+  width: 9.5rem;
+  height: 2.85rem;
+  border-radius: 999px;
+}
+.wp-platform .wp-sk-control {
+  flex: none;
+  width: 2.75rem;
+  height: 1.6rem;
+  border-radius: 999px;
+}
+.wp-platform .wp-sk-google {
+  height: 3rem;
+  margin-top: 1rem;
+  border-radius: 999px;
+}
+.wp-platform .wp-sk-video {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--wp-radius-surface);
+}
+.wp-platform .wp-sk-production {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  border-radius: var(--wp-radius-surface);
+}
+/* Placeholder heroes are plain surfaces: no artwork, wash or pattern. */
+.wp-platform .wp-sk-hero::before,
+.wp-platform .wp-sk-hero::after {
+  content: none;
+}
+.wp-platform .wp-sk-hero {
+  background: var(--wp-surface);
+}
+/* Known text inside placeholders (tabs, crumbs, labels) reads as text but is
+   inert until the page arrives. */
+.wp-platform :is(.wp-sk-crumb, .wp-sk-placeholder, .wp-sk-browse) {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+.wp-platform :is(.wp-sk-crumb, .wp-sk-placeholder) {
+  color: var(--wp-muted-text);
+}
+.wp-platform .wp-sk-page {
+  pointer-events: none;
+  user-select: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .wp-platform .wp-skeleton-block,
+  .wp-platform :is(.wp-skeleton-subject-strip i, .wp-skeleton-identity i, .wp-skeleton-caption i,
+    .wp-skeleton-summary, .wp-skeleton-exploration, .wp-skeleton-video, .wp-skeleton-flow) {
+    animation: none;
+  }
+  .wp-platform .wp-desktop a:is(.pending, [data-requested])::after,
+  .wp-platform .wp-bottom a:is(.pending, [data-requested])::after {
+    animation: none;
+  }
+  /* The progress line still appears after the delay, without moving. */
+  .wp-platform[aria-busy="true"]::before {
+    animation: wp-route-progress-static 0s linear 0.15s both;
+  }
+  @keyframes wp-route-progress-static {
+    to {
+      transform: scaleX(0.35);
+    }
+  }
+}
+/* Text holding only placeholder lines has no intrinsic width; it takes the
+   width the real text would wrap within. */
+.wp-platform :has(> .wp-sk-line) {
+  display: block;
+  align-self: stretch;
+  width: 100%;
+}
+.wp-platform .wp-sk-card :is(.wp-flow-entry-copy, .wp-library-entry-copy) {
+  flex: 1;
+  min-width: 0;
+}
+.wp-platform .wp-sk-hero .wp-hero-copy {
+  width: min(100%, 44rem);
+}
+/* The filter action sits in line with the selects, not indented below them. */
+.wp-platform .wp-discussions .wp-filters button {
+  padding-inline: 0.5rem;
+}
+.wp-platform .wp-post-heading > :has(> .wp-sk-line) {
+  display: inline-block;
+  width: auto;
+}
+
+/* A switch stays beside its description at every width, as on desktop;
+   only rows with buttons let the control wrap below the text. */
+.wp-platform .wp-setting-row:has(> .wp-setting-switch) {
+  flex-wrap: nowrap;
+}
+.wp-platform .wp-setting-row:has(> .wp-setting-switch) > div {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.wp-platform .wp-setting-row > .wp-setting-switch {
+  flex: none;
 }
