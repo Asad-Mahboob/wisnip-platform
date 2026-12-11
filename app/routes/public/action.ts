@@ -34,6 +34,10 @@ const settingsPatch = z
     appearance: z.enum(["system", "light", "dark"]).optional(),
     audio: settingFlag.optional(),
     subtitleVisibility: settingFlag.optional(),
+    notifyReplies: settingFlag.optional(),
+    notifyReactions: settingFlag.optional(),
+    notifyReleases: settingFlag.optional(),
+    notifyAnnouncements: settingFlag.optional(),
   })
   .refine((patch) => Object.values(patch).some((value) => value !== undefined));
 
@@ -290,6 +294,10 @@ export async function action({ request }: Route.ActionArgs) {
           appearance: form.get("appearance") ?? undefined,
           audio: form.get("audio") ?? undefined,
           subtitleVisibility: form.get("subtitles") ?? undefined,
+          notifyReplies: form.get("notifyReplies") ?? undefined,
+          notifyReactions: form.get("notifyReactions") ?? undefined,
+          notifyReleases: form.get("notifyReleases") ?? undefined,
+          notifyAnnouncements: form.get("notifyAnnouncements") ?? undefined,
         });
         const { error } = await db.rpc("wisnip_update_preferences", {
           p_patch: patch,

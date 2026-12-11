@@ -123,6 +123,12 @@ export function PublicPageSkeleton({ pathname, search }: { pathname: string; sea
         <div className="wp-form wp-skeleton-form">{blocks(9)}</div>
       </section>;
       break;
+    case "notifications":
+      label = "Loading Notifications";
+      body = <section className="wp-wrap wp-personal"><HeadingPlaceholder/>
+        <div className="wp-panel wp-skeleton-copy">{blocks(5)}</div>
+      </section>;
+      break;
     case "sign-in":
       label = "Loading sign in";
       body = <section className="wp-wrap wp-signin"><HeadingPlaceholder/><div className="wp-sign-card wp-skeleton-copy">{blocks(4)}</div></section>;

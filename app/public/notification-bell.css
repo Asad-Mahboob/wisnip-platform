@@ -1,0 +1,61 @@
+/* Notification bell in the header. Kept tiny: the notification centre's own
+   styles load with its chunk (notifications.css). */
+.wp-bell {
+  position: relative;
+  display: inline-flex;
+}
+.wp-account .wp-bell-button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  border-radius: var(--wp-radius-control);
+  color: inherit;
+}
+.wp-account .wp-bell-button:hover,
+.wp-account .wp-bell-button[aria-expanded="true"] {
+  background: var(--wp-elevated);
+  text-decoration: none;
+}
+.wp-bell-badge {
+  position: absolute;
+  top: 0.3rem;
+  inset-inline-end: 0.2rem;
+  min-width: 1.1rem;
+  height: 1.1rem;
+  padding: 0 0.3rem;
+  border-radius: 999px;
+  background: var(--wp-primary);
+  color: var(--wp-on-primary);
+  box-shadow: 0 0 0 2px var(--wp-surface);
+  font-size: 0.68rem;
+  font-weight: 650;
+  line-height: 1.1rem;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.wp-bell-popover {
+  position: absolute;
+  top: calc(100% + 0.6rem);
+  inset-inline-end: -0.25rem;
+  z-index: 20;
+  width: min(25rem, calc(100vw - 2rem));
+  max-height: min(36rem, calc(100dvh - 6rem));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--wp-border);
+  border-radius: var(--wp-radius-surface);
+  background: var(--wp-surface);
+  color: var(--wp-text);
+  box-shadow: 0 18px 48px -18px color-mix(in srgb, var(--wp-text) 35%, transparent);
+}
+.wp-setting-note {
+  margin: 0;
+  padding-block: 0.25rem 0.9rem;
+  color: var(--wp-muted-text);
+  font-size: 0.85rem;
+}

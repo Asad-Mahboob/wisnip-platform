@@ -1,0 +1,278 @@
+/* Notification centre (popover and /notifications page). Uses the platform's
+   Edition-aware tokens only, so light, dark and Edition themes apply as-is. */
+.wp-notifications {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.wp-notifications-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.75rem 0.75rem 0.75rem 1rem;
+  border-bottom: 1px solid var(--wp-border);
+}
+.wp-platform .wp-notifications-header h2 {
+  margin: 0;
+  font-size: 1rem;
+  letter-spacing: -0.01em;
+  outline: none;
+}
+.wp-platform .wp-notifications-summary {
+  color: var(--wp-muted-text);
+  font-size: 0.9rem;
+  font-weight: 550;
+}
+.wp-notifications-tools {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin-inline-start: auto;
+}
+.wp-platform .wp-notifications-action {
+  min-height: 2.25rem;
+  padding: 0.25rem 0.6rem;
+  border-color: transparent;
+  background: transparent;
+  color: var(--wp-accent-text);
+  font-size: 0.85rem;
+  font-weight: 550;
+}
+.wp-platform .wp-notifications-action:not(:disabled):hover {
+  background: var(--wp-elevated);
+}
+.wp-platform .wp-notifications-action:disabled {
+  color: var(--wp-muted-text);
+}
+.wp-notifications-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: var(--wp-radius-control);
+  color: var(--wp-muted-text);
+}
+.wp-notifications-icon:hover {
+  background: var(--wp-elevated);
+  color: var(--wp-text);
+}
+.wp-notifications-body {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.wp-notifications-alert {
+  margin: 0;
+  padding: 0.5rem 1rem;
+  border-bottom: 1px solid var(--wp-border);
+  color: color-mix(in srgb, #dc2626 70%, var(--wp-text));
+  font-size: 0.85rem;
+}
+.wp-notification-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.wp-notification {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+}
+.wp-notification + .wp-notification {
+  border-top: 1px solid var(--wp-border);
+}
+.wp-notification-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: 0.75rem;
+  padding: 0.85rem 0 0.85rem 1rem;
+  color: inherit;
+}
+a.wp-notification-main:hover {
+  text-decoration: none;
+}
+.wp-notification:has(a.wp-notification-main:hover) {
+  background: color-mix(in srgb, var(--wp-elevated) 60%, transparent);
+}
+.wp-notification-unread {
+  background: color-mix(in srgb, var(--wp-primary) 6%, transparent);
+}
+.wp-notification-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 50%;
+  border: 1px solid var(--wp-border);
+  background: var(--wp-page);
+  color: var(--wp-muted-text);
+}
+.wp-notification-unread .wp-notification-icon {
+  color: var(--wp-accent-text);
+  border-color: color-mix(in srgb, var(--wp-primary) 35%, var(--wp-border));
+}
+.wp-notification-copy {
+  min-width: 0;
+  display: grid;
+  gap: 0.15rem;
+  font-size: 0.9rem;
+  line-height: 1.4;
+}
+.wp-notification-kicker {
+  color: var(--wp-accent-text);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.wp-notification-message strong {
+  font-weight: 620;
+}
+.wp-notification:not(.wp-notification-unread) .wp-notification-message {
+  color: color-mix(in srgb, var(--wp-text) 82%, var(--wp-muted));
+}
+.wp-notification-excerpt {
+  color: var(--wp-muted-text);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+.wp-notification-meta {
+  color: var(--wp-muted-text);
+  font-size: 0.8rem;
+}
+.wp-platform .wp-notification-read {
+  flex: none;
+  align-self: center;
+  position: relative;
+  width: 2.75rem;
+  min-height: 2.75rem;
+  margin-inline-end: 0.25rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--wp-radius-control);
+  background: transparent;
+  color: var(--wp-accent-text);
+}
+.wp-notification-read svg {
+  display: none;
+}
+.wp-notification-dot {
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  background: var(--wp-primary);
+}
+.wp-platform .wp-notification-read:hover,
+.wp-platform .wp-notification-read:focus-visible {
+  background: var(--wp-elevated);
+}
+.wp-notification-read:hover .wp-notification-dot,
+.wp-notification-read:focus-visible .wp-notification-dot {
+  display: none;
+}
+.wp-notification-read:hover svg,
+.wp-notification-read:focus-visible svg {
+  display: block;
+}
+.wp-notification-read-spacer {
+  flex: none;
+  width: 3rem;
+}
+.wp-notifications-state {
+  display: grid;
+  justify-items: center;
+  gap: 0.75rem;
+  padding: 2.5rem 1.5rem;
+  text-align: center;
+  color: var(--wp-muted-text);
+  font-size: 0.9rem;
+}
+.wp-notifications-state p {
+  margin: 0;
+  max-width: 22rem;
+}
+.wp-notifications-state strong {
+  display: block;
+  color: var(--wp-text);
+  font-weight: 600;
+}
+.wp-notifications-empty-icon {
+  display: grid;
+  place-items: center;
+  width: 3rem;
+  height: 3rem;
+  border-radius: 50%;
+  background: var(--wp-elevated);
+  color: var(--wp-muted-text);
+}
+.wp-notifications-more {
+  display: flex;
+  justify-content: center;
+  padding: 0.75rem 1rem 1rem;
+  border-top: 1px solid var(--wp-border);
+}
+.wp-notification-skeleton > div {
+  display: flex;
+  gap: 0.75rem;
+  padding: 0.85rem 1rem;
+}
+.wp-notification-skeleton > div + div {
+  border-top: 1px solid var(--wp-border);
+}
+.wp-notification-skeleton i {
+  display: block;
+  border-radius: var(--wp-radius-control);
+  background: var(--wp-elevated);
+}
+.wp-notification-skeleton > div > i {
+  flex: none;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 50%;
+}
+.wp-notification-skeleton span {
+  flex: 1;
+  display: grid;
+  gap: 0.45rem;
+  align-content: center;
+}
+.wp-notification-skeleton span i {
+  height: 0.8rem;
+  width: 85%;
+}
+.wp-notification-skeleton span i + i {
+  width: 55%;
+}
+
+/* Full page */
+.wp-notifications-page {
+  max-width: 44rem;
+}
+.wp-notifications-page .wp-notifications {
+  border: 1px solid var(--wp-border);
+  border-radius: var(--wp-radius-surface);
+  background: var(--wp-surface);
+  overflow: hidden;
+}
+@media (max-width: 759px) {
+  .wp-notifications-page .wp-notifications {
+    margin-inline: -0.25rem;
+  }
+  .wp-notifications-page .wp-notifications-header {
+    padding-inline-start: 0.75rem;
+  }
+  .wp-notification-main {
+    padding-inline-start: 0.75rem;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wp-notification-skeleton i {
+    animation: none;
+  }
+}

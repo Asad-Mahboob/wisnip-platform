@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { data, Form, Link, useFetcher } from "react-router";
 import { ArrowLeft, ExternalLink, LogOut, Monitor, Moon, Sun } from "lucide-react";
 import { privatePage, publicSession } from "../../public/data.server";
@@ -6,12 +7,20 @@ import { usePlatform, useSignOut } from "./layout";
 import { privateSeo, seoMeta } from "../../public/seo";
 import type { Route } from "./+types/settings";
 import { PublicErrorPage } from "../../public/error-page";
+import { notificationStore } from "../../public/notifications";
 
 export async function loader({ request, context }: Route.LoaderArgs) {
   const session = await publicSession(request, context);
   if (!session?.user) return privatePage(request);
   return data({ email: session.user.email ?? "" }, { headers: session.headers });
 }
+
+const notificationCategories = [
+  ["notifyReplies", "Replies", "When someone replies to your Snip or response."],
+  ["notifyReactions", "Likes", "When someone likes your Snip or response. Several likes are grouped together."],
+  ["notifyReleases", "New Journeys and releases", "When a new Journey or major content release arrives."],
+  ["notifyAnnouncements", "Wisnip announcements", "Important news and updates from the Wisnip team."],
+] as const;
 
 const themes = [
   ["light", "Light", Sun], ["dark", "Dark", Moon], ["system", "System", Monitor],
@@ -25,7 +34,20 @@ export default function Settings({ loaderData }: Route.ComponentProps) {
   const audio = save.formData?.has("audio") ? save.formData.get("audio") === "on" : preferences?.audio !== false;
   const subtitles = save.formData?.has("subtitles") ? save.formData.get("subtitles") === "on"
     : preferences?.subtitleVisibility ?? (preferences?.subtitles !== undefined && preferences.subtitles !== "off");
+  const notify = (key: (typeof notificationCategories)[number][0]) =>
+    save.formData?.has(key) ? save.formData.get(key) === "on" : preferences?.[key] !== false;
+  const saved = save.state === "idle" && save.data?.ok;
+  // Category changes alter what counts as unread.
+  useEffect(() => {
+    if (saved) void notificationStore.refresh();
+  }, [saved, save.data]);
+  const [section, setSection] = useState<"playback" | "notifications">("playback");
+  const feedback = <div className="wp-save-feedback">
+    <span role="status">{pending ? "Saving preferences…" : save.data?.ok ? "Preferences saved." : ""}</span>
+    {save.data?.error && !pending && <span role="alert">{save.data.error}</span>}
+  </div>;
   function change(field: string, value: string) {
+    setSection(field.startsWith("notify") ? "notifications" : "playback");
     save.submit({ intent: "preference", [field]: value }, { method: "post", action: "/public-action" });
   }
 
@@ -71,10 +93,18 @@ export default function Settings({ loaderData }: Route.ComponentProps) {
           aria-labelledby="subtitles-label" aria-describedby="subtitles-description" disabled={pending}
           onClick={() => change("subtitles", subtitles ? "off" : "on")}/>
       </div>
-      <div className="wp-save-feedback">
-        <span role="status">{pending ? "Saving preferences…" : save.data?.ok ? "Preferences saved." : ""}</span>
-        {save.data?.error && !pending && <span role="alert">{save.data.error}</span>}
-      </div>
+      {section === "playback" && feedback}
+    </section>
+    <section className="wp-settings-section" aria-labelledby="notifications-heading" id="notifications">
+      <h2 id="notifications-heading">Notifications</h2>
+      {notificationCategories.map(([key, title, description]) => <div className="wp-setting-row" key={key}>
+        <div><h3 id={key + "-label"}>{title}</h3><p id={key + "-description"}>{description}</p></div>
+        <button type="button" role="switch" className="wp-setting-switch" aria-checked={notify(key)}
+          aria-labelledby={key + "-label"} aria-describedby={key + "-description"} disabled={pending}
+          onClick={() => change(key, notify(key) ? "off" : "on")}/>
+      </div>)}
+      <p className="wp-setting-note">Notifications appear in Wisnip only. We don’t send email or push notifications.</p>
+      {section === "notifications" && feedback}
     </section>
     <section className="wp-settings-section" aria-labelledby="privacy-heading">
       <h2 id="privacy-heading">Privacy</h2>
