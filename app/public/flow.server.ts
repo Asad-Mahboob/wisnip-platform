@@ -3,7 +3,7 @@ import { data } from "react-router";
 import { catalogue, filters, forClient, interactions, publicRequest, uuid } from "./data.server";
 import { parsePublication, type Publication } from "../catalogue/published.server";
 import type { Production } from "../production";
-import { readAuthorizedProduction, readAuthorizedText } from "./production.server";
+import { readAuthorizedProductionDetails, readAuthorizedText } from "./production.server";
 import { breadcrumbs, learningResource, siteOrigin, summarize } from "./seo.server";
 import { catalogueIndex, resolveSlug } from "./catalogue-index.server";
 import { artwork } from "./links";
@@ -19,16 +19,18 @@ export type FlowAbout = {
 
 const flowDescription = "Explore ideas and how they work through short visual explanations, narration and interactive models on Wisnip.";
 
-async function aboutFlow(db: Parameters<typeof catalogue>[0], flow: Publication) {
+async function aboutFlow(db: Parameters<typeof catalogue>[0], flow: Publication,
+  summary: Promise<Awaited<ReturnType<typeof readAuthorizedProductionDetails>> | null> | null) {
   if (!("summary" in flow.metadata)) return null;
-  const { summary, exploration } = flow.metadata;
-  const [narration, explore, production, index] = await Promise.all([
-    summary?.revisionId ? readAuthorizedText(db, flow.id, summary.revisionId, flow).catch(() => null) : null,
-    exploration?.revisionId ? readAuthorizedText(db, flow.id, exploration.revisionId, flow).catch(() => null) : null,
-    summary?.revisionId ? readAuthorizedProduction(db, flow.id, summary.revisionId, flow).catch(() => null) : null,
+  const { exploration } = flow.metadata;
+  const [details, explore, index] = await Promise.all([
+    summary,
+    exploration?.revisionId === flow.metadata.summary?.revisionId ? summary?.then(value => value?.text) :
+      exploration?.revisionId ? readAuthorizedText(db, flow.id, exploration.revisionId, flow).catch(() => null) : null,
     catalogueIndex(db).catch(() => null),
   ]);
-  const ids = production?.properties.libraryEntryIds;
+  const narration = details?.text;
+  const ids = details?.production.properties.libraryEntryIds;
   const concepts = Array.isArray(ids) ? ids.flatMap(id => {
     const entry = typeof id === "string" ? index?.byId.get(id) : undefined;
     return entry?.kind === "library" ? [{ slug: entry.slug, title: entry.title }] : [];
@@ -103,20 +105,21 @@ export async function loadFlow(request: Request, prepareOpening = false, context
     const cursor = last ? discoveryCursor.parse({ cutoff: last.cutoff, key: last.rank_key }) : null;
     const entries = [...pinned, ...rows.slice(0, pageSize).map(row => parsePublication(row.snapshot))];
     const first = entries[0];
-    const summary = first && "summary" in first.metadata ? first.metadata.summary : null;
+    const revision = first && "summary" in first.metadata ? first.metadata.summary?.revisionId : null;
+    const summary = prepareOpening && revision
+      ? readAuthorizedProductionDetails(supabase, first.id, revision, first).catch(() => null)
+      : null;
     let opening: OpeningFlow | null = null;
-    if (prepareOpening && summary?.revisionId) {
-      const revision = summary.revisionId;
+    if (summary && revision) {
       opening = { entry: first.id, revision,
-        snapshot: readAuthorizedProduction(supabase, first.id, revision, first)
-          .then(snapshot => Buffer.byteLength(JSON.stringify(snapshot)) <= 512 * 1024 ? snapshot : null)
-          .catch(() => null),
+        snapshot: summary.then(details => details && Buffer.byteLength(JSON.stringify(details.production)) <= 512 * 1024
+          ? details.production : null),
       };
     }
     const pinnedFlow = prepareOpening && firstId && first?.id === firstId ? first : null;
     const [reactions, described] = await Promise.all([
       user ? interactions(supabase, entries.map(entry => entry.id)) : [],
-      pinnedFlow ? aboutFlow(supabase, pinnedFlow) : null,
+      pinnedFlow ? aboutFlow(supabase, pinnedFlow, summary) : null,
     ]);
     const time = Number(url.searchParams.get("t"));
     const start = firstId === first?.id && time > 0 && time <= 86400 ? time : 0;

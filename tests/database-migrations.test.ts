@@ -14,11 +14,12 @@ const users = {
 };
 let db: PGlite;
 
-async function as<T>(user: keyof typeof users | null, run: (q: PGlite["query"]) => Promise<T>): Promise<T> {
+async function as<T>(user: keyof typeof users | null, run: (q: PGlite["query"]) => Promise<T>, claims: object = {}): Promise<T> {
   await db.exec("begin");
   try {
     if (user) {
       await db.query("select set_config('request.jwt.claim.sub', $1, true)", [users[user]]);
+      await db.query("select set_config('request.jwt.claims', $1, true)", [JSON.stringify(claims)]);
       await db.exec("set local role authenticated");
     }
     const result = await run(db.query.bind(db) as PGlite["query"]);
@@ -47,6 +48,24 @@ beforeAll(async () => {
   await db.query("insert into public.admin_roles(user_id, role) values ($1, 'super_admin')", [users.admin]);
   await db.query("insert into public.wisnip_team_roles(user_id, role, granted_by) values ($1, 'creator', $2)", [users.creator, users.admin]);
 }, 60_000);
+
+describe("consolidated member policies", () => {
+  it("preserves profile, post, reaction and follow writes for eligible owners only", async () => {
+    const member = "outsider";
+    const own = users[member];
+    const target = users.second;
+    const guest = { is_anonymous: true };
+    const post = await one<{ id: string }>(member, "insert into public.wisnip_posts(body) values ('Fixture post') returning id");
+    await expect(as(member, q => q("insert into public.wisnip_posts(body) values ('Guest post')"), guest)).rejects.toThrow(/row-level security/);
+    await expect(as(member, q => q("insert into public.wisnip_profiles(user_id) values ($1)", [target]))).rejects.toThrow(/row-level security/);
+    await expect(as(member, q => q("insert into public.wisnip_profiles(user_id) values ($1)", [own]), guest)).rejects.toThrow(/row-level security/);
+    await as(member, q => q("insert into public.wisnip_profiles(user_id) values ($1)", [own]));
+    await expect(as(member, q => q("insert into public.wisnip_reactions(target,action) values ($1,'like')", [post.id]), guest)).rejects.toThrow(/row-level security/);
+    await as(member, q => q("insert into public.wisnip_reactions(target,action) values ($1,'like')", [post.id]));
+    await expect(as(member, q => q("insert into public.wisnip_follows(author_id) values ($1)", [target]), guest)).rejects.toThrow(/row-level security/);
+    await as(member, q => q("insert into public.wisnip_follows(author_id) values ($1)", [target]));
+  });
+});
 
 describe("AI access is exclusive to super administrators", () => {
   it("grants AI capabilities only to super administrators, even with explicit grants", async () => {

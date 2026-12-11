@@ -40,7 +40,14 @@ export function filters(url: URL) {
     subject: filterId("subject"), topic: filterId("topic") };
 }
 
-type PublicRequest = ReturnType<typeof serverSupabase> & { viewer: Promise<User | null> };
+export async function activeEdition(db: PublicDb) {
+  return (await catalogue(db, ["edition"], { limit: 1 }))[0] ?? null;
+}
+
+type PublicRequest = ReturnType<typeof serverSupabase> & {
+  viewer: Promise<User | null>;
+  readEdition: () => ReturnType<typeof activeEdition>;
+};
 const requests = new WeakMap<object, PublicRequest>();
 
 export function publicRequest(request: Request, context?: object) {
@@ -53,7 +60,8 @@ export function publicRequest(request: Request, context?: object) {
   const viewer = session.hasSessionCookie
     ? session.supabase.auth.getUser().then(({ data: { user } }) => user?.is_anonymous ? null : user)
     : Promise.resolve(null);
-  const result = { ...session, viewer };
+  let edition: ReturnType<typeof activeEdition> | undefined;
+  const result = { ...session, viewer, readEdition: () => edition ??= activeEdition(session.supabase) };
   requests.set(key, result);
   return result;
 }

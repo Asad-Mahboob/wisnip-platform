@@ -9,7 +9,7 @@ const productions = new Map<string, CachedProduction>();
 const productionBudget = 12 * 1024 * 1024;
 let productionBytes = 0;
 
-async function readAuthorized(db: PublicDb, entry: string, revision: string, currentFlow?: Publication): Promise<CachedProduction> {
+export async function readAuthorizedProductionDetails(db: PublicDb, entry: string, revision: string, currentFlow?: Publication): Promise<CachedProduction> {
   const cached = productions.get(revision);
   if (cached) {
     const publication = currentFlow?.id === entry && currentFlow.kind === "flow" ? currentFlow :
@@ -48,10 +48,10 @@ async function readAuthorized(db: PublicDb, entry: string, revision: string, cur
 }
 
 export async function readAuthorizedProduction(db: PublicDb, entry: string, revision: string, currentFlow?: Publication) {
-  return (await readAuthorized(db, entry, revision, currentFlow)).production;
+  return (await readAuthorizedProductionDetails(db, entry, revision, currentFlow)).production;
 }
 
 /** Accessible text equivalent (narration transcript and authored prose) of a published revision. */
 export async function readAuthorizedText(db: PublicDb, entry: string, revision: string, currentFlow?: Publication) {
-  return (await readAuthorized(db, entry, revision, currentFlow)).text;
+  return (await readAuthorizedProductionDetails(db, entry, revision, currentFlow)).text;
 }

@@ -43,7 +43,6 @@ import {
 } from "react";
 import type { Route } from "./+types/layout";
 import { publicRequest } from "../../public/data.server";
-import { activeEdition } from "../../public/library-theme.server";
 import { platformStatus } from "../../public/maintenance.server";
 import { editionStyle } from "../../public/theme";
 import type { Publication } from "../../catalogue/published.server";
@@ -101,7 +100,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
   const [edition, viewer, status] = await Promise.all([
     preview
       ? editionPreview(request, preview)
-      : activeEdition(session.supabase),
+      : session.readEdition(),
     session.viewer.then(async (user) => ({
       user,
       profile: user

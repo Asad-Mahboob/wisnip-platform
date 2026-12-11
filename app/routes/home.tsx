@@ -65,7 +65,8 @@ export async function loader({ request, context }: Route.LoaderArgs) {
   );
   void flows.catch(() => {});
   void library.catch(() => {});
-  const [journeys, history, editions] = await Promise.all([
+  const draft = new URL(request.url).searchParams.get("editionPreview");
+  const [journeys, history, editionRecord] = await Promise.all([
     catalogue(supabase, ["journey"], { limit: 5 }),
     user
       ? supabase
@@ -76,12 +77,9 @@ export async function loader({ request, context }: Route.LoaderArgs) {
           .order("updated_at", { ascending: false })
           .limit(8)
       : null,
-    catalogue(supabase, ["edition"], { limit: 1 }),
+    draft ? editionPreview(request, draft) : session.readEdition(),
   ]);
-  const draft = new URL(request.url).searchParams.get("editionPreview");
-  const edition = draft
-    ? (await editionPreview(request, draft)).metadata
-    : editions[0]?.metadata;
+  const edition = editionRecord?.metadata;
   const watchingIds = [...new Set((history?.data ?? []).map((row) => row.entry_id))];
   const [watching, featured] = await Promise.all([
     // One batched read instead of one catalogue call per history row.
