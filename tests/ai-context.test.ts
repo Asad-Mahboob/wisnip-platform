@@ -2,7 +2,7 @@
 // compaction preserving the tool-call protocol, transcript comparison, the media circuit breaker and
 // the honesty of perception when media fails.
 import { describe, expect, it } from "vitest";
-import { compactArguments, compactToolResults } from "../app/ai/graphs/assistant.server";
+import { compactArguments, compactToolResults, materializeImages } from "../app/ai/graphs/assistant.server";
 import { ModelGateway, MediaUnavailable, isMediaFailure, mediumOf } from "../app/ai/gateway";
 import { classifyTurn } from "../app/ai/intent";
 import { ModelHealth } from "../app/ai/models/router";
@@ -226,5 +226,17 @@ describe("live benchmark follow-ups", () => {
     }
     const calls = compactToolResults(messages, 6).flatMap((m) => m.role === "assistant" ? m.toolCalls ?? [] : []);
     expect(calls.map((c) => c.arguments.length < 600)).toEqual([true, false, false]);
+  });
+});
+
+describe("images are shown for one step", () => {
+  it("attaches images until the model has answered them, then returns to text (main model)", async () => {
+    const ctx = { store: { getArtifact: async () => null }, jobId: "j" } as never;
+    const withImage: ChatMessage[] = [{ role: "user", content: "render it" },
+      { role: "user", content: [{ type: "text", text: "Rendered images" }, { type: "image", url: "data:image/png;base64,AAAA" }] }];
+    expect((await materializeImages(withImage, ctx)).images).toBe(1);
+    const answered = await materializeImages([...withImage, { role: "assistant", content: "The title is clipped on the left." }], ctx);
+    expect(answered.images).toBe(0);
+    expect(JSON.stringify(answered.messages)).toMatch(/shown to you in an earlier step/);
   });
 });

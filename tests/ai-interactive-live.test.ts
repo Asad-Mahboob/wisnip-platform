@@ -28,7 +28,8 @@ import { historyMessages, previousAuthority } from "../app/routes/admin/ai-api";
 if (existsSync(".env")) process.loadEnvFile(".env");
 const live = process.env.WISNIP_LIVE_AI === "1" && process.env.WISNIP_LIVE_INTERACTIVE === "1" && !!process.env.NVIDIA_API_KEY
   && !!process.env.WISNIP_EXPORT_CHROMIUM && !!process.env.WISNIP_EXPORT_FFMPEG;
-const OUT = "build/ai-live/interactive";
+const LARGE = process.env.WISNIP_LIVE_SCENARIO === "large";
+const OUT = LARGE ? "build/ai-live/interactive-large" : "build/ai-live/interactive";
 
 const full = { chat: true, tools: true, json: true, stream: true };
 const seed = (model: string, extra: { vision?: boolean; audio?: boolean }, roles: ModelRole[], priority: number): ModelDescriptor => ({
@@ -49,6 +50,15 @@ const TURNS: Turn[] = [
   { text: "Don't change anything yet — just test it as a viewer would. Run it, use the continuous interaction while it plays, reach the checkpoint and try to continue too early, then satisfy the checkpoint and follow each outcome, seek back and forward, and confirm it returns smoothly to playback. Look at the frames, check the audio and the narration, and tell me honestly what the weakest point is; note your findings in the workspace.", expect: { change: false } },
   { text: "Fix the weakest point you found, then re-execute the same tests to verify it. Resolve the finding only if the re-execution shows it is fixed.", expect: { change: true } },
   { text: "Run an independent review of the production.", expect: { change: false } },
+];
+
+// Larger production: about two minutes, two checkpoints, a real branch into sibling scenes, interaction ambience.
+const LARGE_TURNS: Turn[] = [
+  { text: "Let's design a larger Interactive Timeline, about two minutes, on why the daytime sky is blue but sunsets are red: Rayleigh scattering, path length through the atmosphere, and why clouds are white (Mie scattering). What should the learner do with their own hands that makes this click? Propose scenes, a continuous interaction while it plays, two checkpoints where the film waits, a real branch into different scenes depending on what the learner predicts, and the state that follows them to the end.", expect: { change: false } },
+  { text: "I approve the design. Build it: create the production (16:9, 30 fps), write every scene with cinematic animation, author the Interactive Timeline (continuous interaction, both checkpoints, the branch into different scenes, ambience while waiting if it helps, state carried to the ending), add narration and synchronised subtitles, prepare the real narration and pace everything to the measured durations.", expect: { change: true } },
+  { text: "Don't change anything yet — test it as a viewer would. Use the continuous interaction through its own controls while it plays, reach each checkpoint and try to continue too early, then satisfy it, follow both branches, seek back and forward, and check the return to playback. Look at the frames, check the audio and narration, and tell me honestly what the weakest point is; note your findings in the workspace.", expect: { change: false } },
+  { text: "Fix the weakest points you found, then re-execute the same tests to verify. Resolve a finding only when the re-execution shows it is fixed.", expect: { change: true } },
+  { text: "Run an independent review of the production, including the interaction.", expect: { change: false } },
 ];
 
 type Row = Record<string, unknown>;
@@ -145,11 +155,11 @@ it.runIf(live)("live Interactive Timeline benchmark", async () => {
     limits: async () => ({ maxModelCallsPerJob: 70, maxToolCallsPerJob: 55, maxRenderIterations: 4, maxJobMinutes: 50, maxConcurrentJobs: 1, maxOutputTokens: 16_000 }),
   });
 
-  const conversation = await store.createConversation({ title: "Benchmark: falling together", mode: "unified" });
-  const transcript: string[] = [`# Interactive Timeline benchmark — falling together\n\nMain model: ${MAIN}. Vision: Super VL, Nano Omni. Audio perception: Nano Omni. Narration: Kokoro (server).\n`];
+  const conversation = await store.createConversation({ title: LARGE ? "Benchmark: colours of the sky" : "Benchmark: falling together", mode: "unified" });
+  const transcript: string[] = [`# Interactive Timeline benchmark — ${LARGE ? "colours of the sky (larger)" : "falling together"}\n\nMain model: ${MAIN}. Vision: Super VL, Nano Omni. Audio perception: Nano Omni. Narration: Kokoro (server).\n`];
   const turns: Row[] = [];
   const selected = (process.env.WISNIP_LIVE_TURNS ?? "").split(",").filter(Boolean).map(Number);
-  for (const [index, turn] of TURNS.entries()) {
+  for (const [index, turn] of (LARGE ? LARGE_TURNS : TURNS).entries()) {
     if (selected.length && !selected.includes(index + 1)) continue;
     const t0 = Date.now();
     const calls0 = usage.length;

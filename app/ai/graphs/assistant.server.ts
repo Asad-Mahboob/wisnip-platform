@@ -161,8 +161,13 @@ const IMAGE_REF = /^artifact:visual\/(.+)#(\d+)$/;
 
 /** Keeps images only in the most recent image message; earlier ones become text placeholders. */
 export async function materializeImages(messages: ChatMessage[], ctx: ToolContext): Promise<{ messages: ChatMessage[]; images: number }> {
-  const lastImageIndex = messages.map((m, i) => m.role === "user" && Array.isArray(m.content) && m.content.some((p) => p.type === "image") ? i : -1)
+  let lastImageIndex = messages.map((m, i) => m.role === "user" && Array.isArray(m.content) && m.content.some((p) => p.type === "image") ? i : -1)
     .reduce((a, b) => Math.max(a, b), -1);
+  // Observed live: once a render put images in the turn, every later step needed a vision model, so half the
+  // turn's reasoning ran on the weaker vision model with ~46k-token prompts. Images are shown for one step:
+  // after the model has answered them, later steps return to the main model.
+  const answered = lastImageIndex >= 0 && messages.slice(lastImageIndex + 1).some((m) => m.role === "assistant");
+  if (answered) lastImageIndex = -1;
   let count = 0;
   const cache = new Map<string, ToolImage[] | null>();
   const result: ChatMessage[] = [];
@@ -172,7 +177,7 @@ export async function materializeImages(messages: ChatMessage[], ctx: ToolContex
     for (const part of message.content) {
       if (part.type !== "image") { parts.push(part); continue; }
       const match = IMAGE_REF.exec(part.url);
-      if (index !== lastImageIndex) { parts.push({ type: "text", text: "[image shown earlier, omitted]" }); continue; }
+      if (index !== lastImageIndex) { parts.push({ type: "text", text: "[image shown to you in an earlier step, omitted: rely on what you observed then, or render again]" }); continue; }
       if (!match) { parts.push(part); count++; continue; }
       if (!cache.has(match[1])) cache.set(match[1], (await ctx.store.getArtifact<{ images: ToolImage[] }>(ctx.jobId, "visual", match[1]))?.images ?? null);
       const image = cache.get(match[1])?.[Number(match[2])];
@@ -533,7 +538,8 @@ export function buildAssistantGraph(deps: AssistantDeps, checkpointer: BaseCheck
 
   function flushImages(images: AssistantState["images"]): { messages: ChatMessage[]; images: AssistantState["images"] } {
     if (!images.length) return { messages: [], images: [] };
-    const parts: ContentPart[] = [{ type: "text", text: "Rendered images returned by the tools above, for your visual inspection (labels precede each image):" }];
+    const parts: ContentPart[] = [{ type: "text", text: "Rendered images returned by the tools above, for your visual inspection (labels precede each image). They are shown for this step only: " +
+      "begin your reply by noting concisely what you actually see in them that matters (composition, legibility, errors), then continue." }];
     for (const group of images) group.labels.forEach((label, index) => parts.push({ type: "text", text: `${group.tool} — ${label}` },
       { type: "image", url: `artifact:visual/${group.ref}#${index}` }));
     return { messages: [{ role: "user", content: parts }], images: [] };
