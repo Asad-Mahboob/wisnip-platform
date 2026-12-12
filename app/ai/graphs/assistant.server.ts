@@ -316,17 +316,23 @@ export function buildAssistantGraph(deps: AssistantDeps, checkpointer: BaseCheck
     if (state.steps >= maxSteps) {
       // Observed live: a turn that fixed and verified its finding ended with only "I stopped…". Report the work instead.
       let final = "I stopped after reaching the step limit for this request. The work so far is saved; ask me to continue if needed.";
+      // Deterministic record of this turn's tool results, used for the summary and as its fallback.
+      const results = state.messages.filter((m): m is Extract<ChatMessage, { role: "tool" }> => m.role === "tool").slice(-24).map((m) => {
+        let line = m.content;
+        try { const parsed = JSON.parse(m.content) as { ok?: boolean; summary?: string }; line = `${parsed.ok ? "ok" : "FAILED"}: ${String(parsed.summary ?? "").split("\n")[0]}`; } catch { /* raw */ }
+        return `- ${m.name} ${line.slice(0, 220)}`;
+      });
+      final = "I reached the step limit for this request. What ran in this turn:\n" + results.join("\n") + "\n\nThe work so far is saved; ask me to continue.";
       try {
         const summary = await gateway.complete({ purpose: "assistant-summary", requirements: { role: "writing" }, preferred: deps.preferredModel, stream: false,
           maxTokens: 3000, signal: ctx.signal, tools: [],
-          messages: [{ role: "system", content: "You are Wisnip AI. You reached the step limit for this request and can call no more tools. Write the reply to the human: " +
-            "what you did, what you verified and how (cite the tool results: executions, renders, measurements), what is still open or unverified, and the next step. " +
-            "Only claim what the tool results show; say plainly if something failed. Be concise." },
-            ...compactToolResults(state.messages, 4).map((m) => m.role === "tool" ? { ...m, role: "user" as const, content: `[result of ${m.name}] ${m.content.slice(0, 1500)}` }
-              : m.role === "assistant" ? { role: "assistant" as const, content: m.content + (m.toolCalls?.length ? `\n[called ${m.toolCalls.map((c) => c.name).join(", ")}]` : "") } : m)
-              .map((m) => typeof m.content === "string" ? m : { ...m, content: (m.content as ContentPart[]).map((p) => p.type === "text" ? p.text : "").join(" ") }) as ChatMessage[]],
+          messages: [{ role: "system", content: "You are Wisnip AI. You reached the step limit for this request and can call no more tools. Write the reply to the human in prose: " +
+            "what you did, what you verified and how, what is still open or unverified, and the next step. Only claim what the tool results show; say plainly what failed. Be concise." },
+            { role: "user", content: "The human's request: " + lastHumanText(state.messages).slice(0, 2000) + "\n\nTool results in this turn (oldest first):\n" + results.join("\n") }],
         });
-        if (summary.content.trim()) final = summary.content.trim() + "\n\n_(Stopped at the step limit for this request; ask me to continue.)_";
+        const text = summary.content.trim();
+        // Observed live: a summary that only echoed a tool-call marker. Use it only when it is a real reply.
+        if (text.length > 80 && !/^\[?called /i.test(text)) final = text + "\n\n_(Stopped at the step limit for this request; ask me to continue.)_";
       } catch { /* keep the plain notice */ }
       return { messages: [{ role: "assistant", content: final }], final, pending: [] };
     }

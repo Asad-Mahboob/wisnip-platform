@@ -47,7 +47,7 @@ Author it with `set_interaction`, which validates it and reports reachability. T
   sibling scenes, each with a route on the state an outcome set.
 - **sounds:** interaction-only effects and ambience. They reference audio clips with `properties.interactionOnly: true`; these clips are excluded from
   the timeline mix and can play while a checkpoint waits.
-- **Conditions:** `{key, op: eq|ne|gt|gte|lt|lte, value}`, `{key, in:[...]}`, `{all:[...]}`, `{any:[...]}`, `{not: c}`, `{completed: id}`,
+- **Conditions:** `{key, op: eq|ne|gt|gte|lt|lte, value}`, `{key, op: "in", value: [...]}`, `{all:[...]}`, `{any:[...]}`, `{not: c}`, `{completed: id}`,
   `{checkpoint: id, outcome: id}`.
 
 Pattern for a branch: checkpoint outcomes `set` a choice variable. Two sibling scenes follow, each with a `route` on that variable, then a shared scene.
@@ -61,7 +61,7 @@ export default function Experiment({ frame, fps, width, height }) {
   const g = Number(ix.state.g ?? 9.8);  // shared state (read everywhere, in every scene)
   // ix.checkpoint: the waiting checkpoint {id, label, prompt, ready} or null; ix.region: the active region or null
   // ix.canSet("g"): whether a viewer write is allowed now (a region listing g, or a waiting checkpoint)
-  // ix.set({ g: 20 }) and ix.submit(values?) return promises of { ok, error? }; ix.playSound(id) plays an interaction sound
+  // ix.set({ g: 20 }) and ix.submit() / ix.submit({ values: {...} }) (never positional strings) return promises of { ok, error? }; ix.playSound(id) plays an interaction sound
   ...
 }
 ```
@@ -81,7 +81,7 @@ export default function Experiment({ frame, fps, width, height }) {
 - Narration must **end before** a checkpoint frame. Clips that span a checkpoint are cut, and `set_interaction` warns about it. Put the
   checkpoint's spoken prompt just before the checkpoint, and resume narration in the first clip after it.
 - Pace with **measured** narration (`prepare_narration` returns real durations), never estimates. Subtitles follow the measured speech.
-- Ambience or effects while waiting: use an interaction-only clip plus `interaction.sounds` (`ambience: true` with the checkpoint). Keep it
+- Ambience or effects while waiting: use an interaction-only clip plus `interaction.sounds` (each sound is `{id, audioElementId}`; set the checkpoint's `ambience` to the sound id). Keep it
   quiet (≥ 10 dB under narration level) and never use it as a substitute for narration.
 
 ## Behaviour you can rely on (and must test)

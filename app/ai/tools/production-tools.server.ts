@@ -67,6 +67,11 @@ function interactionCodeIssues(production: Production): string[] {
   const modules = production.scenes.flatMap((scene) => [scene.code?.source ?? "", ...scene.visuals.flatMap(function all(v): string[] { return [v.code?.source ?? "", ...v.children.flatMap(all)]; })]);
   for (const source of modules) {
     if (!/@wisnip\/interaction/.test(source)) continue;
+    // Observed live: ix.set("key", value) and ix.submit("checkpoint-id") silently do nothing, leaving a checkpoint unsatisfiable.
+    const handles = [...source.matchAll(/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:useInteraction|getInteraction)\(/g)].map((m) => m[1]);
+    for (const handle of handles)
+      for (const [call] of source.matchAll(new RegExp(`(?<![\\w$.])${handle.replace(/\$/g, "\\$")}\\.(?:set|submit)\\(\\s*["'\`][^)]{0,60}\\)`, "g")))
+        problems.add(`Interaction: ${call.slice(0, 70)} uses the wrong signature. Use ix.set({ key: value }) and ix.submit() or ix.submit({ values: { key: value } }).`);
     for (const [, body] of source.matchAll(/\.(?:set|submit)\(\s*\{([^}]*)\}/g))
       for (const [, key] of body.matchAll(/(?:^|,)\s*["']?([A-Za-z_][\w-]*)["']?\s*:/g)) {
         if (!declared.has(key)) problems.add(`Interaction: code writes "${key}", which is not a declared variable (declare it in the interaction definition).`);

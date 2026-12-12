@@ -207,6 +207,12 @@ describe("teaching the AI Interactive Timelines", async () => {
     const regionIssues = codeIssues(p).filter((i) => i.includes("region"));
     expect(regionIssues).toHaveLength(1);
     expect(regionIssues[0]).toMatch(/change air in scene A.*never writes it/);
+    // Positional calls do nothing (observed live: an unsatisfiable checkpoint); ordinary Maps are not flagged.
+    p.scenes[0].code!.source = `import { useInteraction } from "@wisnip/interaction";\nexport default function S() { const ix = useInteraction(); const colors = new Map(); colors.set("a", 1);\n` +
+      `return <button onClick={() => { ix.set("air", 0); ix.submit("cp"); }}>go</button>; }`;
+    const positional = codeIssues(p).filter((i) => i.includes("wrong signature"));
+    expect(positional).toHaveLength(2);
+    expect(positional.join(" ")).not.toMatch(/colors/);
   });
 });
 

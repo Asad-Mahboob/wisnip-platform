@@ -22,13 +22,14 @@ Production = {
   interaction?: InteractionDefinition /* hybrid (Interactive Timeline) only; author with set_interaction */;
 }
 InteractionDefinition = { version: 1;
-  variables: { key; label; type: "number" | "boolean" | "choice" | "text"; default; min?; max?; step?; options?; viewer?: boolean }[];
+  variables: { key; label; type: "number" | "boolean" | "choice" | "text"; default; min?; max?; step?; options?; viewer: boolean /* required */ }[];
   checkpoints: { id; label; sceneId; frame /* scene-relative */; prompt; require?: Condition; requireMessage?; skippable?;
-    outcomes: { id; label; when?: Condition; set?: { [key]: value }; goto?: sceneId /* forward only */ }[] /* ≥1, first match wins */ }[];
+    ambience?: soundId; outcomes: { id; label; when?: Condition; set?: { [key]: value }; goto?: sceneId /* forward only */ }[] /* ≥1, first match wins */ }[];
   regions: { id; label; sceneId; startFrame; durationInFrames; keys: string[] /* viewer variables writable while playing */; hint? }[];
   routes: { sceneId; when: Condition }[]   /* the scene plays only when the condition holds */;
-  sounds: { id; audioId /* clip with properties.interactionOnly: true */; checkpointId?; ambience? }[] }
-Condition = { key; op: "eq"|"ne"|"gt"|"gte"|"lt"|"lte"; value } | { key; in: value[] } | { all: Condition[] } | { any: Condition[] }
+  sounds: { id; audioElementId /* id of an audio clip with properties.interactionOnly: true */ }[] }
+  /* looped ambience while a checkpoint waits: set the checkpoint's `ambience: soundId` */
+Condition = { key; op: "eq"|"ne"|"gt"|"gte"|"lt"|"lte"; value } | { key; op: "in"; value: value[] } | { all: Condition[] } | { any: Condition[] }
   | { not: Condition } | { completed: checkpointId } | { checkpoint: checkpointId; outcome: outcomeId }
 Scene = {
   id: string; name: string; durationInFrames: int > 0;
