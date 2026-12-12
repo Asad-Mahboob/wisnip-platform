@@ -171,7 +171,9 @@ export const LivePreview = memo(function LivePreview({
     if (runtime && active.current === runtime) {
       if (lastSelected.current !== selected) {
         lastSelected.current = selected;
-        runtime.seekScene(selected);
+        // Selecting the scene already under the playhead (e.g. by clicking inside the preview, or the
+        // selection following playback) keeps the position: interacting must not rewind the scene.
+        if (runtime.getSnapshot().scene?.scene.id !== selected) runtime.seekScene(selected);
       } else
         runtime.seekFrame(
           Math.min(
