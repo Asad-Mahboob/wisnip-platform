@@ -60,6 +60,11 @@ export class MasterClock {
 
   private playbackGuard: (() => boolean) | null = null;
 
+  // Interactive Timeline: playback stops exactly at this time (an incomplete checkpoint) and reports it.
+  private barrier: number | null = null;
+
+  private onBarrier: (() => void) | null = null;
+
   constructor(
     fps: number,
     durationInFrames: number,
@@ -112,8 +117,30 @@ export class MasterClock {
     }
 
     const elapsed = Math.max(0, (now - this.anchorTime) / 1000);
+    const time = this.clampTime(this.anchorPosition + elapsed * this.playbackRate);
 
-    return this.clampTime(this.anchorPosition + elapsed * this.playbackRate);
+    return this.barrier !== null && this.anchorPosition <= this.barrier ? Math.min(time, this.barrier) : time;
+  }
+
+  /**
+   * Stops playback at `seconds` (when it lies ahead of the position) and calls `onReach` once there.
+   * `null` removes the barrier. Used for Interactive Timeline checkpoints.
+   */
+  setBarrier(seconds: number | null, onReach?: () => void): void {
+    this.assertActive();
+    if (seconds !== null && !Number.isFinite(seconds)) throw new RangeError("Invalid barrier.");
+    if (this.status === "playing") {
+      const now = this.driver.now();
+      this.position = this.sampleTime(now);
+      this.anchorPosition = this.position;
+      this.anchorTime = now;
+    }
+    this.barrier = seconds === null ? null : this.clampTime(seconds);
+    this.onBarrier = onReach ?? null;
+  }
+
+  getBarrier(): number | null {
+    return this.barrier;
   }
 
   getSnapshot(): ClockSnapshot {
@@ -203,6 +230,12 @@ export class MasterClock {
       this.position = this.durationInSeconds;
 
       this.status = "ended";
+    } else if (this.barrier !== null && this.anchorPosition <= this.barrier && this.position >= this.barrier) {
+      this.position = this.barrier;
+      this.status = "paused";
+      this.emit();
+      this.onBarrier?.();
+      return;
     }
 
     this.emit();
@@ -366,6 +399,8 @@ export class MasterClock {
     this.listeners.clear();
 
     this.playbackGuard = null;
+    this.barrier = null;
+    this.onBarrier = null;
 
     this.status = "paused";
 

@@ -356,6 +356,29 @@ export function MasterTimeline({
               )}
             </div>
           </div>
+          {p.interaction && (p.interaction.checkpoints.length > 0 || p.interaction.regions.length > 0) && (() => {
+            const starts = new Map<string, number>();
+            p.scenes.reduce((n, s) => { starts.set(s.id, n); return n + s.durationInFrames; }, 0);
+            return (
+              <div className="flex h-7 border-b border-border" aria-label="Interactive Timeline markers">
+                <div className="sticky left-0 z-10 flex w-[180px] shrink-0 items-center bg-surface pl-2">Interaction</div>
+                <div className="relative shrink-0" style={{ width }}>
+                  {p.interaction.regions.map((region) => starts.has(region.sceneId) && (
+                    <button key={region.id} type="button" title={`Region: ${region.label} (${region.keys.join(", ")})`}
+                      className="absolute top-1.5 h-4 rounded bg-sky-600/60 text-[10px] text-white"
+                      style={{ left: (starts.get(region.sceneId)! + region.startFrame) * px, width: Math.max(4, region.durationInFrames * px) }}
+                      onClick={() => runtime?.seekFrame(starts.get(region.sceneId)! + region.startFrame)}>↔</button>
+                  ))}
+                  {p.interaction.checkpoints.map((checkpoint) => starts.has(checkpoint.sceneId) && (
+                    <button key={checkpoint.id} type="button" title={`Checkpoint: ${checkpoint.label}`} aria-label={`Checkpoint ${checkpoint.label}`}
+                      className="absolute top-0.5 h-6 w-3 -translate-x-1/2 rounded-sm bg-fuchsia-600 text-[10px] text-white"
+                      style={{ left: (starts.get(checkpoint.sceneId)! + checkpoint.frame) * px }}
+                      onClick={() => runtime?.seekFrame(starts.get(checkpoint.sceneId)! + checkpoint.frame)}>⏸</button>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
           {rows
             .filter((r) => r.kind === "scene" || !closed.includes(r.sceneId))
             .map((r) => {

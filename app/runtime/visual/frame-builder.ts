@@ -54,6 +54,7 @@ function buildContext(
 
     properties,
     ...(quality && { quality }),
+    ...(snapshot.interaction && { interaction: snapshot.interaction }),
   };
 }
 

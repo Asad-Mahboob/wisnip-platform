@@ -185,7 +185,7 @@ export default function Productions({ loaderData, actionData }: Route.ComponentP
       <input value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search productions"
         placeholder="Search productions" type="search" className={adminInput + " max-w-xs"} />
       <SearchCombobox label="Production mode" value={mode} empty="All modes" onSelect={value => filter("mode", value)}
-        options={[["timeline", "Timeline"], ["interactive", "Interactive"], ["hybrid", "Hybrid"]]} />
+        options={[["timeline", "Timeline"], ["interactive", "Interactive"], ["hybrid", "Interactive Timeline"]]} />
       <div className="flex gap-1" aria-label="Archive filter">
         {[false, true].map((value) => <button key={String(value)} className={adminButton + (archived === value ? " bg-soft" : "")}
           aria-pressed={archived === value} onClick={() => filter("archived", value ? "1" : "")}>{value ? "Archived" : "Active"}</button>)}

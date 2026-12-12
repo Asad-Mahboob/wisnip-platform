@@ -2,11 +2,14 @@ import type { JsonObject } from "../../production/types";
 import type { PreparedVisualModels } from "./model-preparation";
 import type { VisualQuality } from "../performance/quality-controller";
 import type { PresentationTheme } from "./presentation-theme";
+import type { InteractionView } from "../interaction/controller";
 export type VisualContext = {
  frame: number; time: number; globalFrame: number; globalTime: number;
  fps: number; width: number; height: number; durationInFrames: number;
  playing: boolean; properties: JsonObject; parameters?: JsonObject;
  quality?: VisualQuality;
+ /** Interactive Timeline state at this position (also available through `@wisnip/interaction`). */
+ interaction?: InteractionView;
  /**
   * Engine-managed drawing-buffer size for authored canvases (opt-in). Size a
   * raw WebGL or 2D canvas's buffer from it and keep its CSS size; draw with
@@ -32,9 +35,13 @@ export type VisualRuntimeMessage =
  | { type: "wisnip:studio-selection"; id?: string }
  | { type: "wisnip:presentation-theme"; theme: PresentationTheme }
  | { type: "wisnip:activity"; active: boolean }
+ | { type: "wisnip:interaction"; view: InteractionView | null }
+ | { type: "wisnip:interaction-result"; id: number; ok: boolean; error?: string }
  | { type: "wisnip:dispose" };
 export type VisualRuntimeResponse =
  | { type: "wisnip:studio-select"; id: string }
+ /** A typed `@wisnip/interaction` request; validated by the host (runtime/interaction/bridge.ts). */
+ | { type: "wisnip:interaction-request"; id: number; action: "set" | "submit" | "pause" | "play" | "sound"; values?: Record<string, string | number | boolean>; skip?: boolean; sound?: string }
  | { type: "wisnip:ready" }
  | { type: "wisnip:models-ready"; diagnostics: { models: number; pending: number; instances: number; animations: number } }
  | { type: "wisnip:models-error"; message: string }

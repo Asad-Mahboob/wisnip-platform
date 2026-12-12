@@ -46,6 +46,7 @@ import type { Production } from "../production/types";
 import { AdminPlaceholder } from "../components/admin/admin-loading";
 import { useBlocker } from "react-router";
 
+import { InteractionPanel } from "./interaction-panel";
 const VideoExport = lazy(() => import("./video-export-panel").then(module => ({ default: module.ExportPanel })));
 const SubtitleExport = lazy(() => import("./subtitle-export-panel").then(module => ({ default: module.SubtitleExport })));
 const ResourceLibrary = lazy(() => import("./resource-library-panel").then(module => ({ default: module.ResourceLibrary })));
@@ -1577,6 +1578,10 @@ function Workspace({
             >
               + Visual
             </button>
+            {(p.settings.mode === "hybrid" || p.interaction || scope.kind === "production") && (
+              <InteractionPanel production={p} runtime={runtime} sceneId={scene.id}
+                canEdit={canEdit && !pending && !timelineDraft && !tool} onEdit={(command) => structural(command)} />
+            )}
           </>
         )}
       </div>

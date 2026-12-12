@@ -119,7 +119,7 @@ describe("creative project tools", () => {
     expect(created.ok).toBe(true);
     const state = (await h.store.listProjects())[0].state;
     expect(state.productions).toEqual([{ productionId: (created.data as { id: string }).id, role: "summary", title: "One face — Summary" }]);
-  });
+  }, 30_000); // cold import of the production tools takes ~4 s alone and exceeds 5 s under parallel load
 
   it("finds existing Library entries by alias before anything is created", async () => {
     const h = await toolHarness("Find the Library concepts.", fakeDb({}, [

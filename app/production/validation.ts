@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import type { JsonValue, VisualElement, Production } from "./types";
+import { interactionSchema, validateInteraction } from "./interaction";
 
 const id = z.string().min(1);
 
@@ -187,6 +188,8 @@ export const productionSchema = z
     scenes: z.array(productionScene).min(1),
 
     properties,
+
+    interaction: interactionSchema.optional(),
   })
   .superRefine((production, context) => {
     const ids = new Set<string>();
@@ -335,6 +338,8 @@ export const productionSchema = z
     if (!Number.isSafeInteger(totalFrames)) {
       issue(["scenes"], "Production duration exceeds safe integer range.");
     }
+
+    for (const problem of validateInteraction(production)) issue(problem.path, problem.message);
   });
 
 export type ValidationIssue = {

@@ -2,7 +2,8 @@ import { registerVisualAssets, getAssetUrl, disposeVisualAssets } from "./binary
 import { presentationTokens } from "./presentation-theme";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
-import React, { useEffect } from "react";
+import React, { useEffect, useSyncExternalStore } from "react";
+import type { InteractionView } from "../interaction/controller";
 
 import * as JSXRuntime from "react/jsx-runtime";
 import * as JSXDevRuntime from "react/jsx-dev-runtime";
@@ -321,6 +322,72 @@ const GovernedTHREE = Object.freeze(Object.assign(Object.create(null) as Record<
   WebGLRenderer: GovernedWebGLRenderer,
 }));
 
+// ---------------------------------------------------------------------------
+// @wisnip/interaction — the typed bridge between production code and the host
+// production runtime (Interactive Timeline). Requests are posted to the parent
+// and validated there (runtime/interaction/bridge.ts); this side holds only the
+// latest view the host published. No other host capability is exposed.
+// ---------------------------------------------------------------------------
+type InteractionOutcome = { ok: boolean; error?: string };
+let interactionView: InteractionView | null = null;
+const interactionListeners = new Set<() => void>();
+const interactionPending = new Map<number, { resolve: (value: InteractionOutcome) => void; timer: ReturnType<typeof setTimeout> }>();
+let nextInteractionRequest = 1;
+
+function publishInteraction(view: InteractionView | null) {
+  interactionView = view;
+  for (const listener of [...interactionListeners]) {
+    try { listener(); } catch (error) { console.error(error); }
+  }
+}
+
+function interactionRequest(action: "set" | "submit" | "pause" | "play" | "sound", fields: Record<string, unknown> = {}): Promise<InteractionOutcome> {
+  if (!interactionView) return Promise.resolve({ ok: false, error: "This production is not an Interactive Timeline." });
+  const id = nextInteractionRequest++;
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      interactionPending.delete(id);
+      resolve({ ok: false, error: "The host did not answer." });
+    }, 5000);
+    interactionPending.set(id, { resolve, timer });
+    window.parent.postMessage({ type: "wisnip:interaction-request", id, action, ...fields }, "*");
+  });
+}
+
+const subscribeInteraction = (listener: () => void) => {
+  interactionListeners.add(listener);
+  return () => { interactionListeners.delete(listener); };
+};
+const getInteractionView = () => interactionView;
+
+function interactionApi(view: InteractionView | null) {
+  return {
+    available: !!view,
+    state: view?.state ?? {},
+    checkpoint: view?.checkpoint ?? null,
+    region: view?.region ?? null,
+    completed: view?.completed ?? [],
+    outcomes: view?.outcomes ?? {},
+    /** Whether the viewer may change `key` right now (an active checkpoint or a region listing it). */
+    canSet: (key: string) => !!view && (view.policy === "author" || !!view.checkpoint || !!view.region?.keys.includes(key)),
+    set: (values: Record<string, string | number | boolean>) => interactionRequest("set", { values }),
+    submit: (options: { values?: Record<string, string | number | boolean>; skip?: boolean } = {}) => interactionRequest("submit", options),
+    pause: () => interactionRequest("pause"),
+    play: () => interactionRequest("play"),
+    playSound: (sound: string) => interactionRequest("sound", { sound }),
+  };
+}
+
+const interactionModule = Object.freeze({
+  /** React hook: the current Interactive Timeline view and actions; re-renders on every state change. */
+  useInteraction() {
+    return interactionApi(useSyncExternalStore(subscribeInteraction, getInteractionView, getInteractionView));
+  },
+  /** Non-React access (e.g. inside a three.js animation loop). */
+  getInteraction: () => interactionApi(interactionView),
+  subscribeInteraction,
+});
+
 const allowedModules: Record<string, unknown> = {
   react: React,
   "react/jsx-runtime": JSXRuntime,
@@ -328,6 +395,7 @@ const allowedModules: Record<string, unknown> = {
   three: GovernedTHREE,
   "@wisnip/assets": Object.freeze({ getAssetUrl }),
   "@wisnip/authoring": Object.freeze({ OrbitControls, TransformControls }),
+  "@wisnip/interaction": interactionModule,
 
   "@wisnip/models": Object.freeze({
     instantiateModel,
@@ -788,6 +856,21 @@ function handleMessage(event: MessageEvent<VisualRuntimeMessage>): void {
     return;
   }
 
+  if (message?.type === "wisnip:interaction") {
+    publishInteraction(message.view ?? null);
+    return;
+  }
+
+  if (message?.type === "wisnip:interaction-result") {
+    const pending = interactionPending.get(message.id);
+    if (pending) {
+      clearTimeout(pending.timer);
+      interactionPending.delete(message.id);
+      pending.resolve({ ok: !!message.ok, ...(message.error ? { error: String(message.error) } : {}) });
+    }
+    return;
+  }
+
   if (message?.type === "wisnip:activity") {
     setDormant(!message.active);
     return;
@@ -878,6 +961,8 @@ function handleMessage(event: MessageEvent<VisualRuntimeMessage>): void {
   beginFrameMeasurement();
 
   const { sequence, width, height, visuals } = message.payload;
+  const frameView = visuals[0]?.context.interaction;
+  if (frameView && (!interactionView || frameView.version !== interactionView.version)) publishInteraction(frameView);
   updateGovernor(visuals[0]?.context.quality, message.payload.displayScale);
 
   try {

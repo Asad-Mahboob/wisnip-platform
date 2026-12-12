@@ -284,6 +284,59 @@ export class AudioRuntime {
     if (!this.buffering && this.outputEnabled) this.scheduler.update(this.runtime.clock.getSnapshot());
   }
 
+  private interactionSounds = new Set<{ stop: () => void }>();
+  private interactionSoundTimes: number[] = [];
+
+  /**
+   * Plays an interaction-only clip outside the timeline (Interactive Timeline ambience while a checkpoint
+   * blocks, or a one-shot effect requested by production code). Bounded: at most 4 concurrent sounds and
+   * 10 starts per second. Returns a stop function, or null when refused.
+   */
+  playInteractionSound(elementId: string, options: { loop?: boolean } = {}): (() => void) | null {
+    if (this.disposed) return null;
+    const production = this.runtime.getProductionRef();
+    const element = production.scenes.flatMap((scene) => scene.audio).find((clip) => clip.id === elementId);
+    if (!element || element.properties?.interactionOnly !== true) return null;
+    const now = performance.now();
+    this.interactionSoundTimes = this.interactionSoundTimes.filter((time) => now - time < 1000);
+    if (this.interactionSounds.size >= 4 || this.interactionSoundTimes.length >= 10) return null;
+    this.interactionSoundTimes.push(now);
+    let stopped = false;
+    let source: AudioBufferSourceNode | null = null;
+    let gain: GainNode | null = null;
+    const handle = {
+      stop: () => {
+        if (stopped) return;
+        stopped = true;
+        this.interactionSounds.delete(handle);
+        try { source?.stop(); } catch { /* not started */ }
+        source?.disconnect();
+        gain?.disconnect();
+      },
+    };
+    this.interactionSounds.add(handle);
+    void this.sources.resolve(element, this.schedulerFps).then((buffer) => {
+      if (stopped || this.disposed) return;
+      const context = this.mixer.context;
+      source = context.createBufferSource();
+      source.buffer = buffer;
+      source.loop = options.loop ?? element.loop;
+      gain = context.createGain();
+      gain.gain.value = Math.max(0, Math.min(4, element.volume));
+      source.connect(gain).connect(this.mixer.getInput(element.category));
+      source.onended = () => handle.stop();
+      source.start();
+    }).catch((error) => {
+      handle.stop();
+      this.onState?.("interaction-sound-failed", error instanceof Error ? error.message : String(error));
+    });
+    return handle.stop;
+  }
+
+  stopInteractionSounds(): void {
+    for (const sound of [...this.interactionSounds]) sound.stop();
+  }
+
   isBuffering(): boolean {
     return this.buffering;
   }
@@ -324,6 +377,7 @@ export class AudioRuntime {
   }
 
   async dispose(): Promise<void> {
+    this.stopInteractionSounds();
     if (this.disposed) return;
 
     this.disposed = true;

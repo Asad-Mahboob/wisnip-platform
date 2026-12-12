@@ -10,6 +10,9 @@ export type JsonObject = {
   [key: string]: JsonValue;
 };
 
+import type { InteractionDefinition } from "./interaction";
+
+/** `hybrid` is presented as "Interactive Timeline" (cinematic playback with programmable viewer interaction). */
 export type ProductionMode = "timeline" | "interactive" | "hybrid";
 
 export type ProductionSettings = {
@@ -164,4 +167,7 @@ export type Production = {
   scenes: ProductionScene[];
 
   properties: JsonObject;
+
+  /** Interactive Timeline definition (only on `hybrid` productions). */
+  interaction?: InteractionDefinition;
 };

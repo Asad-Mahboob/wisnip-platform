@@ -14,6 +14,8 @@ import { VisualPreview } from "../runtime/visual/visual-preview";
 import { renderProceduralAudio } from "../runtime/audio/procedural-renderer";
 import { rememberWaveform } from "./waveforms";
 import { subtitleStyle } from "./subtitle-designer";
+import { studioInteractionPolicy } from "./interaction-panel";
+import { InteractionOverlay } from "../public/interaction-overlay";
 
 import { PerformanceInspector } from "../components/admin/performance-inspector";
 import { AdminPlaceholder } from "../components/admin/admin-loading";
@@ -127,6 +129,8 @@ export const LivePreview = memo(function LivePreview({
   useEffect(() => {
     const r = new ProductionRuntime(production, undefined, {
       requireVisual: true,
+      // Studio scrubs every branch freely unless "Test as viewer" is chosen in the Interactive Timeline panel.
+      interactionPolicy: studioInteractionPolicy(),
     });
     const controller = new AbortController();
     r.attachResources({ provider: resourceProvider(controller.signal),
@@ -300,6 +304,7 @@ export const LivePreview = memo(function LivePreview({
         ) : <AdminPlaceholder variant="preview" label="Preparing Visual Preview" />}
         {runtime && presentation !== "exploration" && snapshot?.scene?.scene.prerender?.mode === "video" &&
           <PrerenderedVideo production={production} runtime={runtime} snapshot={snapshot} onActive={setVideoActive} />}
+        {runtime && snapshot?.interaction && <InteractionOverlay runtime={runtime} view={snapshot.interaction} />}
         {runtime &&
           subtitles &&
           snapshot?.subtitles

@@ -19,6 +19,7 @@ import { buildRenderRequest } from "./frame-builder";
 import type { VisualRuntimeResponse, VisualRuntimeMessage } from "./types";
 
 import { VisualTransport } from "./transport";
+import { handleInteractionRequest, requestLimiter } from "../interaction/bridge";
 import { visualRuntimeUrl } from "./runtime-url";
 import { presentationTokens, type PresentationTheme } from "./presentation-theme";
 
@@ -328,6 +329,8 @@ export function VisualPreview(props: VisualPreviewProps) {
     let sandboxWindow: Window | null = null;
 
     let lastFrameKey = "";
+    let lastInteractionVersion = -2;
+    const interactionLimit = requestLimiter(60);
     let measuringSince = 0;
     // Shader preparation: a scene is presented only once the programs it
     // links are compiled, so its own synchronous compile cannot freeze the
@@ -578,11 +581,19 @@ export function VisualPreview(props: VisualPreviewProps) {
       wasPlaying = playing;
       lastPlaybackFrame = snapshot.clock.frame;
       lastPlaybackRate = snapshot.clock.playbackRate;
+      // Interactive Timeline: publish every state change to the sandbox at once (independent of the
+      // frame pipeline), and re-render the frame so render props carry the new state while paused.
+      const interactionVersion = snapshot.interaction?.version ?? -1;
+      if (interactionVersion !== lastInteractionVersion) {
+        lastInteractionVersion = interactionVersion;
+        send({ type: "wisnip:interaction", view: snapshot.interaction });
+      }
       const frameKey = [
         snapshot.clock.frame,
         snapshot.clock.status,
         snapshot.clock.playbackRate,
         runtime.quality.getQuality().level,
+        interactionVersion,
       ].join(":");
 
       if (frameKey === lastFrameKey) {
@@ -644,6 +655,7 @@ export function VisualPreview(props: VisualPreviewProps) {
       lastReplacementCount = 0;
 
       lastFrameKey = "";
+      lastInteractionVersion = -2;
 
       readyRef.current = true;
       startup.assetsReadyMs = performance.now() - startupStarted;
@@ -712,6 +724,16 @@ export function VisualPreview(props: VisualPreviewProps) {
       }
       if (event.origin === "null" && message && ["wisnip:resource-authoring", "wisnip:surface-tap", "wisnip:library", "wisnip:exploration-gesture"].includes(message.type))
         resourceCallback.current?.(message);
+
+      if (message?.type === "wisnip:interaction-request") {
+        if (!interactionLimit(performance.now())) {
+          if (typeof message.id === "number") send({ type: "wisnip:interaction-result", id: message.id, ok: false, error: "Too many interaction requests." });
+          return;
+        }
+        const reply = handleInteractionRequest(runtime, message, { allowPlayback: !suspended.current });
+        if (reply) send(reply);
+        return;
+      }
 
       if (message?.type === "wisnip:studio-select" && studioSelection && typeof message.id === "string") {
         selection.current.onSelect?.(message.id);

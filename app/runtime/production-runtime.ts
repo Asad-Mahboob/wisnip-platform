@@ -24,6 +24,7 @@ import { MasterClock } from "./clock";
 import type { ClockSnapshot, ClockDriver } from "./clock";
 
 import { AudioRuntime } from "./audio/audio-runtime";
+import { InteractionController, type InteractionPolicy, type InteractionView, type CompletionResult, type InteractionResult } from "./interaction/controller";
 
 import type { AudioRuntimeOptions } from "./audio/audio-runtime";
 
@@ -50,6 +51,8 @@ export type RuntimeSnapshot = {
   visuals: ActiveVisual[];
   audio: ActiveAudio[];
   subtitles: ActiveSubtitle[];
+  /** Interactive Timeline view at this position (null when the production has no interaction). */
+  interaction: InteractionView | null;
 };
 
 export type RuntimeListener = (snapshot: RuntimeSnapshot) => void;
@@ -66,6 +69,8 @@ export type ProductionLifecycle = {
 export type ProductionRuntimeOptions = {
   audioRequired?: boolean;
   requireVisual?: boolean;
+  /** Interactive Timeline policy (default "viewer"). See runtime/interaction/controller.ts. */
+  interactionPolicy?: InteractionPolicy;
 };
 export type VisualPreparationState =
   "not-required" | "waiting" | "ready" | "error";
@@ -125,6 +130,12 @@ export class ProductionRuntime {
   private readonly sceneEnds: number[] = [];
 
   readonly clock: MasterClock;
+  /** Interactive Timeline controller; present for `hybrid` productions with an interaction definition. */
+  readonly interaction: InteractionController | null = null;
+  private resumeAfterBlock = false;
+  private stopAmbience: (() => void) | null = null;
+  private ambienceCheckpoint: string | null = null;
+  private lastFrame = 0;
   readonly performance = new PerformanceMonitor();
   readonly quality = new QualityController();
 
@@ -230,10 +241,136 @@ export class ProductionRuntime {
       this.clock.setPlaybackGuard(() => this.lifecycle.status === "ready");
     }
 
+    if (this.production.settings.mode === "hybrid" && this.production.interaction) {
+      this.interaction = new InteractionController(this.production, options.interactionPolicy ?? "viewer");
+      this.interaction.subscribe(() => {
+        if (this.disposed) return;
+        this.updateBarrier();
+        this.syncAmbience();
+        this.refreshSnapshot();
+      });
+    }
+
     this.unsubscribeClock = this.clock.subscribe((clock) => {
+      if (this.interaction && this.routeInteraction(clock)) return;
       if (clock.status === "playing" && typeof performance !== "undefined") this.performance.frames.tick(performance.now());
       this.emit(clock);
     });
+    this.updateBarrier();
+  }
+
+  // ---- Interactive Timeline -------------------------------------------------
+
+  /** Applies passage and routing for the new position; returns true when it redirected (and re-emitted). */
+  private routeInteraction(clock: ClockSnapshot): boolean {
+    const interaction = this.interaction!;
+    const from = this.lastFrame;
+    this.lastFrame = clock.frame;
+    const jump = clock.frame !== from ? interaction.move(from, clock.frame) : null;
+    const target = jump ?? interaction.redirect(clock.frame);
+    if (target === null || target === clock.frame) return false;
+    this.audioRuntime?.resetForDiscontinuity();
+    if (target >= this.clock.getSnapshot().durationInFrames) this.clock.seek(this.clock.getSnapshot().durationInSeconds);
+    else this.clock.seekFrame(target);
+    return true;
+  }
+
+  private updateBarrier(): void {
+    if (!this.interaction || this.disposed) return;
+    const frame = this.clock.getSnapshot().frame;
+    const barrier = this.interaction.barrierAfter(frame);
+    this.clock.setBarrier(barrier === null ? null : barrier / this.production.settings.fps, () => this.reachCheckpoint());
+  }
+
+  /** The clock stopped on a checkpoint: narration and timeline audio stop; playback resumes on completion. */
+  private reachCheckpoint(): void {
+    if (this.disposed) return;
+    this.resumeAfterBlock = true;
+    this.audioRuntime?.scheduler.reset();
+    this.syncAmbience();
+    this.refreshSnapshot();
+  }
+
+  private syncAmbience(): void {
+    const frame = this.clock.getSnapshot().frame;
+    const blocked = this.interaction?.blockedAt(frame) ?? null;
+    const sound = blocked?.checkpoint.ambience ? this.production.interaction?.sounds.find((s) => s.id === blocked.checkpoint.ambience) : undefined;
+    const key = sound ? blocked!.checkpoint.id : null;
+    if (key === this.ambienceCheckpoint) return;
+    this.stopAmbience?.();
+    this.stopAmbience = null;
+    this.ambienceCheckpoint = key;
+    if (sound) this.stopAmbience = this.audioRuntime?.playInteractionSound(sound.audioElementId, { loop: true }) ?? null;
+  }
+
+  /** Whether playback is held at an incomplete checkpoint. */
+  isBlocked(): boolean {
+    return !!this.interaction?.blockedAt(this.clock.getSnapshot().frame);
+  }
+
+  /** Writes interaction state (validated; viewer writes need an active checkpoint or region). */
+  setInteractionValues(values: Record<string, unknown>, origin: "viewer" | "author" = "viewer"): InteractionResult {
+    this.assertAvailable();
+    if (!this.interaction) return { ok: false, error: "This production has no interaction." };
+    return this.interaction.set(values, this.clock.getSnapshot().frame, origin);
+  }
+
+  /**
+   * Completes the checkpoint playback is blocked on (optionally submitting values), applies its outcome
+   * (state, branch jump) and resumes playback if it was playing or requested.
+   */
+  completeCheckpoint(values?: Record<string, unknown>, options: { skip?: boolean } = {}): CompletionResult {
+    this.assertAvailable();
+    if (!this.interaction) return { ok: false, error: "This production has no interaction." };
+    const result = this.interaction.complete(this.clock.getSnapshot().frame, values, options);
+    if (!result.ok) return result;
+    if (result.goto !== undefined) {
+      this.audioRuntime?.resetForDiscontinuity();
+      this.clock.seekFrame(Math.min(result.goto, this.clock.getSnapshot().durationInFrames - 1));
+      this.updateBarrier();
+    }
+    // Resume synchronously (audio was already unlocked when playback first started), so the return to
+    // cinematic playback cannot race a later seek or pause.
+    if (this.resumeAfterBlock && this.lifecycle.status === "ready" && !this.isBlocked()) {
+      this.resumeAfterBlock = false;
+      if (this.clock.getSnapshot().status !== "ended") {
+        if (!this.sceneBuffering && !this.audioRuntime?.isBuffering()) this.clock.play();
+        else this.resumeAfterBuffering = true;
+      }
+    }
+    return result;
+  }
+
+  setInteractionPolicy(policy: InteractionPolicy): void {
+    this.interaction?.setPolicy(policy);
+  }
+
+  /** Restores a saved interaction session (before seeking to the saved position). */
+  restoreInteraction(session: unknown): boolean {
+    return this.interaction?.restore(session) ?? false;
+  }
+
+  /**
+   * Simulated playback from the current position to `seconds`, honouring checkpoints and routing exactly
+   * as real-time playback does (used by the headless execution harness and tests).
+   */
+  advance(seconds: number): { blocked: boolean; time: number } {
+    this.assertAvailable();
+    const fps = this.production.settings.fps;
+    const total = this.clock.getSnapshot().durationInFrames;
+    let target = Math.min(total, Math.round(seconds * fps));
+    for (let guard = 0; guard < 4 * this.production.scenes.length + 8; guard++) {
+      const frame = this.clock.getSnapshot().frame;
+      if (this.isBlocked() || frame >= target) break;
+      const barrier = this.interaction?.barrierAfter(frame) ?? null;
+      const stop = barrier !== null && barrier < target ? barrier : target;
+      this.audioRuntime?.resetForDiscontinuity();
+      if (stop >= total) this.clock.seek(this.clock.getSnapshot().durationInSeconds);
+      else this.clock.seekFrame(stop);
+      if (this.clock.getSnapshot().frame < stop) target = Math.max(target, this.clock.getSnapshot().frame); // routed to the end
+    }
+    if (this.isBlocked()) this.reachCheckpoint();
+    return { blocked: this.isBlocked(), time: this.clock.getSnapshot().time };
   }
 
   private assertAvailable(): void {
@@ -390,6 +527,11 @@ export class ProductionRuntime {
     return structuredClone(this.production);
   }
 
+  /** The validated production without copying (read-only use by attached runtimes). */
+  getProductionRef(): Readonly<Production> {
+    return this.production;
+  }
+
   getLifecycle(): ProductionLifecycle {
     return { ...this.lifecycle };
   }
@@ -500,6 +642,7 @@ export class ProductionRuntime {
         visuals: [],
         audio: [],
         subtitles: [],
+        interaction: this.interaction?.view(clock.frame) ?? null,
       };
     }
 
@@ -543,6 +686,7 @@ export class ProductionRuntime {
       visuals,
       audio,
       subtitles,
+      interaction: this.interaction?.view(clock.frame) ?? null,
     };
   }
 
@@ -715,6 +859,12 @@ export class ProductionRuntime {
         return;
       }
 
+      // Held at an incomplete checkpoint: remember the intent; completion resumes playback.
+      if (this.isBlocked()) {
+        this.resumeAfterBlock = true;
+        return;
+      }
+
       if (
         !options.silent && this.audioRuntime &&
         this.audioRuntime.mixer.context.state !== "running"
@@ -737,6 +887,7 @@ export class ProductionRuntime {
     this.assertAvailable();
 
     this.resumeAfterBuffering = false;
+    this.resumeAfterBlock = false;
 
     this.playbackRequest++;
 
@@ -758,19 +909,45 @@ export class ProductionRuntime {
   seek(seconds: number): void {
     this.assertAvailable();
 
+    if (this.interaction && Number.isFinite(seconds)) {
+      const fps = this.production.settings.fps;
+      const snapshot = this.clock.getSnapshot();
+      const target = Math.max(0, Math.min(snapshot.durationInFrames, Math.floor(seconds * fps + 1e-8)));
+      const clamped = this.interaction.clampSeek(snapshot.frame, target);
+      if (clamped !== target) {
+        this.seekFrame(clamped);
+        return;
+      }
+    }
+
     this.audioRuntime?.resetForDiscontinuity();
     this.quality.resetWindow();
 
     this.clock.seek(seconds);
+    this.afterInteractiveSeek();
   }
 
   seekFrame(frame: number): void {
     this.assertAvailable();
 
+    if (this.interaction && Number.isSafeInteger(frame)) frame = this.interaction.clampSeek(this.clock.getSnapshot().frame, frame);
+
     this.audioRuntime?.resetForDiscontinuity();
     this.quality.resetWindow();
 
     this.clock.seekFrame(frame);
+    this.afterInteractiveSeek();
+  }
+
+  private afterInteractiveSeek(): void {
+    if (!this.interaction) return;
+    this.updateBarrier();
+    this.syncAmbience();
+    if (this.isBlocked()) {
+      // A seek that lands on a checkpoint while playing holds there like playback does.
+      if (this.clock.getSnapshot().status === "playing") { this.clock.pause(); this.audioRuntime?.scheduler.reset(); this.resumeAfterBlock = true; }
+      this.refreshSnapshot();
+    }
   }
 
   seekScene(sceneId: string): void {
@@ -802,8 +979,10 @@ export class ProductionRuntime {
     this.assertAvailable();
 
     this.playbackRequest++;
+    this.resumeAfterBlock = false;
 
     this.clock.stop();
+    if (this.interaction) { this.interaction.move(this.lastFrame, 0); this.lastFrame = 0; this.updateBarrier(); this.syncAmbience(); }
 
     this.audioRuntime?.scheduler.reset();
   }
@@ -822,6 +1001,10 @@ export class ProductionRuntime {
         registry: this.resourceRegistry?.getMetrics() ?? null,
       },
       audio: this.audioRuntime?.getDiagnostics() ?? null,
+      interaction: this.interaction ? {
+        policy: this.interaction.getPolicy(), blocked: this.isBlocked(), barrierFrame: this.interaction.barrierAfter(this.clock.getSnapshot().frame),
+        checkpoints: this.interaction.checkpoints(), state: this.interaction.getState(), outcomes: this.interaction.outcomes(),
+      } : null,
     };
   }
 
@@ -835,6 +1018,8 @@ export class ProductionRuntime {
     this.playbackRequest++;
 
     this.unsubscribeClock();
+    this.stopAmbience?.();
+    this.stopAmbience = null;
 
     const audio = this.audioRuntime;
 

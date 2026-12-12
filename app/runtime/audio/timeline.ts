@@ -23,7 +23,8 @@ export function buildAudioTimeline(production: Production): ScheduledAudio[] {
 
   for (const scene of production.scenes) {
     for (const element of scene.audio) {
-      if (!element.enabled) continue;
+      // Interaction-only clips (Interactive Timeline sounds) are played on demand, never by the timeline.
+      if (!element.enabled || element.properties?.interactionOnly === true) continue;
 
       const startFrame = sceneStartFrame + element.startFrame;
 
