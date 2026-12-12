@@ -561,3 +561,137 @@ export async function renderMp4(production: Production, options: ExportOptions,
     await session?.close();
   }
 }
+
+// ---------------------------------------------------------------------------
+// Bounded execution sessions (AI execution environment)
+//
+// One fresh browser per call, closed afterwards: no persistent Chromium. A script of at most 40 steps
+// drives the production through the same runtime, sandbox and bridge as public playback: seeking,
+// simulated playback that honours checkpoints and routes, the viewer's own DOM interaction inside the
+// sandbox (which reaches the host only through the validated @wisnip/interaction bridge), host-side
+// completion, expectations and captures. Host commands are never exposed to production code.
+// ---------------------------------------------------------------------------
+export type ExecutionStep =
+  | { op: "seek"; frame: number }
+  | { op: "advance"; seconds: number }
+  | { op: "policy"; value: "viewer" | "canonical" | "author" }
+  | { op: "set"; values: Record<string, unknown> }
+  | { op: "complete"; skip?: boolean }
+  | { op: "reset" }
+  | { op: "click"; selector: string }
+  | { op: "fill"; selector: string; value: string }
+  | { op: "press"; selector: string; key: string }
+  | { op: "wait"; ms: number }
+  | { op: "capture"; label?: string }
+  | { op: "expect"; blocked?: boolean; checkpoint?: string | null; sceneId?: string; state?: Record<string, unknown>;
+      frameAtLeast?: number; frameAtMost?: number; text?: { selector: string; contains: string } };
+
+export type ExecutionLogEntry = { index: number; op: string; ok: boolean; frame: number; sceneId: string | null; blocked: boolean;
+  checkpoint: string | null; state?: Record<string, unknown>; error?: string; detail?: string };
+
+export async function executeProductionScript(production: Production, viewport: { width: number; height: number },
+  resources: Resource[], signedAssets: Record<string, string>, signal: AbortSignal, steps: ExecutionStep[],
+  options: { maxCaptures?: number; quality?: number; policy?: "viewer" | "canonical" | "author" } = {}) {
+  const started = Date.now();
+  const session = await openRenderSession(production, viewport, resources, signedAssets, signal, { subtitles: null });
+  const { page } = session;
+  const log: ExecutionLogEntry[] = [];
+  const captures: { index: number; label: string; frame: number; image: Buffer; mimeType: string; stats: FrameStats }[] = [];
+  const errors: string[] = [];
+  const hasInteraction = !!production.interaction;
+  type Result = { ok: boolean; error?: string; frame: number; blocked: boolean; sceneId: string | null;
+    view: { state: Record<string, unknown>; checkpoint: { id: string } | null } | null };
+  const command = (value: unknown) => deadline(page.evaluate((c) => window.wisnipRenderer!.interaction(c as never), value) as Promise<Result>, 20_000, "Interaction command timed out.");
+  const settle = () => deadline(page.evaluate(() => window.wisnipRenderer!.settle()), 20_000, "The production did not settle.");
+  const record = (index: number, op: string, result: Result, extra: Partial<ExecutionLogEntry> = {}) => {
+    log.push({ index, op, ok: result.ok, frame: result.frame, sceneId: result.sceneId, blocked: result.blocked,
+      checkpoint: result.view?.checkpoint?.id ?? null, ...(result.view ? { state: result.view.state } : {}),
+      ...(result.error ? { error: result.error } : {}), ...extra });
+  };
+  try {
+    await deadline(page.evaluate(() => window.wisnipRenderer!.frame(0)), 30_000, "The production did not open.");
+    if (hasInteraction) await command({ op: "policy", value: options.policy ?? "viewer" });
+    for (const [index, step] of steps.slice(0, 40).entries()) {
+      signal.throwIfAborted();
+      try {
+        if (step.op === "seek") {
+          await deadline(page.evaluate((f) => window.wisnipRenderer!.frame(f), Math.max(0, Math.round(step.frame))), 20_000, `Seeking to ${step.frame} timed out.`);
+          record(index, step.op, await command({ op: "view" }).catch(async () => ({ ok: true, frame: step.frame, blocked: false, sceneId: null, view: null })));
+        } else if (step.op === "advance" || step.op === "policy" || step.op === "set" || step.op === "complete" || step.op === "reset") {
+          if (!hasInteraction && step.op !== "advance") throw new Error("This production has no Interactive Timeline.");
+          const result = await command(step);
+          await settle();
+          record(index, step.op, { ...result, ...(await command({ op: "view" })), ok: result.ok, error: result.error });
+        } else if (step.op === "click" || step.op === "fill" || step.op === "press" || step.op === "wait") {
+          const { op, ...rest } = step;
+          await runActions(page, [{ type: op, ...rest } as CaptureAction], signal);
+          await page.waitForTimeout(80); // let bridge requests reach the host
+          await settle();
+          record(index, step.op, hasInteraction ? await command({ op: "view" }) : { ok: true, frame: -1, blocked: false, sceneId: null, view: null });
+        } else if (step.op === "capture") {
+          if (captures.length >= (options.maxCaptures ?? 8)) throw new Error("Capture limit reached.");
+          await settle();
+          const png = await page.screenshot({ type: "png", timeout: 20_000 });
+          const image = await page.screenshot({ type: "jpeg", quality: options.quality ?? 72, timeout: 20_000 });
+          const view = hasInteraction ? await command({ op: "view" }) : { ok: true, frame: -1, blocked: false, sceneId: null, view: null };
+          captures.push({ index, label: step.label ?? `step ${index + 1}`, frame: view.frame, image, mimeType: "image/jpeg", stats: analyzePng(png) });
+          record(index, step.op, view, { detail: step.label });
+        } else if (step.op === "expect") {
+          const view = await command({ op: "view" });
+          const failures: string[] = [];
+          if (step.blocked !== undefined && view.blocked !== step.blocked) failures.push(`blocked is ${view.blocked}`);
+          if (step.checkpoint !== undefined && (view.view?.checkpoint?.id ?? null) !== step.checkpoint) failures.push(`checkpoint is ${view.view?.checkpoint?.id ?? "none"}`);
+          if (step.sceneId !== undefined && view.sceneId !== step.sceneId) failures.push(`scene is ${view.sceneId}`);
+          if (step.frameAtLeast !== undefined && view.frame < step.frameAtLeast) failures.push(`frame ${view.frame} < ${step.frameAtLeast}`);
+          if (step.frameAtMost !== undefined && view.frame > step.frameAtMost) failures.push(`frame ${view.frame} > ${step.frameAtMost}`);
+          for (const [key, value] of Object.entries(step.state ?? {}))
+            if (JSON.stringify(view.view?.state[key]) !== JSON.stringify(value)) failures.push(`${key} is ${JSON.stringify(view.view?.state[key])}`);
+          if (step.text) {
+            const frame = page.frames().find((candidate) => candidate !== page.mainFrame());
+            const text = await frame?.locator(step.text.selector).first().textContent({ timeout: 3000 }).catch(() => null);
+            if (!text?.includes(step.text.contains)) failures.push(`text of ${step.text.selector} is ${JSON.stringify(text?.slice(0, 80) ?? null)}`);
+          }
+          record(index, step.op, { ...view, ok: failures.length === 0, ...(failures.length ? { error: "Expectation failed: " + failures.join("; ") } : {}) });
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message.split("\n")[0] : String(error);
+        log.push({ index, op: step.op, ok: false, frame: -1, sceneId: null, blocked: false, checkpoint: null, error: message });
+        if (/Target closed|crashed|Visual rendering failed/i.test(message)) break;
+      }
+    }
+  } catch (error) {
+    errors.push(error instanceof Error ? error.message.split("\n")[0] : String(error));
+  } finally {
+    await session.close();
+  }
+  return { log, captures, errors: [...new Set([...session.diagnostics, ...errors])].slice(0, 20), metrics: { totalMs: Date.now() - started } };
+}
+
+/**
+ * Renders a range of the production's mixed timeline audio offline (48 kHz stereo float), through the
+ * same offline mixer as MP4 export. `select` keeps only some clips (e.g. one category) for per-bus
+ * measurements.
+ */
+export async function renderAudioPcm(production: Production, start: number, duration: number, resources: Resource[],
+  signedAssets: Record<string, string>, signal: AbortSignal): Promise<Float32Array> {
+  const expected = Math.round(duration * 48_000) * 2;
+  if (expected <= 0 || duration > 180) throw new Error("Choose an audio range of at most three minutes.");
+  const chunks: Buffer[] = [];
+  let bytes = 0;
+  const session = await openRenderSession(production, { width: 320, height: 180 }, resources, signedAssets, signal, {
+    subtitles: null,
+    audioSink: async (chunk) => {
+      if (chunk.length > 384_000 || bytes + chunk.length > expected * 4) return false;
+      chunks.push(Buffer.from(chunk)); bytes += chunk.length;
+      return true;
+    },
+  });
+  try {
+    await deadline(session.page.evaluate(({ start, duration }) => window.wisnipRenderer!.audio(start, duration), { start, duration }),
+      180_000, "Offline audio rendering timed out.");
+  } finally {
+    await session.close();
+  }
+  const all = Buffer.concat(chunks);
+  return new Float32Array(all.buffer, all.byteOffset, Math.floor(all.length / 4));
+}

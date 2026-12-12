@@ -11,6 +11,8 @@ import { loadWorkingProduction } from "../../production/service.server";
 import type { FrameRenderer, RenderRequest, RenderedFrame } from "../tools/registry";
 
 let queue: Promise<unknown> = Promise.resolve();
+/** One headless render at a time per process (frames, execution sessions, offline audio). */
+export function exclusiveRender<T>(task: () => Promise<T>): Promise<T> { return exclusive(task); }
 function exclusive<T>(task: () => Promise<T>): Promise<T> {
   const run = queue.then(task, task);
   queue = run.catch(() => {});

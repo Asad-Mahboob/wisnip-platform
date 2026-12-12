@@ -216,6 +216,11 @@ describe("Interactive Timeline runtime", () => {
     expect(runtime.advance(10)).toMatchObject({ blocked: true });
     expect(runtime.getSnapshot().clock.frame).toBe(90);
     runtime.completeCheckpoint({ dropped: true });
+    // A checkpoint reached by simulation does not start real-time playback when completed.
+    expect(runtime.getSnapshot().clock.status).not.toBe("playing");
+    // Advance is relative to the current position (regression: it was treated as an absolute time).
+    runtime.advance(1);
+    expect(runtime.getSnapshot().clock.frame).toBe(120);
     expect(runtime.advance(20).blocked).toBe(false);
     expect(runtime.getSnapshot().clock.status).toBe("ended");
     runtime.dispose();

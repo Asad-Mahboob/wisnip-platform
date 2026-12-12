@@ -64,6 +64,12 @@ export class MemoryAiStore implements AiStore {
     if (conversation) conversation.updatedAt = now();
     return row;
   }
+  private workspaces = new Map<string, unknown>();
+  async getWorkspace(conversationId: string) { return structuredClone(this.workspaces.get(conversationId) ?? null); }
+  async saveWorkspace(conversationId: string, workspace: unknown) {
+    if (!this.conversations.has(conversationId)) throw new Error("Conversation not found.");
+    this.workspaces.set(conversationId, structuredClone(workspace));
+  }
   async attachProject(conversationId: string, projectId: string | null) {
     const row = this.conversations.get(conversationId);
     if (!row) throw new Error("Conversation not found.");

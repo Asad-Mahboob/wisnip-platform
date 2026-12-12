@@ -16,6 +16,7 @@ import { authorizeCall, executeTool, forModel, requiresApproval, stableHash, Too
 import type { AiPageContext, ChatMessage, ContentPart, ToolCall, TurnAuthority } from "../types";
 import type { ToolSpec } from "../providers/openai-compatible";
 import { projectBrief } from "../creative/project";
+import { markPerceived, workspaceContext } from "../tools/workspace-tools.server";
 import { checkpointBeforeChange, prepareProposal, recordRejection } from "../creative/proposal.server";
 import { referencesForPrompt } from "../creative/references.server";
 import { loadWorkingProduction } from "../../production/service.server";
@@ -240,6 +241,9 @@ export function buildAssistantGraph(deps: AssistantDeps, checkpointer: BaseCheck
             : "No creative direction is recorded for it yet.");
       }
     }
+    const workspace = await workspaceContext(ctx, deps.context?.studio
+      ? { productionId: deps.context.studio.productionId, sceneId: deps.context.studio.sceneId, unsaved: deps.context.studio.unsaved } : undefined).catch(() => "");
+    if (workspace) parts.push(workspace);
     if (productionId || conversation?.projectId || authorityOf(state).change) {
       const references = await referencesForPrompt(ctx.db, { query: lastUserText(state.messages).slice(0, 400) }, 2, { includeCode: false }).catch(() => "");
       if (references) parts.push("Possibly relevant human-approved references (read one with get_creative_reference for its code):\n" + references);
@@ -291,6 +295,8 @@ export function buildAssistantGraph(deps: AssistantDeps, checkpointer: BaseCheck
     let result;
     try {
       result = await ask(conversation, vision);
+      // A vision-capable model received the images: observations that produced them are now "seen".
+      if (vision) await markPerceived(ctx);
     } catch (error) {
       // Every vision-capable model failed (e.g. the provider's image screening is down). Continue on a text model
       // with the images described, or explicitly marked as not inspected, instead of failing the whole turn.

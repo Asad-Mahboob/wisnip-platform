@@ -62,6 +62,9 @@ export interface AiStore {
   appendMessage(input: Omit<MessageRow, "id" | "createdAt">): Promise<MessageRow>;
   /** Attaches (or detaches, with null) a creative project to a conversation. */
   attachProject(conversationId: string, projectId: string | null): Promise<void>;
+  /** The AI's logical Studio workspace for a conversation (see ai/workspace/workspace.ts); empty when none. */
+  getWorkspace(conversationId: string): Promise<unknown>;
+  saveWorkspace(conversationId: string, workspace: unknown): Promise<void>;
 
   createProject(input: { title: string; format: ProjectFormat; state: ProjectState }): Promise<ProjectRow>;
   getProject(id: string): Promise<ProjectRow | null>;

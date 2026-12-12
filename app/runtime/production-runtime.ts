@@ -282,10 +282,14 @@ export class ProductionRuntime {
     this.clock.setBarrier(barrier === null ? null : barrier / this.production.settings.fps, () => this.reachCheckpoint());
   }
 
-  /** The clock stopped on a checkpoint: narration and timeline audio stop; playback resumes on completion. */
-  private reachCheckpoint(): void {
+  /**
+   * The clock stopped on a checkpoint: narration and timeline audio stop. Playback resumes on completion
+   * when it was playing (the barrier stopped it); a checkpoint reached by simulated advance does not
+   * start real-time playback.
+   */
+  private reachCheckpoint(fromPlayback = true): void {
     if (this.disposed) return;
-    this.resumeAfterBlock = true;
+    if (fromPlayback) this.resumeAfterBlock = true;
     this.audioRuntime?.scheduler.reset();
     this.syncAmbience();
     this.refreshSnapshot();
@@ -358,7 +362,7 @@ export class ProductionRuntime {
     this.assertAvailable();
     const fps = this.production.settings.fps;
     const total = this.clock.getSnapshot().durationInFrames;
-    let target = Math.min(total, Math.round(seconds * fps));
+    let target = Math.min(total, this.clock.getSnapshot().frame + Math.round(seconds * fps));
     for (let guard = 0; guard < 4 * this.production.scenes.length + 8; guard++) {
       const frame = this.clock.getSnapshot().frame;
       if (this.isBlocked() || frame >= target) break;
@@ -369,7 +373,7 @@ export class ProductionRuntime {
       else this.clock.seekFrame(stop);
       if (this.clock.getSnapshot().frame < stop) target = Math.max(target, this.clock.getSnapshot().frame); // routed to the end
     }
-    if (this.isBlocked()) this.reachCheckpoint();
+    if (this.isBlocked()) this.reachCheckpoint(false);
     return { blocked: this.isBlocked(), time: this.clock.getSnapshot().time };
   }
 

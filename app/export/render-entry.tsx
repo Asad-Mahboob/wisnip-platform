@@ -144,6 +144,13 @@ window.wisnipRenderer = {
       await new Promise<void>((resolve, reject) => {
         waiter = { frame, resolve, reject };
         runtime.seekFrame(frame);
+        // Under the viewer policy a seek can be clamped to a waiting checkpoint or redirected past a
+        // skipped branch: wait for the frame the runtime actually landed on.
+        const actual = runtime.getSnapshot().clock.frame;
+        if (actual !== frame) {
+          if (actual === rendered) { waiter = undefined; resolve(); }
+          else waiter.frame = actual;
+        }
       });
     }
     await paint();

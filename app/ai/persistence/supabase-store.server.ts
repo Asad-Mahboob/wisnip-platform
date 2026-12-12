@@ -109,6 +109,13 @@ export class SupabaseAiStore implements AiStore {
     void this.db.from("ai_conversations").update({ updated_at: new Date().toISOString() }).eq("id", input.conversationId).then(() => {});
     return message(row);
   }
+  async getWorkspace(conversationId: string) {
+    const row = maybe(await this.db.from("ai_conversations").select("workspace").eq("id", conversationId).maybeSingle()) as Row | null;
+    return row?.workspace ?? null;
+  }
+  async saveWorkspace(conversationId: string, workspace: unknown) {
+    maybe(await this.db.from("ai_conversations").update({ workspace }).eq("id", conversationId));
+  }
   async attachProject(conversationId: string, projectId: string | null) {
     maybe(await this.db.from("ai_conversations").update({ project_id: projectId, updated_at: new Date().toISOString() }).eq("id", conversationId));
   }
