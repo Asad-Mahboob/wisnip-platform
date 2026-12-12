@@ -16,6 +16,19 @@ import { read } from "./playback-request";
 import { prepareSceneWindow } from "./scene-window";
 import { playbackResources } from "./playback-resources";
 import { playbackDiagnostic, playbackError } from "./playback-diagnostics";
+import { InteractionOverlay } from "./interaction-overlay";
+
+/** Interactive Timeline sessions (state, completed checkpoints, branches) persist per viewer, entry and revision. */
+function savedInteraction(key: string, value?: string | null) {
+  try {
+    if (value === null) localStorage.removeItem(key);
+    else if (value !== undefined) localStorage.setItem(key, value);
+    else return localStorage.getItem(key);
+  } catch {
+    // Storage may be unavailable (privacy settings) or full; the session then lasts for this page only.
+  }
+  return null;
+}
 
 const loadVisualPreview = () => import("../runtime/visual/visual-preview");
 // Fetch the visual runtime module with the player instead of after the
@@ -93,6 +106,7 @@ export default function Player({ entry, revision, active, playbackEnabled = true
   const historyAt = useRef<{ time: number; position: number; completed: boolean }>(undefined);
   const flowOwner = mode === "flow" || mode === "exploration" ? (user?.id ?? "guest") + "-" : "";
   const positionKey = `wisnip-position-${flowOwner}${entry}-${revision}`;
+  const interactionKey = `wisnip-interaction-${user?.id ?? "guest"}-${entry}-${revision}`;
   const position = useRef(start);
   const openingSnapshot = useRef(opening);
   openingSnapshot.current = opening;
@@ -148,6 +162,7 @@ export default function Player({ entry, revision, active, playbackEnabled = true
     let instance: ProductionRuntime | undefined;
     let unsubscribe: (() => void) | undefined;
     let lifecycle: (() => void) | undefined;
+    let interactionSaving: (() => void) | undefined;
     setError(""); setAudioError(false); setAudioContextState(undefined); setSnapshot(null); setSceneBuffering(false); setBuffering(false); setFirstFrame(false); setPrepared(false); setReady(false); setVideoActive(false); setRuntime(null); setProductionData(null);
     acknowledgedFrame.current = undefined;
     const url = productionUrl(entry, revision) + (preview && background ? "?preview=1" : "");
@@ -236,6 +251,7 @@ export default function Player({ entry, revision, active, playbackEnabled = true
         position.current = value.clock.time;
         const previous = lastPublished;
         if (previous && value.clock.status === "playing" && previous.clock.status === "playing" &&
+          value.interaction?.version === previous.interaction?.version &&
           Math.abs(value.clock.time - previous.clock.time) < .1 &&
           value.scene?.scene.id === previous.scene?.scene.id &&
           value.subtitles.length === previous.subtitles.length &&
@@ -248,6 +264,17 @@ export default function Player({ entry, revision, active, playbackEnabled = true
         diagnostic("lifecycle-" + value.status, value.error ? playbackError(value.error) : undefined);
         if (value.status === "error") setError("Playback is unavailable.");
       });
+      // A resumed Interactive Timeline restores its state before the position, so completed checkpoints and
+      // chosen branches are kept; without a matching session the seek is clamped to the first open checkpoint.
+      if (r.interaction && !background && !inLibrary) {
+        const stored = savedInteraction(interactionKey);
+        if (stored) {
+          try { if (!r.restoreInteraction(JSON.parse(stored))) savedInteraction(interactionKey, null); }
+          catch { savedInteraction(interactionKey, null); }
+        }
+        const interaction = r.interaction;
+        interactionSaving = interaction.subscribe(() => savedInteraction(interactionKey, JSON.stringify(interaction.serialize())));
+      }
       const saved = start || (inLibrary ? 0 : Number(savedPosition(positionKey) || position.current));
       r.seek(Number.isFinite(saved) ? saved : 0);
       if (loader) {
@@ -272,13 +299,13 @@ export default function Player({ entry, revision, active, playbackEnabled = true
     }).catch(error => fail("initialization-failed", error));
     return () => {
       clearTimeout(moduleTimer);
-      abort.abort(); unsubscribe?.(); lifecycle?.();
+      abort.abort(); unsubscribe?.(); lifecycle?.(); interactionSaving?.();
       sceneWindow.current = undefined;
       resourceLoader.current = undefined;
       if (instance && !inLibrary) savedPosition(positionKey, String(position.current));
       instance?.dispose();
     };
-  }, [entry, revision, attempt, language, background, background && motion, positionKey, start, preview, fitExploration, mode, inLibrary]);
+  }, [entry, revision, attempt, language, background, background && motion, positionKey, interactionKey, start, preview, fitExploration, mode, inLibrary]);
 
   const fetchRevision = useCallback(async (resource: string, revision: string, signal?: AbortSignal) => {
     if (preview && background) return (await read<{ resource: Resource }>(
@@ -502,7 +529,8 @@ export default function Player({ entry, revision, active, playbackEnabled = true
     if (!event || typeof event !== "object") return;
     const value = event as { type?: unknown; id?: unknown; canvas?: boolean };
     if (value.type === "wisnip:exploration-gesture") recordExploration();
-    if (value.type === "wisnip:surface-tap" && !background &&
+    const interacting = !!runtime && (runtime.isBlocked() || !!runtime.getSnapshot().interaction?.region);
+    if (value.type === "wisnip:surface-tap" && !background && !interacting &&
       (!value.canvas || productionData?.settings.mode === "timeline")) toggle();
     if (value.type === "wisnip:library" && runtime && typeof value.id === "string" &&
       Array.isArray(productionData?.properties.libraryEntryIds) && productionData?.properties.libraryEntryIds.includes(value.id))
@@ -552,6 +580,8 @@ export default function Player({ entry, revision, active, playbackEnabled = true
       ? { bottom: Math.max(0, Math.min(90, subtitleTrack.style.bottom)) + "%" } : undefined}>
       <span style={subtitleStyle(subtitleTrack?.style ?? {})}>{subtitleContent}</span>
     </div>}
+    {runtime && ready && !background && !error && snapshot?.interaction && <InteractionOverlay runtime={runtime} view={snapshot.interaction}
+      onContinue={() => { if (!muted) unlock(true); showControls(); }} onActivity={showControls}/>}
     {indicator && <div className="wp-play-indicator" aria-hidden="true">{indicator === "play" ? <Play/> : <Pause/>}</div>}
     {(!settled || !reveal) && !error && !background &&
       <Skeleton variant={mode === "exploration" && !prepared ? "exploration" : "flow"} label="Loading playback"/>}
@@ -561,7 +591,7 @@ export default function Player({ entry, revision, active, playbackEnabled = true
       <div className="wp-player-status" role="alert">Audio is unavailable. <button onClick={audio}>Retry audio</button>
         <button onClick={() => setMuted(true)}>Continue muted</button></div>}
     {error && !background && <div className="wp-player-status" role="alert">{error} <button onClick={() => visualModuleFailed.current ? window.location.reload() : retry(value => value + 1)}>Retry</button></div>}
-    {!background && !error && !interactiveExploration && (mode !== "exploration" || productionData) && <div className={`wp-player-controls ${mode === "journey" && playing && !controls ? "wp-controls-faded" : ""}`}>
+    {!background && !error && !interactiveExploration && (mode !== "exploration" || productionData) && <div className={`wp-player-controls ${mode === "journey" && (playing || !!snapshot?.interaction?.checkpoint) && !controls ? "wp-controls-faded" : ""}`}>
       <input className="wp-seek" aria-label="Playback position" type="range" min="0" max={clock?.durationInSeconds ?? 1}
         step="0.05" value={clock?.time ?? 0} style={mode === "flow" && clock && clock.durationInSeconds > 0
           ? { backgroundSize: 100 * clock.time / clock.durationInSeconds + "% 3px, 100% 3px" } : undefined} disabled={!ready} onChange={event => {

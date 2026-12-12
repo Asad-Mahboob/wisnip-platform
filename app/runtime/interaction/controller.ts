@@ -77,6 +77,7 @@ export class InteractionController {
   private entered = new Map<string, InteractionState>();
   private policy: InteractionPolicy;
   private version = 0;
+  private presented = "|";
   private listeners = new Set<() => void>();
 
   constructor(production: Pick<Production, "scenes" | "interaction">, policy: InteractionPolicy = "viewer") {
@@ -220,6 +221,13 @@ export class InteractionController {
   view(frame: number): InteractionView {
     const blocked = this.blockedAt(frame);
     const region = this.activeRegion(frame);
+    // Blocking and regions are derived from the position, not stored state. The version must still change
+    // when they do, because hosts and the sandbox forward the view only when its version changes.
+    const presented = (blocked?.checkpoint.id ?? "") + "|" + (region?.id ?? "");
+    if (presented !== this.presented) {
+      this.presented = presented;
+      this.version++;
+    }
     const outcomes = this.outcomes();
     return {
       policy: this.policy,

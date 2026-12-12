@@ -137,6 +137,19 @@ describe("Interaction controller", () => {
     expect(new InteractionController(changed).restore(session)).toBe(false);
     expect(b.restore({ ...session, completions: [{ checkpointId: "drop", outcome: "forged" }] })).toBe(false);
   });
+
+  it("changes the view version when blocking or the active region changes, not only when state changes", () => {
+    // Regression: hosts forward the view to the sandbox only on a version change; blocking is derived from
+    // the position, so a production never learned that its checkpoint was waiting.
+    const controller = new InteractionController(gravityFilm());
+    const inRegion = controller.view(10).version;
+    const between = controller.view(70).version;
+    const blocked = controller.view(90);
+    expect(between).not.toBe(inRegion);
+    expect(blocked.checkpoint?.id).toBe("drop");
+    expect(blocked.version).not.toBe(between);
+    expect(controller.view(90).version).toBe(blocked.version); // stable while nothing changes
+  });
 });
 
 describe("Interactive Timeline runtime", () => {

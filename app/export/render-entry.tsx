@@ -8,6 +8,17 @@ import { ProductionRuntime } from "../runtime/production-runtime";
 import { VisualPreview } from "../runtime/visual/visual-preview";
 import { subtitleStyle } from "../studio/subtitle-designer";
 import type { Resource } from "../resources/types";
+import type { InteractionPolicy, InteractionView } from "../runtime/interaction/controller";
+
+/** Host-side Interactive Timeline commands for bounded AI execution (never exposed to production code). */
+export type RendererInteractionCommand =
+  | { op: "policy"; value: InteractionPolicy }
+  | { op: "set"; values: Record<string, unknown> }
+  | { op: "complete"; skip?: boolean }
+  | { op: "advance"; seconds: number }
+  | { op: "reset" }
+  | { op: "view" };
+export type RendererInteractionResult = { ok: boolean; error?: string; frame: number; blocked: boolean; sceneId: string | null; view: InteractionView | null };
 
 export type RenderInput = {
   production: Production;
@@ -23,6 +34,9 @@ declare global {
       open(input: RenderInput): Promise<void>;
       frame(frame: number): Promise<void>;
       audio(start: number, duration: number): Promise<void>;
+      interaction(command: RendererInteractionCommand): Promise<RendererInteractionResult>;
+      /** Waits until the current clock frame (and interaction state) has been rendered and painted. */
+      settle(): Promise<number>;
     };
   }
 }
@@ -74,7 +88,9 @@ window.wisnipRenderer = {
     input = { production, resources, assetUrls, subtitles, inlineRuntime };
     const visualProduction = structuredClone(production);
     for (const scene of visualProduction.scenes) scene.audio = [];
-    runtime = new ProductionRuntime(visualProduction, undefined, { requireVisual: true });
+    // Frame capture and export address the document's linear frames, so the author policy (every scene
+    // eligible, no blocking) is the default; bounded AI execution switches to viewer or canonical.
+    runtime = new ProductionRuntime(visualProduction, undefined, { requireVisual: true, interactionPolicy: "author" });
     runtime.quality.setMode("ultra");
     runtime.attachResources({ provider: async ({ resourceId, revisionId }) =>
       resources.find(({ id, revisionId: revision }) => id === resourceId && revision === revisionId) });
@@ -91,6 +107,36 @@ window.wisnipRenderer = {
   },
   async audio(start, duration) {
     await renderOfflineAudio(input.production, runtime.getPreparedResources() ?? new PreparedResources([]), input.assetUrls, start, duration);
+  },
+  async interaction(command) {
+    const result = (ok: boolean, error?: string): RendererInteractionResult => {
+      const snapshot = runtime.getSnapshot();
+      return { ok, ...(error && { error }), frame: snapshot.clock.frame, blocked: runtime.isBlocked(),
+        sceneId: snapshot.scene?.scene.id ?? null, view: snapshot.interaction };
+    };
+    if (!runtime.interaction) return result(false, "This production has no Interactive Timeline.");
+    switch (command.op) {
+      case "policy": runtime.setInteractionPolicy(command.value); return result(true);
+      case "set": { const outcome = runtime.setInteractionValues(command.values, "author"); return result(outcome.ok, outcome.ok ? undefined : outcome.error); }
+      case "complete": { const outcome = runtime.completeCheckpoint(undefined, { skip: command.skip }); return result(outcome.ok, outcome.ok ? undefined : outcome.error); }
+      case "advance": runtime.advance(Math.max(0, Math.min(600, command.seconds))); return result(true);
+      case "reset": runtime.interaction.reset(); runtime.seekFrame(0); return result(true);
+      default: return result(true);
+    }
+  },
+  async settle() {
+    if (failure) throw failure;
+    const frame = runtime.getSnapshot().clock.frame;
+    if (frame !== rendered) {
+      await new Promise<void>((resolve, reject) => {
+        waiter = { frame, resolve, reject };
+        setTimeout(() => { if (waiter?.frame === frame && rendered !== frame) runtime.seekFrame(frame); }, 50);
+      });
+    }
+    await paint();
+    await paint();
+    if (failure) throw failure;
+    return runtime.getSnapshot().clock.frame;
   },
   async frame(frame) {
     if (failure) throw failure;

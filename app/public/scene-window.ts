@@ -27,6 +27,8 @@ export function prepareSceneWindow(runtime: ProductionRuntime, production: Produ
   let current = -1;
   let buffering = false;
   let lastSnapshot: RuntimeSnapshot | null = null;
+  /** Branch targets prepared ahead of a jump (kept out of window eviction until the next scene change). */
+  const keep = new Set<number>();
 
   function prepare(index: number) {
     const list = programs.get(index);
@@ -81,13 +83,15 @@ export function prepareSceneWindow(runtime: ProductionRuntime, production: Produ
         if (list.length) programs.set(0, list);
       }
       failed.clear();
+      const targets = new Set(keep);
+      keep.clear();
       for (const [index, controller] of requests) {
-        if (index >= current && index <= current + LOOKAHEAD_SCENES) continue;
+        if ((index >= current && index <= current + LOOKAHEAD_SCENES) || (targets.has(index) && index > current)) continue;
         requests.delete(index);
         controller.abort();
       }
       for (const index of loaded) {
-        if (index >= current - 1 && index <= current + LOOKAHEAD_SCENES) continue;
+        if ((index >= current - 1 && index <= current + LOOKAHEAD_SCENES) || (targets.has(index) && index > current)) continue;
         loaded.delete(index);
         bytes.delete(index);
         programs.delete(index);
@@ -110,6 +114,19 @@ export function prepareSceneWindow(runtime: ProductionRuntime, production: Produ
       return;
     }
     if (missing) return;
+    // Interactive Timeline: while a checkpoint waits for the viewer, prepare every scene its outcomes can
+    // jump to, so the chosen branch starts without buffering. Bounded by the outcome count (at most 8).
+    const waiting = snapshot.interaction?.checkpoint;
+    if (waiting) {
+      const checkpoint = production.interaction?.checkpoints.find((item) => item.id === waiting.id);
+      for (const outcome of checkpoint?.outcomes ?? []) {
+        const index = outcome.goto ? production.scenes.findIndex((scene) => scene.id === outcome.goto) : -1;
+        if (index > current) {
+          if (!keep.has(index)) keep.add(index);
+          request(index, "low");
+        }
+      }
+    }
     // Look ahead, also while paused (a viewer who has not pressed Play yet is
     // preparation time): scenes whose shaders need compiling are fetched early
     // (in order, one at a time); others only shortly before their boundary.
