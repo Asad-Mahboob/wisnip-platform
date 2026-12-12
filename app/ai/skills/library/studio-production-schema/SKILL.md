@@ -19,7 +19,17 @@ Production = {
   resources: { id /* import alias */: string; resourceId: uuid; revisionId: uuid; parameters: JsonObject }[];
   scenes: Scene[] /* at least one */;
   properties: JsonObject;
+  interaction?: InteractionDefinition /* hybrid (Interactive Timeline) only; author with set_interaction */;
 }
+InteractionDefinition = { version: 1;
+  variables: { key; label; type: "number" | "boolean" | "choice" | "text"; default; min?; max?; step?; options?; viewer?: boolean }[];
+  checkpoints: { id; label; sceneId; frame /* scene-relative */; prompt; require?: Condition; requireMessage?; skippable?;
+    outcomes: { id; label; when?: Condition; set?: { [key]: value }; goto?: sceneId /* forward only */ }[] /* ≥1, first match wins */ }[];
+  regions: { id; label; sceneId; startFrame; durationInFrames; keys: string[] /* viewer variables writable while playing */; hint? }[];
+  routes: { sceneId; when: Condition }[]   /* the scene plays only when the condition holds */;
+  sounds: { id; audioId /* clip with properties.interactionOnly: true */; checkpointId?; ambience? }[] }
+Condition = { key; op: "eq"|"ne"|"gt"|"gte"|"lt"|"lte"; value } | { key; in: value[] } | { all: Condition[] } | { any: Condition[] }
+  | { not: Condition } | { completed: checkpointId } | { checkpoint: checkpointId; outcome: outcomeId }
 Scene = {
   id: string; name: string; durationInFrames: int > 0;
   code?: { language: "javascript" | "jsx" | "typescript" | "tsx"; source: string };  // the scene's own component
@@ -41,7 +51,9 @@ All frame numbers are **scene-relative integers**. Seconds = frames / fps. A sce
 ## Modes
 - `timeline` — cinematic, plays on a clock; Flow Summaries, Journey episodes. Narration/score are normal here.
 - `interactive` — self-paced; the player does **not** advance time. The sandbox fits the width and the content's own height decides layout. Library bodies must be `interactive`; Explorations are `interactive` or `hybrid`. Do not add narration, a score or timed subtitles unless the request asks for them.
-- `hybrid` — a timed presentation that can also be explored interactively.
+- `hybrid` — **Interactive Timeline**: plays like a timeline (narration, subtitles, cinematic animation), while the learner acts continuously
+  in regions and at blocking checkpoints where the clock waits; outcomes set shared state, routes and forward jumps branch. Requires an
+  `interaction` definition. Read the interactive-timeline skill. A hybrid production without `interaction` plays as a plain timeline.
 
 ## Rendering structure
 A scene's `code` default export is a React component receiving the runtime props (see the *threejs-runtime* skill). Each enabled visual element active at the current frame is rendered as a child component with its own `frame`/`time` relative to the element's `startFrame`. Elements with `resourceRefId` render the pinned resource's entry point and receive `parameters` from the reference. Nested `children` render inside their parent component's `children` prop.

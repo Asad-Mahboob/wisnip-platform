@@ -136,3 +136,29 @@ describe("observation cache", async () => {
     expect(cache.size).toBe(1);
   });
 });
+
+describe("teaching the AI Interactive Timelines", async () => {
+  const { SkillCatalog } = await import("../app/ai/skills/catalog");
+  const { lintSceneRuntime, checkSceneCode } = await import("../app/ai/tools/scene-code.server");
+  const { codeIssues } = await import("../app/ai/tools/production-tools.server");
+  const { createProduction, createScene } = await import("../app/production");
+
+  it("selects the interactive-timeline skill for checkpoint and branching requests", () => {
+    const selected = new SkillCatalog().select({ stage: "chat", text: "Make an interactive timeline where the learner predicts, then a checkpoint and a branch", limit: 4 });
+    expect(selected.map((s) => s.slug)).toContain("interactive-timeline");
+  });
+
+  it("accepts @wisnip/interaction in Interactive Timelines only and checks written keys", () => {
+    const source = `import { useInteraction } from "@wisnip/interaction";\nexport default function S() { const ix = useInteraction(); return <button onClick={() => ix.set({ g: 3, secret: 1 })}>go</button>; }`;
+    expect(checkSceneCode({ language: "jsx", source }, []).ok).toBe(true);
+    expect(lintSceneRuntime(source, "timeline").join(" ")).toMatch(/only in Interactive Timelines/);
+    expect(lintSceneRuntime(source, "hybrid").join(" ")).not.toMatch(/Interactive Timelines/);
+    const p = createProduction("T", { width: 640, height: 360, fps: 30, mode: "hybrid" });
+    p.scenes = [Object.assign(createScene("A", 60), { id: "a", code: { language: "jsx" as const, source } })];
+    p.interaction = { version: 1, variables: [{ key: "g", label: "g", type: "number", default: 9.8, min: 1, max: 30, viewer: false }],
+      checkpoints: [], regions: [], routes: [], sounds: [] } as never;
+    const issues = codeIssues(p).join(" ");
+    expect(issues).toMatch(/"g", which is not viewer-writable/);
+    expect(issues).toMatch(/"secret", which is not a declared variable/);
+  });
+});

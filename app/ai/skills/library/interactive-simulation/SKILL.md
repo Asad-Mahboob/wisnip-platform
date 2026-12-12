@@ -1,6 +1,6 @@
 ---
 name: interactive-simulation
-description: "Building self-paced interactive Wisnip productions (mode interactive or hybrid): React state and controls, simulations stepped by user time rather than the timeline, fit-width layout, edition theme tokens, Library links, accessibility, and testing interaction states. Use for Explorations, Library bodies, simulations, calculators and any request for something the learner explores at their own pace."
+description: "Building self-paced interactive Wisnip productions (mode interactive; for films with checkpoints see interactive-timeline): React state and controls, simulations stepped by user time rather than the timeline, fit-width layout, edition theme tokens, Library links, accessibility, and testing interaction states. Use for Explorations, Library bodies, simulations, calculators and any request for something the learner explores at their own pace."
 compatibility: Wisnip Visual Runtime interactive mode (fit-width sandbox, public interactions)
 metadata:
   version: "1.0.0"
@@ -12,7 +12,8 @@ metadata:
 # Interactive productions and simulations
 
 ## What changes in interactive mode
-- Set `settings.mode = "interactive"` (or `"hybrid"` when a timed presentation is also wanted). The player does **not** play the timeline: `playing` is false and `frame` does not advance. All change comes from the learner.
+- Set `settings.mode = "interactive"`. The player does **not** play the timeline: `playing` is false and `frame` does not advance. All change comes from the learner.
+  (A narrated film the learner takes part in, with checkpoints and branches, is an **Interactive Timeline** (`hybrid`), not this; see the interactive-timeline skill.)
 - The sandbox is **fit-width**: content is scaled to the container width and the document height is measured from your content (`scrollHeight`). Design for a column layout that grows vertically; never assume a fixed viewport height.
 - **No narration, score or timed subtitles** unless the requirements explicitly ask for audio. A self-paced production is not a film with controls on top.
 - One scene is usual. Give it a duration that does not matter (e.g. 1 frame per second of nominal length); it is not played.

@@ -5,7 +5,7 @@ import { exportSkillArchive, importSkillArchive } from "../app/ai/skills/store.s
 import { createZip, readZip } from "../app/lib/zip.server";
 import { checkSceneCode } from "../app/ai/tools/scene-code.server";
 
-const EXPECTED = ["character-animation", "cinematic-storytelling", "creative-collaboration", "exploration-design", "flow-authoring", "glsl-shaders", "interactive-simulation", "journey-authoring", "library-authoring", "narration-audio-sync", "narrative-development", "performance-optimization", "production-debugging", "quality-evaluation", "scientific-discovery", "scientific-visualization", "sound-and-music", "studio-production-schema", "svg-canvas-programming", "threejs-runtime", "wisnip-product-knowledge", "wisnip-production-lessons"];
+const EXPECTED = ["character-animation", "cinematic-storytelling", "creative-collaboration", "exploration-design", "flow-authoring", "glsl-shaders", "interactive-simulation", "interactive-timeline", "journey-authoring", "library-authoring", "narration-audio-sync", "narrative-development", "performance-optimization", "production-debugging", "quality-evaluation", "scientific-discovery", "scientific-visualization", "sound-and-music", "studio-production-schema", "svg-canvas-programming", "threejs-runtime", "wisnip-product-knowledge", "wisnip-production-lessons"];
 
 describe("agent skills format", () => {
   it("ships the built-in skills, each valid under the Agent Skills specification", () => {

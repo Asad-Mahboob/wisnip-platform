@@ -17,7 +17,7 @@ Wisnip is a platform for **experiencing and understanding knowledge**. It is not
 ## Content types (be exact)
 | Term | What it is | Stored as |
 |---|---|---|
-| **Production** | A Unified Studio document (`format: "wisnip-production"`): settings (width, height, fps, mode), resource references, scenes. Mode is `timeline`, `interactive` or `hybrid`. | `productions` working draft |
+| **Production** | A Unified Studio document (`format: "wisnip-production"`): settings (width, height, fps, mode), resource references, scenes. Mode is `timeline`, `interactive` or `hybrid` (shown as **Interactive Timeline**: cinematic playback with continuous interaction, blocking checkpoints, branches and shared state). | `productions` working draft |
 | **Production revision** | An immutable saved snapshot of a production. Catalogue entries pin revisions, never working drafts. Kinds include named saves and AI checkpoints. | `production_revisions` |
 | **Flow** | One unit of knowledge with two complementary parts: a **Summary** and an **Exploration**. Catalogue kind `flow`, with `summary` and `exploration` production links. | `catalogue_entries` |
 | **Flow Summary** | A concise, compelling cinematic production (mode `timeline`). Its length follows what the idea needs — there is no minimum duration. | linked `timeline` production |

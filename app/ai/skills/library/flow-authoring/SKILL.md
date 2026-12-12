@@ -13,7 +13,7 @@ metadata:
 
 ## Deliverables
 1. **Summary** — `timeline` production: concise, cinematic, the essential idea made memorable. Length follows the idea.
-2. **Exploration** — `interactive` (or `hybrid`) production: lets the learner probe the mechanism, vary parameters, test predictions, see edge cases. It must add depth the Summary could not: different representation, quantitative reasoning, counter-examples, or learner agency.
+2. **Exploration** — `interactive` production, or an Interactive Timeline (`hybrid`) when a narrated film in which the learner acts and decides teaches better: lets the learner probe the mechanism, vary parameters, test predictions, see edge cases. It must add depth the Summary could not: different representation, quantitative reasoning, counter-examples, or learner agency.
 3. **Library entries** — for each essential concept the Flow depends on (typically 2–5): reuse an existing entry when one fits (search by title and aliases first); create a new one only when none exists.
 4. **Links** — subtitle cues reference Library entries through `libraryReferences` (character ranges of the cue text) and interactive scenes use `data-library-id`.
 5. **Flow draft** — catalogue `flow` with title, description, subject/topic when known, artwork when available, `summary` and `exploration` links (`{ productionId, revisionId }` — a revision is pinned when one is saved; drafts may link with `revisionId: null` until review).

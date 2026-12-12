@@ -51,7 +51,29 @@ export function codeIssues(production: Production): string[] {
     const layers = (elements: ProductionScene["visuals"], path: string): string[] => elements.flatMap((element) =>
       [...(element.code ? check(`${path} › layer "${element.name}" (${element.id})`, element.code) : []), ...layers(element.children, `${path} › "${element.name}"`)]);
     return [...(scene.code ? check(label, scene.code) : []), ...layers(scene.visuals, label)];
-  });
+  }).concat(interactionCodeIssues(production));
+}
+
+/**
+ * Interactive Timeline consistency between code and definition: keys written with set({...}) must be
+ * declared viewer-writable variables (the host would reject the writes at runtime).
+ */
+function interactionCodeIssues(production: Production): string[] {
+  const definition = production.interaction;
+  if (!definition) return [];
+  const writable = new Set(definition.variables.filter((v) => v.viewer).map((v) => v.key));
+  const declared = new Set(definition.variables.map((v) => v.key));
+  const problems = new Set<string>();
+  const modules = production.scenes.flatMap((scene) => [scene.code?.source ?? "", ...scene.visuals.flatMap(function all(v): string[] { return [v.code?.source ?? "", ...v.children.flatMap(all)]; })]);
+  for (const source of modules) {
+    if (!/@wisnip\/interaction/.test(source)) continue;
+    for (const [, body] of source.matchAll(/\.(?:set|submit)\(\s*\{([^}]*)\}/g))
+      for (const [, key] of body.matchAll(/(?:^|,)\s*["']?([A-Za-z_][\w-]*)["']?\s*:/g)) {
+        if (!declared.has(key)) problems.add(`Interaction: code writes "${key}", which is not a declared variable (declare it in the interaction definition).`);
+        else if (!writable.has(key)) problems.add(`Interaction: code writes "${key}", which is not viewer-writable (set viewer: true, or set it from a checkpoint outcome).`);
+      }
+  }
+  return [...problems];
 }
 
 /** Loads, mutates, validates and saves the working draft. The pre-change draft is kept once per job. */
