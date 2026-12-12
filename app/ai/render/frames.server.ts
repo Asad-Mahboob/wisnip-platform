@@ -9,6 +9,12 @@ import { collectRenderResources } from "../../export/render-resources.server";
 import { validateProduction, type Production } from "../../production";
 import { loadWorkingProduction } from "../../production/service.server";
 import type { FrameRenderer, RenderRequest, RenderedFrame } from "../tools/registry";
+import { ObservationCache, observationKey } from "./observation-cache";
+import { productionDigest } from "../workspace/workspace";
+
+type FrameResult = Awaited<ReturnType<FrameRenderer>>;
+/** Rendered observations by draft digest and exact request (see observation-cache.ts). */
+export const frameCache = new ObservationCache<FrameResult>(16, 64 * 1024 * 1024);
 
 let queue: Promise<unknown> = Promise.resolve();
 /** One headless render at a time per process (frames, execution sessions, offline audio). */
@@ -134,6 +140,11 @@ export function createFrameRendererWith(source: {
     const viewport = captureViewport(production, input);
     const spans = sceneSpans(production);
     const frames = planFrames(production, input, input.maxFrames ?? 24);
+    const key = observationKey(productionDigest(production), { frames, viewport, format: input.format ?? "jpeg", quality: input.quality,
+      analyze: input.analyze ?? true, transparent: input.transparent, colorScheme: input.colorScheme, subtitles: input.subtitles ?? null,
+      actions: input.actions, contactSheet: input.contactSheet });
+    const cached = frameCache.get(key);
+    if (cached) return { ...cached, metrics: { ...cached.metrics, cached: 1 } };
     const { resources, signedAssets } = await source.collect(production, signal);
     const result = await captureFrames(production, frames, viewport, resources, signedAssets, signal, {
       format: input.format ?? "jpeg", quality: input.quality ?? (input.format === "png" ? undefined : 72), analyze: input.analyze ?? true,
@@ -148,12 +159,15 @@ export function createFrameRendererWith(source: {
         scene: { index: span.index, id: span.id, name: span.name, frame: item.frame - span.start }, stats: item.stats,
         runtime: item.runtime, diagnosis: diagnoseFrame(item.stats, item.runtime, result.errors) };
     });
-    return {
+    const value: FrameResult = {
       frames: rendered,
       contactSheet: result.contactSheet ? "data:image/jpeg;base64," + result.contactSheet.toString("base64") : undefined,
       // Explained and de-duplicated ("page.evaluate: Error: X" and "Error: X" are the same failure).
       errors: [...new Set(result.errors.map((e) => explainRuntimeError(e.replace(/^page\.evaluate: /, ""))))],
       metrics: { ...result.metrics, width: viewport.width, height: viewport.height },
     };
+    // Only clean, complete renders are reused; failures are always re-attempted.
+    if (!value.errors.length) frameCache.set(key, value, rendered.reduce((n, f) => n + f.dataUrl.length, 0) + (value.contactSheet?.length ?? 0));
+    return value;
   });
 }

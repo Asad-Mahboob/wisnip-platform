@@ -15,7 +15,7 @@
 import type { Production } from "../../production";
 import { analyzeInteraction, validateInteraction } from "../../production/interaction";
 
-export type Perception = "seen" | "not-seen" | "technical";
+export type Perception = "seen" | "not-seen" | "heard" | "technical";
 export type Observation = {
   id: string; at: string; productionId: string; version: number; digest: string;
   kind: "frames" | "execution" | "audio" | "narration" | "review" | "note";

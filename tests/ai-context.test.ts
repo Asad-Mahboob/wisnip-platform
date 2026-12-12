@@ -1,0 +1,138 @@
+// Context efficiency and provider reliability: tool grouping (before/after size), use_tools, in-turn
+// compaction preserving the tool-call protocol, transcript comparison, the media circuit breaker and
+// the honesty of perception when media fails.
+import { describe, expect, it } from "vitest";
+import { compactToolResults } from "../app/ai/graphs/assistant.server";
+import { ModelGateway, MediaUnavailable, isMediaFailure, mediumOf } from "../app/ai/gateway";
+import { classifyTurn } from "../app/ai/intent";
+import { ModelHealth } from "../app/ai/models/router";
+import { perceivedTone } from "../app/ai/models/probe";
+import { ProviderError, classifyHttpError } from "../app/ai/providers/errors";
+import type { CompletionRequest, CompletionResult } from "../app/ai/providers/openai-compatible";
+import { groupOf, selectGroups } from "../app/ai/tools/groups";
+import { SUPER_ADMIN_CAPABILITIES, wisnipTools } from "../app/ai/tools/index.server";
+import type { ChatMessage, ModelDescriptor } from "../app/ai/types";
+import { compareTranscript } from "../app/ai/workspace/transcript";
+
+const size = (text: string, groups?: boolean) => {
+  const authority = classifyTurn({ text });
+  const selected = groups ? selectGroups({ text, authority }) : undefined;
+  return JSON.stringify(wisnipTools().specs(authority, SUPER_ADMIN_CAPABILITIES, selected)).length;
+};
+
+describe("tool grouping", () => {
+  it("maps every registered tool to a group and keeps the change-turn tool context well below the old size", () => {
+    for (const tool of wisnipTools().all()) expect(groupOf(tool.name)).toBeTruthy();
+    const build = "Build a 40 second animated production about why the sky is blue.";
+    const before = size(build), after = size(build, true);
+    expect(after).toBeLessThan(before * 0.6);
+    // Words select the groups they need.
+    const narrated = selectGroups({ text: "Prepare the narration and check the subtitles", authority: classifyTurn({ text: "Prepare the narration" }) });
+    expect([...narrated]).toEqual(expect.arrayContaining(["core", "audio-text"]));
+    expect(selectGroups({ text: "Add a checkpoint where the learner chooses", authority: classifyTurn({ text: "Add a checkpoint" }) }).has("interaction")).toBe(true);
+  });
+
+  it("never offers release or admin tools without the matching authority", () => {
+    const authority = classifyTurn({ text: "Improve the narration pacing." });
+    const groups = selectGroups({ text: "publish archive cleanup feature flag", authority, requested: ["content"] });
+    expect(groups.has("release")).toBe(false);
+    expect(groups.has("admin")).toBe(false);
+    const names = wisnipTools().specs(authority, SUPER_ADMIN_CAPABILITIES, groups).map((s) => s.name);
+    expect(names).not.toContain("publish_production_revision");
+    expect(names).toContain("use_tools");
+  });
+});
+
+describe("in-turn compaction", () => {
+  it("shortens older tool results only and keeps the call/result pairing", () => {
+    const messages: ChatMessage[] = [{ role: "user", content: "go" }];
+    for (let i = 0; i < 10; i++) {
+      messages.push({ role: "assistant", content: "", toolCalls: [{ id: "c" + i, name: "read_source", arguments: "{}" }] });
+      messages.push({ role: "tool", toolCallId: "c" + i, name: "read_source", content: JSON.stringify({ ok: true, summary: "Summary " + i, data: "x".repeat(5000) }) });
+    }
+    const compacted = compactToolResults(messages, 6);
+    const tools = compacted.filter((m) => m.role === "tool") as Extract<ChatMessage, { role: "tool" }>[];
+    expect(tools.map((t) => t.toolCallId)).toEqual(messages.filter((m) => m.role === "tool").map((m) => (m as { toolCallId: string }).toolCallId));
+    expect(tools.slice(0, 4).every((t) => t.content.length < 1000 && t.content.includes("compacted"))).toBe(true);
+    expect(tools.slice(4).every((t) => t.content.length > 5000)).toBe(true);
+    expect(JSON.stringify(compacted).length).toBeLessThan(JSON.stringify(messages).length * 0.7);
+  });
+});
+
+describe("listening and transcripts", () => {
+  it("scores a transcript against the script", () => {
+    expect(compareTranscript("On the Moon, a feather and a hammer fall together.", "on the moon a feather and a hammer fall together").accuracy).toBe(1);
+    const r = compareTranscript("The feather and the hammer land at once.", "The feather and the hamper land once.");
+    expect(r.accuracy).toBeCloseTo(0.75, 2);
+    expect(r.missed).toEqual(["hammer", "at"]);
+  });
+
+  it("does not count a model that cannot hear as perception", () => {
+    expect(perceivedTone("The audio clip is a pure 440 Hz sine tone.")).toBe(true);
+    expect(perceivedTone("I don’t see an audio clip attached; if it is a tone, upload it.")).toBe(false);
+    expect(perceivedTone("The base64 data shows a highly repetitive WAV, likely a pure tone.")).toBe(false);
+  });
+});
+
+describe("media circuit breaker", () => {
+  const model = (id: string, vision: boolean): ModelDescriptor => ({ id, providerId: "p", model: id, label: id, enabled: true,
+    declared: { chat: true, tools: true, vision, stream: false }, probe: {}, roles: [], priority: 0 } as unknown as ModelDescriptor);
+  const image: ChatMessage[] = [{ role: "user", content: [{ type: "text", text: "What is this?" }, { type: "image", url: "data:image/png;base64,AA" }] }];
+  const screening = () => classifyHttpError(503, '{"error":{"message":"content safety screening is temporarily unavailable"}}', null);
+
+  it("classifies screening outages and missing multimodal support as media failures", () => {
+    expect(isMediaFailure(screening())).toBe(true);
+    expect(isMediaFailure(classifyHttpError(400, "Received multimodal data but multimodal processing is not enabled.", null))).toBe(true);
+    expect(isMediaFailure(new ProviderError("overloaded", "Provider overloaded: queue full", 503))).toBe(false);
+    expect(mediumOf(image)).toBe("vision");
+    expect(mediumOf([{ role: "user", content: [{ type: "audio", data: "AA", format: "wav" }] }])).toBe("audio");
+  });
+
+  it("opens only the media path, without retries, keeps text working and then fails fast without claiming perception", async () => {
+    let calls = 0;
+    const health = new ModelHealth();
+    const gateway = new ModelGateway({ models: async () => [model("vl", true)], connection: () => ({ baseUrl: "x", apiKey: "k" }) as never, health,
+      retry: { attempts: 3, baseDelayMs: 1, maxDelayMs: 1 },
+      completeFn: async (_c, request: CompletionRequest): Promise<CompletionResult> => {
+        calls++;
+        if (mediumOf(request.messages)) throw screening();
+        return { content: "text ok", toolCalls: [], usage: { promptTokens: 1, completionTokens: 1 }, latencyMs: 1, model: request.model, finishReason: "stop" } as CompletionResult;
+      } });
+    await expect(gateway.complete({ purpose: "t", requirements: {}, messages: image })).rejects.toThrow(/screening/);
+    expect(calls).toBe(1); // no retries of a failed media path
+    expect(health.mediaOpenFor("vl", "vision")).toBeGreaterThan(50_000);
+    expect(health.coolingDown("vl")).toBe(false); // text path untouched
+    expect((await gateway.complete({ purpose: "t", requirements: {}, messages: [{ role: "user", content: "hi" }] })).content).toBe("text ok");
+    await expect(gateway.complete({ purpose: "t", requirements: {}, messages: image })).rejects.toBeInstanceOf(MediaUnavailable);
+    await expect(gateway.complete({ purpose: "t", requirements: {}, messages: image })).rejects.toThrow(/Nothing was perceived/);
+    expect(calls).toBe(2);
+  });
+
+  it("backs off exponentially and rate-limits media requests", () => {
+    let now = 0;
+    const health = new ModelHealth(() => now);
+    health.failMedia("m", "vision"); expect(health.mediaOpenFor("m", "vision")).toBe(60_000);
+    health.failMedia("m", "vision"); expect(health.mediaOpenFor("m", "vision")).toBe(120_000);
+    for (let i = 0; i < 5; i++) health.failMedia("m", "vision");
+    expect(health.mediaOpenFor("m", "vision")).toBe(15 * 60_000);
+    for (let i = 0; i < 12; i++) expect(health.mediaSlot(12)).toBe(0);
+    expect(health.mediaSlot(12)).toBe(60_000);
+    now = 60_001;
+    expect(health.mediaSlot(12)).toBe(0);
+  });
+});
+
+describe("observation cache", async () => {
+  const { ObservationCache, observationKey } = await import("../app/ai/render/observation-cache");
+  it("keys by draft digest and exact request, evicts by entries and bytes", () => {
+    expect(observationKey("d1", { b: 1, a: [1, 2] })).toBe(observationKey("d1", { a: [1, 2], b: 1 }));
+    expect(observationKey("d1", { a: 1 })).not.toBe(observationKey("d2", { a: 1 }));
+    const cache = new ObservationCache<string>(2, 100);
+    cache.set("a", "A", 10); cache.set("b", "B", 10);
+    expect(cache.get("a")).toBe("A");
+    cache.set("c", "C", 10); // evicts b (least recently used)
+    expect(cache.get("b")).toBeUndefined();
+    cache.set("big", "X", 95); // byte bound evicts the rest
+    expect(cache.size).toBe(1);
+  });
+});

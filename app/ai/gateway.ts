@@ -2,10 +2,10 @@
 // retries transient failures, falls back across models, enforces the job budget and records usage.
 import { z } from "zod";
 import type { Budget } from "./budget";
-import { ModelHealth, routeModels, effectiveCapabilities } from "./models/router";
+import { ModelHealth, routeModels, effectiveCapabilities, type Medium } from "./models/router";
 import { complete as defaultComplete, parseJsonOutput, type CompletionRequest, type CompletionResult, type ProviderConnection, type ToolSpec } from "./providers/openai-compatible";
 import { ProviderError, toProviderError } from "./providers/errors";
-import { withRetry, type RetryPolicy } from "./providers/retry";
+import { sleep, withRetry, type RetryPolicy } from "./providers/retry";
 import { BudgetExceeded } from "./budget";
 import type { AiEvent, ChatMessage, ModelConfig, ModelDescriptor, ModelRequirements } from "./types";
 
@@ -82,11 +82,24 @@ export class ModelGateway {
   }
 
   async complete(request: GatewayRequest & { schema?: CompletionRequest["schema"] }): Promise<GatewayResult> {
+    const medium = mediumOf(request.messages);
     const requirements: ModelRequirements = { chat: true, ...request.requirements,
-      ...(request.tools?.length ? { tools: true } : {}) };
-    const candidates = (await this.candidates(requirements, request.preferred)).slice(0, request.maxCandidates ?? 3);
-    if (!candidates.length)
+      ...(request.tools?.length ? { tools: true } : {}), ...(medium === "vision" ? { vision: true } : medium === "audio" ? { audio: true } : {}) };
+    const routed = await this.candidates(requirements, request.preferred);
+    if (!routed.length)
       throw new NoModelAvailable("No enabled model satisfies " + describe(requirements) + ". Probe models in AI administration.");
+    // Media circuits: skip models whose image/audio path recently failed; fail fast when none remain.
+    const candidates = (medium ? routed.filter((model) => !this.health.mediaOpenFor(model.id, medium)) : routed).slice(0, request.maxCandidates ?? 3);
+    if (!candidates.length) {
+      const wait = Math.min(...routed.map((model) => this.health.mediaOpenFor(model.id, medium!)));
+      throw new MediaUnavailable(`${medium === "vision" ? "Image" : "Audio"} input is temporarily unavailable at every capable model ` +
+        `(recent provider failures); retry in about ${Math.ceil(wait / 60_000)} min. Nothing was perceived.`);
+    }
+    if (medium) {
+      const wait = this.health.mediaSlot();
+      if (wait > 15_000) throw new MediaUnavailable(`Too many ${medium} requests this minute; nothing was perceived. Retry in ${Math.ceil(wait / 1000)} s.`);
+      if (wait > 0) { await sleep(wait, request.signal); this.health.mediaSlot(); }
+    }
     let last: ProviderError | undefined;
     for (const model of candidates) {
       const connection = this.deps.connection(model.providerId);
@@ -118,6 +131,8 @@ export class ModelGateway {
         }), {
           policy: this.deps.retry,
           signal,
+          // Retrying a failed media path immediately is wasted: the circuit handles it (another model, or later).
+          retryIf: (error) => !(medium && isMediaFailure(error)),
           onRetry: (error, attempt, delayMs) => {
             void this.deps.recordUsage?.({ providerId: model.providerId, model: model.model, purpose: request.purpose,
               status: error.kind === "rate_limited" ? "rate_limited" : error.kind === "timeout" ? "timeout" : "error",
@@ -128,6 +143,7 @@ export class ModelGateway {
       try {
         let result = await call(request.messages);
         this.health.succeed(model.id);
+        if (medium) this.health.succeedMedia(model.id, medium);
         const record = (r: CompletionResult, purpose: string) => {
           this.deps.budget?.recordTokens(r.usage.promptTokens, r.usage.completionTokens);
           void this.deps.recordUsage?.({ providerId: model.providerId, model: model.model, purpose, status: "ok",
@@ -169,7 +185,15 @@ export class ModelGateway {
         void this.deps.recordUsage?.({ providerId: model.providerId, model: model.model, purpose: request.purpose,
           status: error.kind === "cancelled" ? "cancelled" : error.kind === "rate_limited" ? "rate_limited" : error.kind === "timeout" ? "timeout" : "error",
           promptTokens: 0, completionTokens: 0, latencyMs: Date.now() - started, error: error.message.slice(0, 300) });
-        if (error.kind === "cancelled" || !error.fallback) throw error;
+        if (error.kind === "cancelled") throw error;
+        if (medium && isMediaFailure(error)) {
+          // Only this model's media path is opened; its text path stays available.
+          this.health.failMedia(model.id, medium);
+          this.deps.emit?.({ type: "retry", model: model.model, attempt: 1, delayMs: 0, reason: medium + "-unavailable" });
+          last = error;
+          continue;
+        }
+        if (!error.fallback) throw error;
         this.health.fail(model.id, error.kind);
         last = error;
       }
@@ -205,6 +229,28 @@ export class ModelGateway {
     }
   }
 }
+
+/** The input medium a request carries (images take precedence when both are present). */
+export function mediumOf(messages: ChatMessage[]): Medium | null {
+  let audio = false;
+  for (const message of messages) {
+    if (message.role !== "user" || typeof message.content === "string") continue;
+    for (const part of message.content) { if (part.type === "image") return "vision"; if (part.type === "audio") audio = true; }
+  }
+  return audio ? "audio" : null;
+}
+
+/**
+ * A failure of the provider's media path rather than the model: screening outages (503 "content safety
+ * screening is temporarily unavailable"), or an endpoint without multimodal processing (400).
+ */
+export function isMediaFailure(error: ProviderError): boolean {
+  return /safety|screening|multimodal|image|audio|vision|input_audio|media/i.test(error.message) &&
+    (error.kind === "overloaded" || error.kind === "unsupported" || error.kind === "invalid");
+}
+
+/** Image or audio input cannot be processed now; callers must not claim anything was perceived. */
+export class MediaUnavailable extends Error { constructor(message: string) { super(message); this.name = "MediaUnavailable"; } }
 
 function describe(requirements: ModelRequirements) {
   const parts = Object.entries(requirements).filter(([key, value]) => value && key !== "role").map(([key]) => key);

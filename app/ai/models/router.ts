@@ -38,6 +38,34 @@ export class ModelHealth {
     if (ms > 0) this.cooldowns.set(modelId, this.now() + ms);
   }
   succeed(modelId: string) { this.cooldowns.delete(modelId); }
+
+  // Media-input circuits, per model and medium. A provider's image or audio path can fail (e.g. NVIDIA's
+  // "content safety screening is temporarily unavailable" 503 on every image) while text works: only that
+  // medium is opened, with exponential backoff (1, 2, 4, 8, then 15 minutes), so text keeps working and
+  // media requests fail fast instead of burning retries.
+  private media = new Map<string, { until: number; failures: number }>();
+  private mediaCalls: number[] = [];
+  failMedia(modelId: string, medium: Medium) {
+    const key = modelId + ":" + medium;
+    const failures = (this.media.get(key)?.failures ?? 0) + 1;
+    this.media.set(key, { failures, until: this.now() + Math.min(15, 2 ** (failures - 1)) * 60_000 });
+  }
+  succeedMedia(modelId: string, medium: Medium) { this.media.delete(modelId + ":" + medium); }
+  /** Milliseconds until the medium may be tried again on this model, or 0 when the circuit is closed. */
+  mediaOpenFor(modelId: string, medium: Medium) {
+    const entry = this.media.get(modelId + ":" + medium);
+    return entry ? Math.max(0, entry.until - this.now()) : 0;
+  }
+  /**
+   * Media request rate limit (per process): at most `limit` image/audio requests per minute. Returns how
+   * long to wait before the next one may start (0 = go now; the slot is then taken).
+   */
+  mediaSlot(limit = 12): number {
+    const now = this.now();
+    this.mediaCalls = this.mediaCalls.filter((t) => now - t < 60_000);
+    if (this.mediaCalls.length < limit) { this.mediaCalls.push(now); return 0; }
+    return 60_000 - (now - this.mediaCalls[0]);
+  }
   coolingDown(modelId: string) {
     const until = this.cooldowns.get(modelId);
     if (until === undefined) return false;
@@ -46,6 +74,7 @@ export class ModelHealth {
   }
 }
 
+export type Medium = "vision" | "audio";
 export type RouteOptions = { preferred?: string | null; health?: ModelHealth; exclude?: Set<string> };
 
 /** Measured as unreliable: most recent live calls failed (enough samples to mean something). */

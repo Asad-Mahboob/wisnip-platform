@@ -378,6 +378,7 @@ export const productionTools = [
         ...flagged.slice(0, 3).filter((f) => f.diagnosis).map((f) => `Diagnosis for ${label(f)}: ${f.diagnosis!.summary}` +
           (f.diagnosis!.checks.length ? "\n  Check: " + f.diagnosis!.checks.join("\n  Check: ") : "")),
         ...result.frames.filter((f) => f.diagnosis?.level === "shader-failed").slice(0, 2).map((f) => `${label(f)}: ${f.diagnosis!.summary} ${f.diagnosis!.checks.join(" ")}`),
+        result.metrics.cached ? "These frames were reused from the observation cache (the draft and the request are unchanged since they were rendered)." : "",
         "No errors is not proof the frames look right: inspect the images.",
       ].filter(Boolean).join("\n");
       return { ok: result.errors.length === 0 && !flagged.some((f) => f.stats!.verdict === "blank"), summary, images,

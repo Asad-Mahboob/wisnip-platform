@@ -42,7 +42,9 @@ export type ToolCall = { id: string; name: string; arguments: string };
 
 export type ContentPart =
   | { type: "text"; text: string }
-  | { type: "image"; url: string; detail?: "low" | "high" | "auto" };
+  | { type: "image"; url: string; detail?: "low" | "high" | "auto" }
+  /** Audio input (base64), for models that measurably accept it (capability "audio"). */
+  | { type: "audio"; data: string; format: "wav" | "mp3" };
 
 export type ChatMessage =
   | { role: "system"; content: string }
@@ -56,8 +58,10 @@ export type ModelCapabilities = {
   json: boolean;
   vision: boolean;
   stream: boolean;
+  /** Perceives audio input (verified by transcription/description probes, not assumed from the model name). */
+  audio: boolean;
 };
-export const CAPABILITY_KEYS = ["chat", "tools", "json", "vision", "stream"] as const satisfies readonly (keyof ModelCapabilities)[];
+export const CAPABILITY_KEYS = ["chat", "tools", "json", "vision", "stream", "audio"] as const satisfies readonly (keyof ModelCapabilities)[];
 
 export const MODEL_ROLES = ["reasoning", "coding", "vision", "fast", "planning", "evaluation", "writing"] as const;
 export type ModelRole = typeof MODEL_ROLES[number];

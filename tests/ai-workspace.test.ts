@@ -119,7 +119,7 @@ describe("Interactive Timeline authoring through tools", () => {
   it("offers the execution environment tools with the right risks", () => {
     const risk = Object.fromEntries(workspaceTools.map((t) => [t.name, t.risk]));
     expect(risk).toEqual({ get_workspace: "read", set_focus: "memory", record_finding: "memory", resolve_finding: "memory",
-      set_interaction: "draft", execute_production: "read", prepare_narration: "draft", analyze_audio: "read" });
+      set_interaction: "draft", execute_production: "read", prepare_narration: "draft", listen_narration: "read", analyze_audio: "read" });
   });
 });
 
@@ -155,5 +155,15 @@ describe("objective audio metrics", () => {
     expect(report.findings.join(" ")).toMatch(/speech may be masked/);
     const silent = audioReport(p, 0, tone(6, 0, 0, 6));
     expect(silent.findings.join(" ")).toMatch(/n1 .* is silent in its clip window/);
+  });
+});
+
+describe("workspace persistence degradation", () => {
+  it("keeps working in memory when the stored workspace cannot be written", async () => {
+    const p = film();
+    const h = await harness("Note this.", { [p.id]: p });
+    h.store.saveWorkspace = async () => { throw new Error('column "workspace" does not exist'); };
+    expect((await h.run("record_finding", { severity: "minor", text: "Subtitle cue 3 is late" })).ok).toBe(true);
+    expect((await loadWorkspace(h.ctx)).findings[0].text).toMatch(/cue 3/);
   });
 });

@@ -21,7 +21,9 @@ export function backoff(policy: RetryPolicy, attempt: number, hint: number | nul
 /** Retries retryable provider errors with jittered exponential backoff, honoring Retry-After. */
 export async function withRetry<T>(
   run: (attempt: number) => Promise<T>,
-  options: { policy?: RetryPolicy; signal?: AbortSignal; onRetry?: (error: ProviderError, attempt: number, delayMs: number) => void } = {},
+  options: { policy?: RetryPolicy; signal?: AbortSignal; onRetry?: (error: ProviderError, attempt: number, delayMs: number) => void;
+    /** Return false to stop retrying an otherwise retryable error (e.g. a failed media-screening path). */
+    retryIf?: (error: ProviderError) => boolean } = {},
 ): Promise<T> {
   const policy = options.policy ?? defaultRetryPolicy;
   for (let attempt = 1; ; attempt++) {
@@ -31,7 +33,7 @@ export async function withRetry<T>(
       const error = toProviderError(raw, options.signal);
       // Our own deadline (status 0) means the model is too slow for this request: fall back instead of waiting again.
       const localTimeout = error.kind === "timeout" && error.status === 0;
-      if (!error.retryable || localTimeout || attempt >= policy.attempts || options.signal?.aborted) throw error;
+      if (!error.retryable || localTimeout || attempt >= policy.attempts || options.signal?.aborted || options.retryIf?.(error) === false) throw error;
       const delay = backoff(policy, attempt, error.retryAfterMs);
       options.onRetry?.(error, attempt, delay);
       await sleep(delay, options.signal);

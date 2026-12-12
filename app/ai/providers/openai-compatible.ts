@@ -41,6 +41,7 @@ export type ProviderConnection = {
 
 function wirePart(part: ContentPart) {
   return part.type === "text" ? { type: "text", text: part.text }
+    : part.type === "audio" ? { type: "input_audio", input_audio: { data: part.data, format: part.format } }
     : { type: "image_url", image_url: { url: part.url, ...(part.detail ? { detail: part.detail } : {}) } };
 }
 

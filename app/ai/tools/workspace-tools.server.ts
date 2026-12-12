@@ -11,9 +11,17 @@ import { collectRenderResources } from "../../export/render-resources.server";
 import { executeProductionScript, renderAudioPcm, type ExecutionStep } from "../../export/render.server";
 import { audioReport } from "../../export/audio-metrics";
 import { renderingAvailable, captureViewport, exclusiveRender } from "../render/frames.server";
+import { ObservationCache, observationKey } from "../render/observation-cache";
+
+/** Execution results by draft digest, script, viewport and policy (identical runs are not repeated). */
+export const executionCache = new ObservationCache<Awaited<ReturnType<typeof executeProductionScript>>>(12, 48 * 1024 * 1024);
 import { narrationKey, narrationSettings } from "../../runtime/audio/narration/prepared";
 import { lookupPreparedNarration, storePreparedNarration } from "../../runtime/audio/narration/store.server";
 import { synthesizeNarration } from "../../runtime/audio/narration/kokoro.server";
+import { decodeToSpeechWav } from "../../runtime/audio/narration/encode.server";
+import { narrationEncoder } from "../../runtime/audio/narration/store.server";
+import { MEDIA_BUCKET } from "../../resources/media.server";
+import { compareTranscript } from "../workspace/transcript";
 import { attachPreparedNarration } from "../../studio/narration-commands";
 import { defineTool, type ToolContext } from "./registry";
 import { mutateProduction } from "./production-tools.server";
@@ -29,8 +37,17 @@ const uuid = z.uuid();
 /** Jobs without a conversation (tests, pipeline) keep their workspace for the job only. */
 const jobWorkspaces = new Map<string, Workspace>();
 
+/**
+ * Conversations whose stored workspace could not be written (e.g. the workspace migration is not yet
+ * applied): the workspace then lives in this process only, and the brief says so.
+ */
+const unpersisted = new Map<string, Workspace>();
+export const workspacePersistenceDegraded = (conversationId: string | null | undefined) => !!conversationId && unpersisted.has(conversationId);
+
 export async function loadWorkspace(ctx: Pick<ToolContext, "store" | "conversationId" | "jobId">): Promise<Workspace> {
   if (!ctx.conversationId) return structuredClone(jobWorkspaces.get(ctx.jobId) ?? emptyWorkspace());
+  const fallback = unpersisted.get(ctx.conversationId);
+  if (fallback) return structuredClone(fallback);
   return readWorkspace(await ctx.store.getWorkspace(ctx.conversationId).catch(() => null));
 }
 
@@ -40,7 +57,16 @@ export function updateWorkspace(ctx: Pick<ToolContext, "store" | "conversationId
   const run = saving.then(async () => {
     const next = change(await loadWorkspace(ctx));
     if (!ctx.conversationId) { jobWorkspaces.set(ctx.jobId, next); if (jobWorkspaces.size > 200) jobWorkspaces.delete(jobWorkspaces.keys().next().value!); }
-    else await ctx.store.saveWorkspace(ctx.conversationId, next);
+    else {
+      try {
+        await ctx.store.saveWorkspace(ctx.conversationId, next);
+        unpersisted.delete(ctx.conversationId);
+      } catch (error) {
+        unpersisted.set(ctx.conversationId, next);
+        if (unpersisted.size > 200) unpersisted.delete(unpersisted.keys().next().value!);
+        console.warn("[ai] workspace not persisted:", error instanceof Error ? error.message : error);
+      }
+    }
     return next;
   });
   saving = run.catch(() => {});
@@ -82,7 +108,8 @@ export async function workspaceContext(ctx: ToolContext, studio?: { productionId
   const working = productionId ? await loadWorkingProduction(ctx.db, productionId).catch(() => null) : null;
   const brief = workspaceBrief(ws, working ? liveFacts(working.production, working.version) : null,
     { studio: studio?.sceneId || studio?.unsaved ? { sceneId: studio.sceneId, frame: studio.frame, unsaved: studio.unsaved } : undefined });
-  return brief ? "AI WORKSPACE (persists across turns; observations marked STALE were made on an older draft; [seen] = a vision model received the images, [not-seen] = images were produced but not perceived, [technical] = measurements, not perception):\n" + brief : "";
+  const degraded = workspacePersistenceDegraded(ctx.conversationId) ? " NOTE: the workspace could not be stored and lasts only while this server runs." : "";
+  return brief ? "AI WORKSPACE" + degraded + " (persists across turns; observations marked STALE were made on an older draft; [seen] = a vision model received the images, [not-seen] = images were produced but not perceived, [heard] = an audio model transcribed the narration, [technical] = measurements, not perception):\n" + brief : "";
 }
 
 async function working(ctx: ToolContext, productionId: string) {
@@ -200,11 +227,14 @@ export const workspaceTools = [
       if (!renderingAvailable()) return { ok: false, summary: "No render worker is configured (set WISNIP_EXPORT_CHROMIUM)." };
       const { production, version } = await working(ctx, input.productionId);
       const viewport = captureViewport(production, { viewport: input.viewport ?? "desktop" });
-      const result = await exclusiveRender(async () => {
+      const key = observationKey(productionDigest(production), { steps: input.steps, viewport, policy: input.policy ?? "viewer" });
+      const cached = executionCache.get(key);
+      const result = cached ?? await exclusiveRender(async () => {
         const signal = AbortSignal.any([ctx.signal, AbortSignal.timeout(240_000)]);
         const { resources, signedAssets } = await collectRenderResources(ctx.db, production, signal);
         return executeProductionScript(production, viewport, resources, signedAssets, signal, input.steps, { policy: input.policy });
       });
+      if (!cached && !result.errors.length) executionCache.set(key, result, result.captures.reduce((n, c) => n + c.image.length, 0) + 4096);
       const images = result.captures.map((c) => ({ label: `${c.label} (frame ${c.frame})`, dataUrl: `data:${c.mimeType};base64,` + c.image.toString("base64") }));
       if (images.length) ctx.emit({ type: "frames", images: images.map((image, i) => ({ frame: result.captures[i].frame, dataUrl: image.dataUrl })) });
       const failed = result.log.filter((entry) => !entry.ok);
@@ -212,7 +242,8 @@ export const workspaceTools = [
         (e.blocked ? ` · BLOCKED at ${e.checkpoint}` : "") + (e.state ? ` · state ${JSON.stringify(e.state)}` : "") + (e.error ? ` · ${e.error}` : ""));
       const flagged = result.captures.filter((c) => c.stats.verdict !== "ok");
       const summary = [
-        `Executed ${result.log.length} step(s) in ${result.metrics.totalMs} ms: ${failed.length ? failed.length + " failed" : "all passed"}.`,
+        `Executed ${result.log.length} step(s) in ${result.metrics.totalMs} ms: ${failed.length ? failed.length + " failed" : "all passed"}.` +
+          (cached ? " (Identical script on the unchanged draft: result reused from the observation cache.)" : ""),
         ...lines.slice(0, 40),
         result.errors.length ? "Runtime errors:\n" + result.errors.join("\n") : "No runtime errors.",
         flagged.length ? "Objective image checks flagged: " + flagged.map((c) => `${c.label} is ${c.stats.verdict}`).join("; ") : "",
@@ -285,6 +316,52 @@ export const workspaceTools = [
           fitted.length ? `Extended to fit their speech: ${fitted.join(", ")}.` : "",
           tooLong.length ? "Cut-off risk (speech longer than the clip):\n- " + tooLong.join("\n- ") : "",
           failures.length ? "Failed:\n- " + failures.join("\n- ") : ""].filter(Boolean).join("\n") };
+    },
+  }),
+  defineTool({
+    name: "listen_narration", risk: "read", capability: "ai.use",
+    description: "Have an audio-capable model actually LISTEN to prepared narration clips and transcribe them, then compare the transcript with the " +
+      "script (word accuracy, missed and added words). This is genuine perception of intelligibility and pronunciation, unlike analyze_audio's " +
+      "measurements. If no audio-capable model succeeds, the result says nothing was heard; never claim otherwise.",
+    input: z.strictObject({ productionId: uuid, audioIds: z.array(z.string().max(100)).max(6).optional() }),
+    async run(input, ctx) {
+      if (!ctx.gateway) return { ok: false, summary: "No model gateway is available for listening. Nothing was heard." };
+      const { production, version } = await working(ctx, input.productionId);
+      const clips = production.scenes.flatMap((scene) => scene.audio.filter((a) => a.source.type === "narration" && (!input.audioIds || input.audioIds.includes(a.id))))
+        .slice(0, 6);
+      if (!clips.length) return { ok: false, summary: "No narration clips to listen to." };
+      const results: { id: string; heard: boolean; model?: string; transcript?: string; accuracy?: number; missed?: string[]; added?: string[]; error?: string }[] = [];
+      for (const clip of clips) {
+        ctx.signal.throwIfAborted();
+        try {
+          const settings = narrationSettings(clip);
+          const resource = await lookupPreparedNarration(ctx.db, await narrationKey(settings));
+          if (!resource || resource.source.type !== "asset") { results.push({ id: clip.id, heard: false, error: "not prepared (run prepare_narration)" }); continue; }
+          const download = await ctx.db.storage.from(MEDIA_BUCKET).download(resource.source.path);
+          if (download.error || !download.data) throw new Error("the narration asset could not be read");
+          const wav = await decodeToSpeechWav(Buffer.from(await download.data.arrayBuffer()), narrationEncoder(), ctx.signal);
+          const answer = await ctx.gateway.complete({ purpose: "listen-narration", requirements: { audio: true }, maxTokens: 1500, temperature: 0, signal: ctx.signal,
+            messages: [{ role: "user", content: [{ type: "text", text: "Transcribe this speech exactly, word for word. Output only the transcript." },
+              { type: "audio", data: wav.toString("base64"), format: "wav" }] }] });
+          const transcript = answer.content.replace(/<think>[\s\S]*?<\/think>/g, "").trim();
+          // A model that cannot hear says so instead of transcribing; that is not a transcript.
+          if (/don.t (see|hear|have)|no audio|can.t (hear|listen)|base64|unable to (transcribe|hear)/i.test(transcript)) {
+            results.push({ id: clip.id, heard: false, model: answer.model, error: "the model could not perceive the audio" });
+            continue;
+          }
+          results.push({ id: clip.id, heard: true, model: answer.model, transcript: transcript.slice(0, 600), ...compareTranscript(settings.text, transcript) });
+        } catch (error) {
+          results.push({ id: clip.id, heard: false, error: error instanceof Error ? error.message.slice(0, 200) : String(error) });
+        }
+      }
+      const heard = results.filter((r) => r.heard);
+      await observe(ctx, production, version, "narration", `Listened to ${heard.length}/${results.length} clip(s)` +
+        (heard.length ? ": " + heard.map((r) => `${r.id} ${Math.round((r.accuracy ?? 0) * 100)}% words`).join(", ") : "; nothing was heard"), heard.length ? "heard" : "technical");
+      return { ok: heard.length === results.length && heard.every((r) => (r.accuracy ?? 0) >= 0.9), data: { results },
+        summary: [heard.length ? `Heard ${heard.length}/${results.length} clip(s) through ${[...new Set(heard.map((r) => r.model))].join(", ")}.` : "Nothing was heard: no audio-capable model succeeded. Do not claim to have listened.",
+          ...results.map((r) => r.heard ? `- ${r.id}: ${Math.round((r.accuracy ?? 0) * 100)}% of script words heard` +
+            (r.missed?.length ? `; missed: ${r.missed.join(" ")}` : "") + (r.added?.length ? `; heard instead/extra: ${r.added.join(" ")}` : "") + `\n  Transcript: "${r.transcript}"`
+            : `- ${r.id}: NOT heard (${r.error})`)].join("\n") };
     },
   }),
   defineTool({

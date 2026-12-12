@@ -8,6 +8,7 @@ import type { ToolSpec } from "../providers/openai-compatible";
 import type { AiEvent, ToolRisk, TurnAuthority } from "../types";
 import type { ModelGateway } from "../gateway";
 import type { Production } from "../../production";
+import { groupOf, type ToolGroup } from "./groups";
 
 export type AiCapability = "ai.use" | "ai.agent" | "ai.configure" | "ai.jobs" | "database.inspect" | "database.cleanup"
   | "config.manage" | "users.manage" | "audit.read" | "content.publish" | "resources.manage";
@@ -121,8 +122,9 @@ export class ToolRegistry {
       && (passive(tool.risk) || capabilities.has("ai.agent")));
   }
 
-  specs(authority: TurnAuthority, capabilities: ReadonlySet<AiCapability>): ToolSpec[] {
-    return this.available(authority, capabilities).map((tool) => {
+  /** Specifications for the model; with `groups`, only tools in those groups (see groups.ts). */
+  specs(authority: TurnAuthority, capabilities: ReadonlySet<AiCapability>, groups?: ReadonlySet<ToolGroup>): ToolSpec[] {
+    return this.available(authority, capabilities).filter((tool) => !groups || groups.has(groupOf(tool.name))).map((tool) => {
       const schema = z.toJSONSchema(tool.input, { target: "draft-7", unrepresentable: "any" }) as Record<string, unknown>;
       delete schema.$schema;
       const risk = passive(tool.risk) ? "" : requiresApproval(tool.risk, authority) ? " Requires human approval of this exact call." : " Changes drafts only.";

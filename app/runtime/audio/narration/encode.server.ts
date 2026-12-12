@@ -27,3 +27,15 @@ export async function encodePreparedNarration(wav: Buffer, executable: string, s
   });
   return { compressed, duration };
 }
+
+/** Decodes stored narration (any FFmpeg-readable audio) to 16 kHz mono 16-bit WAV, at most `maxSeconds`. */
+export async function decodeToSpeechWav(audio: Buffer, executable: string, signal?: AbortSignal, maxSeconds = 60): Promise<Buffer> {
+  return new Promise<Buffer>((resolve, reject) => {
+    const child = execFile(executable, [
+      "-hide_banner", "-loglevel", "error", "-i", "pipe:0", "-t", String(maxSeconds), "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", "-f", "wav", "pipe:1",
+    ], { encoding: "buffer", maxBuffer: 16000 * 2 * maxSeconds + 1024, timeout: 45_000, signal, windowsHide: true },
+    (error, stdout) => error ? reject(new Error("Unable to decode the narration audio.")) : resolve(stdout));
+    child.stdin?.on("error", () => {});
+    child.stdin?.end(audio);
+  });
+}

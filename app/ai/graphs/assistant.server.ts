@@ -17,6 +17,8 @@ import type { AiPageContext, ChatMessage, ContentPart, ToolCall, TurnAuthority }
 import type { ToolSpec } from "../providers/openai-compatible";
 import { projectBrief } from "../creative/project";
 import { markPerceived, workspaceContext } from "../tools/workspace-tools.server";
+import { groupIndex, selectGroups, type ToolGroup } from "../tools/groups";
+import { requestedGroups } from "../tools/meta-tools.server";
 import { checkpointBeforeChange, prepareProposal, recordRejection } from "../creative/proposal.server";
 import { referencesForPrompt } from "../creative/references.server";
 import { loadWorkingProduction } from "../../production/service.server";
@@ -191,12 +193,35 @@ async function describeImagesForTextModel(gateway: ModelGateway, messages: ChatM
       signal: ctx.signal, messages: [{ role: "system", content: "You are a meticulous visual inspector for educational animation. Describe exactly what is visible in each image: composition, subjects, text and its legibility, colours, lighting, empty or broken areas, and anything that looks wrong. Do not guess intent." },
         { role: "user", content: [{ type: "text", text: "Describe each image in order, labelled as given." }, ...content] }] });
     description = `[Images were described by a vision model (${answer.model}) because the active model cannot read images]\n` + answer.content;
+    await markPerceived(ctx); // a vision model did receive the images
   } catch (error) {
     description = "[Images could not be inspected: no vision-capable model succeeded — " + (error instanceof Error ? error.message.slice(0, 200) : String(error)) + ". Do not claim to have seen them.]";
   }
   const replaced = [...messages];
   replaced[last.i] = { role: "user", content: content.filter((p) => p.type === "text").map((p) => (p as { text: string }).text).join("\n") + "\n\n" + description };
   return replaced;
+}
+
+/**
+ * In-turn compaction: tool results older than the most recent `keep` are sent to the model as their ok
+ * flag and summary only. Call/result pairing (tool_call ids) is untouched, and the full results stay in
+ * the checkpointed state, the job's events and the audit trail; only what each model call carries shrinks.
+ */
+export function compactToolResults(messages: ChatMessage[], keep = 6, maxSummary = 700): ChatMessage[] {
+  const toolIndexes = messages.map((m, i) => (m.role === "tool" ? i : -1)).filter((i) => i >= 0);
+  const old = new Set(toolIndexes.slice(0, Math.max(0, toolIndexes.length - keep)));
+  if (!old.size) return messages;
+  return messages.map((message, i) => {
+    if (!old.has(i) || message.role !== "tool" || message.content.length <= maxSummary + 200) return message;
+    let compact: string;
+    try {
+      const parsed = JSON.parse(message.content) as { ok?: boolean; summary?: string };
+      compact = JSON.stringify({ ok: parsed.ok, summary: truncate(String(parsed.summary ?? ""), maxSummary), compacted: "Older result shortened to save context; call the tool again if you need its data." });
+    } catch {
+      compact = truncate(message.content, maxSummary) + " [older result shortened]";
+    }
+    return { ...message, content: compact };
+  });
 }
 
 export function buildAssistantGraph(deps: AssistantDeps, checkpointer: BaseCheckpointSaver) {
@@ -251,8 +276,15 @@ export function buildAssistantGraph(deps: AssistantDeps, checkpointer: BaseCheck
     return parts.join("\n\n");
   })().catch(() => "");
 
+  /**
+   * Tool groups offered this step (context efficiency): core, groups signalled by the human's words or the
+   * page, and groups the model added with use_tools. Disable with WISNIP_AI_TOOL_GROUPS=off.
+   */
+  const turnGroups = (state: AssistantState, authority: TurnAuthority): Set<ToolGroup> | undefined =>
+    process.env.WISNIP_AI_TOOL_GROUPS === "off" ? undefined : selectGroups({ text: lastHumanText(state.messages), path: deps.context?.path, authority,
+      requested: requestedGroups(ctx.jobId), studio: !!deps.context?.studio, hybrid: deps.context?.studio?.mode === "hybrid" });
   /** Tool specifications for the turn, including the permission request when changes are not yet authorised. */
-  const turnSpecs = (authority: TurnAuthority) => [...tools.specs(authority, ctx.capabilities),
+  const turnSpecs = (authority: TurnAuthority, groups?: Set<ToolGroup>) => [...tools.specs(authority, ctx.capabilities, groups),
     ...(!authority.change && ctx.capabilities.has("ai.agent") ? [permissionSpec] : [])];
 
   async function model(state: AssistantState) {
@@ -267,15 +299,18 @@ export function buildAssistantGraph(deps: AssistantDeps, checkpointer: BaseCheck
     const authority = authorityOf(state);
     if (!state.authority && state.steps === 0) ctx.emit({ type: "authority", change: authority.change, publish: authority.publish, administer: authority.administer,
       approve: authority.approve, source: authority.source, basis: authority.basis });
-    const specs = turnSpecs(authority);
+    const groups = turnGroups(state, authority);
+    const specs = turnSpecs(authority, groups);
     const materialized = await materializeImages(state.messages, ctx);
-    let conversation = materialized.messages;
+    let conversation = compactToolResults(materialized.messages);
     let vision = materialized.images > 0;
     if (vision && !(await gateway.candidates({ chat: true, tools: specs.length > 0, vision: true }, deps.preferredModel)).length) {
       conversation = await describeImagesForTextModel(gateway, conversation, ctx);
       vision = false;
     }
-    const system = systemPrompt(authority, deps.context, skills.map((s) => renderSkill(s)), index, await creativeContext(state));
+    const more = groups ? groupIndex(groups) : "";
+    const system = systemPrompt(authority, deps.context, skills.map((s) => renderSkill(s)), index, await creativeContext(state)) +
+      (more ? "\n\nMORE TOOLS: call use_tools to add a group when you need it (any tool you name still runs if authorised):\n" + more : "");
     const ask = (messages: ChatMessage[], seeing: boolean) => gateway.complete({
       purpose: "assistant",
       requirements: { tools: specs.length > 0, ...(seeing ? { vision: true } : {}), role: seeing ? "vision" : "reasoning" },
