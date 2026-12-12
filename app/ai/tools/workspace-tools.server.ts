@@ -191,11 +191,19 @@ export const workspaceTools = [
       "requirements and outcomes, continuous regions, conditional routes, forward-only jumps, interaction-only sounds). Makes the production mode `hybrid` " +
       "(shown as Interactive Timeline). Fully validated (references, frames, forward jumps, reachability); returns the reachability analysis. " +
       "Read the interactive-timeline skill first.",
-    input: z.strictObject({ productionId: uuid, interaction: z.unknown().describe("The full interaction definition (version 1), or null to remove it") }),
+    input: z.strictObject({ productionId: uuid,
+      interaction: z.union([z.record(z.string(), z.unknown()), z.string(), z.null()])
+        .describe("The full interaction definition object (version 1: variables, checkpoints, regions, routes, sounds), or null to remove it") }),
     async run(input, ctx) {
       let definition: InteractionDefinition | undefined;
       if (input.interaction !== null) {
-        const parsed = interactionSchema.safeParse(input.interaction);
+        // Models often send the nested object as JSON text.
+        let raw: unknown = input.interaction;
+        if (typeof raw === "string") {
+          try { raw = JSON.parse(raw); }
+          catch { return { ok: false, summary: "Invalid interaction definition: send a JSON object (or a string containing valid JSON); the text did not parse." }; }
+        }
+        const parsed = interactionSchema.safeParse(raw);
         if (!parsed.success) return { ok: false, summary: "Invalid interaction definition: " + parsed.error.issues.slice(0, 8).map((i) => `${i.path.join(".")} ${i.message}`).join("; ") };
         definition = parsed.data as InteractionDefinition;
       }

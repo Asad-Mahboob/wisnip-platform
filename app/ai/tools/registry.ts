@@ -150,11 +150,40 @@ export function authorizeCall(registry: ToolRegistry, name: string, rawArguments
   let json: unknown;
   try { json = rawArguments.trim() ? JSON.parse(rawArguments) : {}; }
   catch { throw new ToolDenied(`Arguments for "${name}" are not valid JSON.`); }
-  const parsed = tool.input.safeParse(json);
+  let parsed = tool.input.safeParse(json);
+  // Observed live: models often send a nested object or array as JSON text ("interaction": "{...}").
+  // Decode such values (only where the schema rejected a string) and validate again.
+  if (!parsed.success && json && typeof json === "object") {
+    const decoded = decodeStringifiedJson(json as Record<string, unknown>, parsed.error.issues);
+    const retried = decoded ? tool.input.safeParse(decoded) : null;
+    if (retried?.success) parsed = retried;
+  }
   if (!parsed.success)
     throw new ToolDenied(`Invalid arguments for "${name}": ` + parsed.error.issues.slice(0, 6)
       .map((issue) => (issue.path.join(".") || "input") + " " + issue.message).join("; "));
   return { tool, input: parsed.data };
+}
+
+/** Copies `value`, JSON-decoding string values at the issue paths where a string was rejected. Null if nothing decoded. */
+export function decodeStringifiedJson(value: Record<string, unknown>, issues: readonly { path: PropertyKey[]; message: string; code?: string }[]) {
+  const copy = structuredClone(value);
+  let changed = false;
+  const visit = (holder: Record<string, unknown> | unknown[], keys: PropertyKey[]): void => {
+    const [key, ...rest] = keys;
+    if (key === undefined) return;
+    const child = (holder as Record<PropertyKey, unknown>)[key];
+    if (rest.length && child && typeof child === "object") return visit(child as Record<string, unknown>, rest);
+    if (typeof child !== "string") return;
+    const text = child.trim();
+    if (!/^[[{]/.test(text)) return;
+    try { (holder as Record<PropertyKey, unknown>)[key] = JSON.parse(text); changed = true; } catch { /* not JSON */ }
+  };
+  for (const issue of issues) {
+    if (!/received string/.test(issue.message) && issue.code !== "invalid_type") continue;
+    // A rejected string may be reported at the value itself or, for unions, at the container.
+    for (let n = issue.path.length; n >= 1; n--) visit(copy, issue.path.slice(0, n));
+  }
+  return changed ? copy : null;
 }
 
 function deniedReason(name: string, tool: ToolDefinition) {

@@ -114,12 +114,14 @@ window.wisnipRenderer = {
       return { ok, ...(error && { error }), frame: snapshot.clock.frame, blocked: runtime.isBlocked(),
         sceneId: snapshot.scene?.scene.id ?? null, view: snapshot.interaction };
     };
-    if (!runtime.interaction) return result(false, "This production has no Interactive Timeline.");
+    // Observing and simulated playback work for every production; only state and checkpoint commands need a definition.
+    if (command.op === "view") return result(true);
+    if (command.op === "advance") { runtime.advance(Math.max(0, Math.min(600, command.seconds))); return result(true); }
+    if (!runtime.interaction) return result(false, "This production has no Interactive Timeline (set one with set_interaction first).");
     switch (command.op) {
       case "policy": runtime.setInteractionPolicy(command.value); return result(true);
       case "set": { const outcome = runtime.setInteractionValues(command.values, "author"); return result(outcome.ok, outcome.ok ? undefined : outcome.error); }
       case "complete": { const outcome = runtime.completeCheckpoint(undefined, { skip: command.skip }); return result(outcome.ok, outcome.ok ? undefined : outcome.error); }
-      case "advance": runtime.advance(Math.max(0, Math.min(600, command.seconds))); return result(true);
       case "reset": runtime.interaction.reset(); runtime.seekFrame(0); return result(true);
       default: return result(true);
     }

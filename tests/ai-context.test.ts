@@ -2,7 +2,7 @@
 // compaction preserving the tool-call protocol, transcript comparison, the media circuit breaker and
 // the honesty of perception when media fails.
 import { describe, expect, it } from "vitest";
-import { compactToolResults } from "../app/ai/graphs/assistant.server";
+import { compactArguments, compactToolResults } from "../app/ai/graphs/assistant.server";
 import { ModelGateway, MediaUnavailable, isMediaFailure, mediumOf } from "../app/ai/gateway";
 import { classifyTurn } from "../app/ai/intent";
 import { ModelHealth } from "../app/ai/models/router";
@@ -56,6 +56,47 @@ describe("in-turn compaction", () => {
     expect(tools.slice(0, 4).every((t) => t.content.length < 1000 && t.content.includes("compacted"))).toBe(true);
     expect(tools.slice(4).every((t) => t.content.length > 5000)).toBe(true);
     expect(JSON.stringify(compacted).length).toBeLessThan(JSON.stringify(messages).length * 0.7);
+  });
+
+  it("shortens long values in older tool-call arguments, keeping valid JSON and ids (observed: 46k-token prompts)", () => {
+    const source = "export default function S() {\n" + "  // line\n".repeat(800) + "}";
+    const messages: ChatMessage[] = [{ role: "user", content: "build" }];
+    for (let i = 0; i < 9; i++) {
+      messages.push({ role: "assistant", content: "", toolCalls: [{ id: "u" + i, name: "update_scene", arguments: JSON.stringify({ productionId: "p", sceneId: "s" + i, code: { language: "jsx", source } }) }] });
+      messages.push({ role: "tool", toolCallId: "u" + i, name: "update_scene", content: JSON.stringify({ ok: true, summary: "Updated" }) });
+    }
+    const compacted = compactToolResults(messages, 6);
+    const calls = compacted.flatMap((m) => m.role === "assistant" ? m.toolCalls ?? [] : []);
+    expect(calls.map((c) => c.id)).toEqual(messages.flatMap((m) => m.role === "assistant" ? m.toolCalls ?? [] : []).map((c) => c.id));
+    for (const call of calls) expect(() => JSON.parse(call.arguments)).not.toThrow();
+    expect(JSON.parse(calls[0].arguments)).toMatchObject({ productionId: "p", sceneId: "s0" });
+    expect(calls[0].arguments.length).toBeLessThan(600);
+    expect(calls.at(-1)!.arguments.length).toBeGreaterThan(source.length); // recent calls untouched
+    expect(compactArguments("{\"a\":1}")).toBe("{\"a\":1}");
+    expect(compactArguments("not json".repeat(300))).toBe("not json".repeat(300));
+  });
+});
+
+describe("tool argument robustness", async () => {
+  const { authorizeCall, ToolRegistry } = await import("../app/ai/tools/registry");
+  const { z } = await import("zod");
+  const { defineTool } = await import("../app/ai/tools/registry");
+  const authority = { change: true, approve: false, publish: false, administer: false, reviewDrafts: false, basis: [] } as never;
+
+  it("decodes nested objects and arrays sent as JSON text (observed live: create_production scenes, interaction)", () => {
+    const registry = new ToolRegistry([defineTool({ name: "t", risk: "read", capability: "ai.use", description: "t",
+      input: z.strictObject({ scenes: z.array(z.strictObject({ name: z.string() })), meta: z.strictObject({ n: z.number() }) }),
+      async run() { return { ok: true, summary: "" }; } })]);
+    const { input } = authorizeCall(registry, "t", JSON.stringify({ scenes: JSON.stringify([{ name: "A" }]), meta: "{\"n\": 2}" }), authority, new Set(["ai.use"]) as never);
+    expect(input).toEqual({ scenes: [{ name: "A" }], meta: { n: 2 } });
+    // A genuinely wrong value still reports the original error.
+    expect(() => authorizeCall(registry, "t", JSON.stringify({ scenes: "A, B", meta: { n: 1 } }), authority, new Set(["ai.use"]) as never)).toThrow(/scenes/);
+  });
+
+  it("set_interaction accepts the definition as JSON text", () => {
+    const tool = wisnipTools().get("set_interaction")!;
+    expect(tool.input.safeParse({ productionId: "00000000-0000-4000-8000-000000000001", interaction: "{\"version\":1}" }).success).toBe(true);
+    expect(tool.input.safeParse({ productionId: "00000000-0000-4000-8000-000000000001", interaction: { version: 1 } }).success).toBe(true);
   });
 });
 

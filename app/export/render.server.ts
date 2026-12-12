@@ -616,9 +616,9 @@ export async function executeProductionScript(production: Production, viewport: 
       try {
         if (step.op === "seek") {
           await deadline(page.evaluate((f) => window.wisnipRenderer!.frame(f), Math.max(0, Math.round(step.frame))), 20_000, `Seeking to ${step.frame} timed out.`);
-          record(index, step.op, await command({ op: "view" }).catch(async () => ({ ok: true, frame: step.frame, blocked: false, sceneId: null, view: null })));
+          record(index, step.op, await command({ op: "view" }));
         } else if (step.op === "advance" || step.op === "policy" || step.op === "set" || step.op === "complete" || step.op === "reset") {
-          if (!hasInteraction && step.op !== "advance") throw new Error("This production has no Interactive Timeline.");
+          if (!hasInteraction && step.op !== "advance") throw new Error("This production has no Interactive Timeline (set one with set_interaction first).");
           const result = await command(step);
           await settle();
           record(index, step.op, { ...result, ...(await command({ op: "view" })), ok: result.ok, error: result.error });
@@ -627,13 +627,13 @@ export async function executeProductionScript(production: Production, viewport: 
           await runActions(page, [{ type: op, ...rest } as CaptureAction], signal);
           await page.waitForTimeout(80); // let bridge requests reach the host
           await settle();
-          record(index, step.op, hasInteraction ? await command({ op: "view" }) : { ok: true, frame: -1, blocked: false, sceneId: null, view: null });
+          record(index, step.op, await command({ op: "view" }));
         } else if (step.op === "capture") {
           if (captures.length >= (options.maxCaptures ?? 8)) throw new Error("Capture limit reached.");
           await settle();
           const png = await page.screenshot({ type: "png", timeout: 20_000 });
           const image = await page.screenshot({ type: "jpeg", quality: options.quality ?? 72, timeout: 20_000 });
-          const view = hasInteraction ? await command({ op: "view" }) : { ok: true, frame: -1, blocked: false, sceneId: null, view: null };
+          const view = await command({ op: "view" });
           captures.push({ index, label: step.label ?? `step ${index + 1}`, frame: view.frame, image, mimeType: "image/jpeg", stats: analyzePng(png) });
           record(index, step.op, view, { detail: step.label });
         } else if (step.op === "expect") {

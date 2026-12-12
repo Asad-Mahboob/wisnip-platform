@@ -213,7 +213,12 @@ export function compactToolResults(messages: ChatMessage[], keep = 6, maxSummary
   const toolIndexes = messages.map((m, i) => (m.role === "tool" ? i : -1)).filter((i) => i >= 0);
   const old = new Set(toolIndexes.slice(0, Math.max(0, toolIndexes.length - keep)));
   if (!old.size) return messages;
+  const lastOld = Math.max(...old);
   return messages.map((message, i) => {
+    // Observed live: old tool-call arguments (full scene sources, interaction JSON) dominated the prompt
+    // (~46k tokens after four update_scene calls). Their effect is in the draft; keep the call, shorten long values.
+    if (message.role === "assistant" && i < lastOld && message.toolCalls?.length)
+      return { ...message, toolCalls: message.toolCalls.map((call) => ({ ...call, arguments: compactArguments(call.arguments) })) };
     if (!old.has(i) || message.role !== "tool" || message.content.length <= maxSummary + 200) return message;
     let compact: string;
     try {
@@ -224,6 +229,19 @@ export function compactToolResults(messages: ChatMessage[], keep = 6, maxSummary
     }
     return { ...message, content: compact };
   });
+}
+
+/** Shortens long string values inside a tool call's JSON arguments, keeping the JSON valid. */
+export function compactArguments(raw: string, limit = 300): string {
+  if (raw.length <= 1200) return raw;
+  try {
+    const shorten = (value: unknown): unknown => typeof value === "string" && value.length > limit
+      ? value.slice(0, 160) + ` … [${value.length} chars, shortened in context; the call was applied]`
+      : Array.isArray(value) ? value.map(shorten)
+      : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, shorten(v)])) : value;
+    const compact = JSON.stringify(shorten(JSON.parse(raw)));
+    return compact.length < raw.length ? compact : raw;
+  } catch { return raw; }
 }
 
 export function buildAssistantGraph(deps: AssistantDeps, checkpointer: BaseCheckpointSaver) {
@@ -435,13 +453,28 @@ export function buildAssistantGraph(deps: AssistantDeps, checkpointer: BaseCheck
       }
       ctx.emit({ type: "tool.end", callId: call.id, tool: call.name, ok: result.ok, summary: result.summary.slice(0, 400),
         data: definition.risk === "read" || definition.risk === "memory" ? undefined : truncate(result.data, 2000) });
+      // Observed live: a model retried one tool eleven times with slightly different arguments and the same error.
+      let sameFailure = 0;
+      if (!result.ok) {
+        const failure = "failure:" + call.name + ":" + stableHash(result.summary.slice(0, 300));
+        const earlier = calls.find((record) => record.signature === failure);
+        sameFailure = (earlier?.count ?? 0) + 1;
+        calls = earlier ? calls.map((record) => record === earlier ? { ...record, count: sameFailure } : record)
+          : [...calls, { signature: failure, resultHash: "", count: 1 }].slice(-60);
+      }
       const repeat = previous && previous.resultHash === resultHash
-        ? { note: "This call repeated an earlier one and the result is unchanged; do not call it again." } : {};
+        ? { note: "This call repeated an earlier one and the result is unchanged; do not call it again." }
+        : sameFailure >= 2 ? { note: `${call.name} has now failed ${sameFailure} times with this same error. Do not retry it the same way: read the error, change the approach (shape of the arguments, a different tool, or load the relevant skill), or stop and tell the human what is blocking.` } : {};
       content = JSON.stringify({ ok: result.ok, summary: result.summary, data: forModel(result.data), ...imageNote, ...repeat });
     } catch (error) {
       if (!(error instanceof ToolDenied)) throw error;
       ctx.emit({ type: "tool.end", callId: call.id, tool: call.name, ok: false, summary: error.message });
-      content = JSON.stringify({ ok: false, summary: error.message });
+      const failure = "failure:" + call.name + ":" + stableHash(error.message.slice(0, 300));
+      const earlier = calls.find((record) => record.signature === failure);
+      const count = (earlier?.count ?? 0) + 1;
+      calls = earlier ? calls.map((record) => record === earlier ? { ...record, count } : record) : [...calls, { signature: failure, resultHash: "", count: 1 }].slice(-60);
+      content = JSON.stringify({ ok: false, summary: error.message,
+        ...(count >= 2 ? { note: `Refused ${count} times for the same reason: change the arguments to match the schema, or stop and explain.` } : {}) });
     }
     return finish([{ role: "tool", toolCallId: call.id, name: call.name, content }], rest, images, calls, stalled);
   }

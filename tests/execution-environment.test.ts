@@ -49,6 +49,18 @@ it.skipIf(!configured)("executes an Interactive Timeline: region write, blocking
   expect(result.captures[0].stats.verdict).toBe("ok");
 }, 180_000);
 
+it.skipIf(!configured)("observes plain timelines too: seek, advance and capture report real positions (observed live: all failed)", async () => {
+  const production = createProduction("Plain", { width: 320, height: 180, fps: 30, mode: "timeline" });
+  production.scenes = [Object.assign(createScene("One", 60), { id: "one" }), Object.assign(createScene("Two", 60), { id: "two" })];
+  const result = await executeProductionScript(production, { width: 320, height: 180 }, [], {}, AbortSignal.timeout(120_000),
+    [{ op: "seek", frame: 30 }, { op: "advance", seconds: 2 }, { op: "capture", label: "two" }, { op: "expect", sceneId: "two", frameAtLeast: 90 }, { op: "set", values: { x: 1 } }]);
+  expect(result.log.slice(0, 4).map((e) => e.ok)).toEqual([true, true, true, true]);
+  expect(result.log[0]).toMatchObject({ frame: 30, sceneId: "one" });
+  expect(result.log[1]).toMatchObject({ frame: 90, sceneId: "two" });
+  expect(result.captures[0].frame).toBe(90);
+  expect(result.log[4]).toMatchObject({ ok: false, error: expect.stringMatching(/set_interaction/) });
+}, 120_000);
+
 it.skipIf(!audioConfigured)("renders and measures timeline audio: narration span, subtitle offset", async () => {
   const fps = 30;
   const production = createProduction("Audio", { width: 320, height: 180, fps, mode: "timeline" });
