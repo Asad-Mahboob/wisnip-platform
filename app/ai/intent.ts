@@ -127,13 +127,14 @@ export function classifyTurn(input: ClassifyInput): TurnAuthority {
   if (publish) basis.push("asked to publish");
   const administer = ADMINISTER.test(text) && !/\?\s*$/.test(text.trim());
   if (administer) basis.push("asked for an administrative change");
-  if (NEGATE.test(text)) {
+  const restrained = NEGATE.test(text);
+  if (restrained) {
     if (change) basis.push("…but also asked not to change anything yet");
     change = false;
   }
   if (!change && creative) basis.push("creative development: proposals are recorded, production content is not changed");
   if (!change && !publish && !administer && !approve && !basis.length) basis.push("discussion: nothing will be changed");
-  return { change, approve, delegate, publish, administer, source: "message", basis };
+  return { change, approve, delegate, publish, administer, source: "message", basis, ...(restrained ? { restrained: true } : {}) };
 }
 
 /** Authority for a job created before unification, from its recorded legacy mode. */

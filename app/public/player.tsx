@@ -163,6 +163,9 @@ export default function Player({ entry, revision, active, playbackEnabled = true
     let unsubscribe: (() => void) | undefined;
     let lifecycle: (() => void) | undefined;
     let interactionSaving: (() => void) | undefined;
+    // A reload or tab close never runs the cleanup below: keep the position for resuming then too.
+    const keepPosition = () => { if (instance && !inLibrary) savedPosition(positionKey, String(position.current)); };
+    window.addEventListener("pagehide", keepPosition);
     setError(""); setAudioError(false); setAudioContextState(undefined); setSnapshot(null); setSceneBuffering(false); setBuffering(false); setFirstFrame(false); setPrepared(false); setReady(false); setVideoActive(false); setRuntime(null); setProductionData(null);
     acknowledgedFrame.current = undefined;
     const url = productionUrl(entry, revision) + (preview && background ? "?preview=1" : "");
@@ -300,6 +303,7 @@ export default function Player({ entry, revision, active, playbackEnabled = true
     return () => {
       clearTimeout(moduleTimer);
       abort.abort(); unsubscribe?.(); lifecycle?.(); interactionSaving?.();
+      window.removeEventListener("pagehide", keepPosition);
       sceneWindow.current = undefined;
       resourceLoader.current = undefined;
       if (instance && !inLibrary) savedPosition(positionKey, String(position.current));

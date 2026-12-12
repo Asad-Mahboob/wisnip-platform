@@ -255,6 +255,9 @@ export const workspaceTools = [
         ...lines.slice(0, 40),
         result.errors.length ? "Runtime errors:\n" + result.errors.join("\n") : "No runtime errors.",
         flagged.length ? "Objective image checks flagged: " + flagged.map((c) => `${c.label} is ${c.stats.verdict}`).join("; ") : "",
+        // Observed live: state set directly was reported as "the continuous interaction works" although the scene had no control.
+        input.steps.some((s) => s.op === "set") ? "NOTE: `set` and `complete` are author shortcuts that bypass the production's UI. They show what the timeline does with that state, " +
+          "not that a viewer can produce it: verify viewer interaction with click/fill/press on the production's own controls." : "",
         images.length ? "The captures are shown to you after this result; describe only what you actually see in them." : "",
       ].filter(Boolean).join("\n");
       const observation = await observe(ctx, production, version, "execution",

@@ -26,6 +26,8 @@ export type TurnAuthority = {
   publish: boolean;
   /** The human asked for administrative changes (roles, feature flags): offered, each needs approval. */
   administer: boolean;
+  /** The human explicitly asked not to change anything in this message: no permission card is offered either. */
+  restrained?: boolean;
   /** Legacy Create-mode jobs only: every draft change is a reviewed proposal. */
   reviewDrafts?: boolean;
   /** message: classified from the human's words; grant: an approval card; legacy: a pre-unification mode. */

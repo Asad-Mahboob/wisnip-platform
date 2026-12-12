@@ -73,6 +73,15 @@ function interactionCodeIssues(production: Production): string[] {
         else if (!writable.has(key)) problems.add(`Interaction: code writes "${key}", which is not viewer-writable (set viewer: true, or set it from a checkpoint outcome).`);
       }
   }
+  // A region (or a checkpoint's requirement) gives the viewer keys to change: the scene must offer a control that writes them.
+  const sceneSource = new Map(production.scenes.map((scene) => [scene.id, [scene.code?.source ?? "", ...scene.visuals.flatMap(function all(v): string[] { return [v.code?.source ?? "", ...v.children.flatMap(all)]; })].join("\n")]));
+  const writes = (source: string, key: string) => new RegExp(`\\.(?:set|submit)\\([^)]*\\b${key}\\b`, "s").test(source) || new RegExp(`\\.(?:set|submit)\\(\\s*\\{\\s*\\[`).test(source);
+  for (const region of definition.regions) {
+    const source = sceneSource.get(region.sceneId) ?? "";
+    const missing = region.keys.filter((key) => !writes(source, key));
+    if (missing.length) problems.add(`Interaction: region "${region.label}" lets the viewer change ${missing.join(", ")} in scene ${production.scenes.find((s) => s.id === region.sceneId)?.name ?? region.sceneId}, ` +
+      "but that scene's code never writes it (ix.set/ix.submit): the viewer has no control there. Add a control or remove the region.");
+  }
   return [...problems];
 }
 

@@ -212,12 +212,12 @@ async function describeImagesForTextModel(gateway: ModelGateway, messages: ChatM
 export function compactToolResults(messages: ChatMessage[], keep = 6, maxSummary = 700): ChatMessage[] {
   const toolIndexes = messages.map((m, i) => (m.role === "tool" ? i : -1)).filter((i) => i >= 0);
   const old = new Set(toolIndexes.slice(0, Math.max(0, toolIndexes.length - keep)));
-  if (!old.size) return messages;
-  const lastOld = Math.max(...old);
+  const calling = messages.map((m, i) => (m.role === "assistant" && m.toolCalls?.length ? i : -1)).filter((i) => i >= 0);
+  const recentCalls = new Set(calling.slice(-2));
   return messages.map((message, i) => {
     // Observed live: old tool-call arguments (full scene sources, interaction JSON) dominated the prompt
     // (~46k tokens after four update_scene calls). Their effect is in the draft; keep the call, shorten long values.
-    if (message.role === "assistant" && i < lastOld && message.toolCalls?.length)
+    if (message.role === "assistant" && !recentCalls.has(i) && message.toolCalls?.length)
       return { ...message, toolCalls: message.toolCalls.map((call) => ({ ...call, arguments: compactArguments(call.arguments) })) };
     if (!old.has(i) || message.role !== "tool" || message.content.length <= maxSummary + 200) return message;
     let compact: string;
@@ -305,11 +305,24 @@ export function buildAssistantGraph(deps: AssistantDeps, checkpointer: BaseCheck
       requested: requestedGroups(ctx.jobId), studio: !!deps.context?.studio, hybrid: deps.context?.studio?.mode === "hybrid" });
   /** Tool specifications for the turn, including the permission request when changes are not yet authorised. */
   const turnSpecs = (authority: TurnAuthority, groups?: Set<ToolGroup>) => [...tools.specs(authority, ctx.capabilities, groups),
-    ...(!authority.change && ctx.capabilities.has("ai.agent") ? [permissionSpec] : [])];
+    ...(!authority.change && !authority.restrained && ctx.capabilities.has("ai.agent") ? [permissionSpec] : [])];
 
   async function model(state: AssistantState) {
     if (state.steps >= maxSteps) {
-      const final = "I stopped after reaching the step limit for this request. The work so far is saved; ask me to continue if needed.";
+      // Observed live: a turn that fixed and verified its finding ended with only "I stopped…". Report the work instead.
+      let final = "I stopped after reaching the step limit for this request. The work so far is saved; ask me to continue if needed.";
+      try {
+        const summary = await gateway.complete({ purpose: "assistant-summary", requirements: { role: "writing" }, preferred: deps.preferredModel, stream: false,
+          maxTokens: 3000, signal: ctx.signal, tools: [],
+          messages: [{ role: "system", content: "You are Wisnip AI. You reached the step limit for this request and can call no more tools. Write the reply to the human: " +
+            "what you did, what you verified and how (cite the tool results: executions, renders, measurements), what is still open or unverified, and the next step. " +
+            "Only claim what the tool results show; say plainly if something failed. Be concise." },
+            ...compactToolResults(state.messages, 4).map((m) => m.role === "tool" ? { ...m, role: "user" as const, content: `[result of ${m.name}] ${m.content.slice(0, 1500)}` }
+              : m.role === "assistant" ? { role: "assistant" as const, content: m.content + (m.toolCalls?.length ? `\n[called ${m.toolCalls.map((c) => c.name).join(", ")}]` : "") } : m)
+              .map((m) => typeof m.content === "string" ? m : { ...m, content: (m.content as ContentPart[]).map((p) => p.type === "text" ? p.text : "").join(" ") }) as ChatMessage[]],
+        });
+        if (summary.content.trim()) final = summary.content.trim() + "\n\n_(Stopped at the step limit for this request; ask me to continue.)_";
+      } catch { /* keep the plain notice */ }
       return { messages: [{ role: "assistant", content: final }], final, pending: [] };
     }
     const pinned = await activeSkills(state);
@@ -322,7 +335,7 @@ export function buildAssistantGraph(deps: AssistantDeps, checkpointer: BaseCheck
     const groups = turnGroups(state, authority);
     const specs = turnSpecs(authority, groups);
     const materialized = await materializeImages(state.messages, ctx);
-    let conversation = compactToolResults(materialized.messages);
+    let conversation = compactToolResults(materialized.messages, 4);
     let vision = materialized.images > 0;
     if (vision && !(await gateway.candidates({ chat: true, tools: specs.length > 0, vision: true }, deps.preferredModel)).length) {
       conversation = await describeImagesForTextModel(gateway, conversation, ctx);
@@ -494,6 +507,8 @@ export function buildAssistantGraph(deps: AssistantDeps, checkpointer: BaseCheck
         authority: nextAuthority };
     };
     if (authority.change) return reply("Changes are already authorised for this turn; go ahead.", true);
+    // Observed live: told "don't change anything yet", the model asked for permission to fix what it found.
+    if (authority.restrained) return reply("Not requested: the human asked not to change anything in this message. Report your findings and the changes you propose; they decide.", false);
     if (!ctx.capabilities.has("ai.agent")) return reply("Not available: this account cannot authorise AI changes.", false);
     if (!reason || !changes.length) return reply("Not requested: give the reason and the concrete changes you would make.", false);
     const args = { reason, changes };

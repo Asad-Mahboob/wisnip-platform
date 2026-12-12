@@ -102,5 +102,8 @@ export default function Experiment({ frame, fps, width, height }) {
    - act with `click`/`fill`; `complete`; `advance`; `expect {sceneId}` for the branch;
    - `capture` at the key moments; `seek` into a skipped branch and `expect` the redirect;
    - run it once more for the other branch.
+   Test viewer actions only through the production's own controls (`click`/`fill`/`press`). The `set` step is an author shortcut:
+   it shows what the timeline does with a state, never that a viewer can reach it. Every region needs a visible control in its scene
+   that writes its keys; a region without one is a defect (the code check reports it).
 4. Look at the captures. Report only what you saw, and say so when images could not be inspected.
 5. Record weaknesses with `record_finding`, refine, re-execute, and `resolve_finding` only after re-verification.

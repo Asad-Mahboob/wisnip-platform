@@ -986,12 +986,24 @@
   background: linear-gradient(transparent, #000d);
   transition: opacity 0.18s;
 }
+/* The control layer overlays the bottom of the production: only real controls take input, so taps between
+   them reach the production (an Interactive Timeline's own controls often sit in that strip). */
+.wp-player-controls {
+  pointer-events: none;
+}
+.wp-player-controls :is(button, input, select, a, label, [role="slider"]) {
+  pointer-events: auto;
+}
 .wp-controls-faded {
   opacity: 0;
+}
+.wp-controls-faded :is(button, input, select, a, label, [role="slider"]) {
   pointer-events: none;
 }
 .wp-controls-faded:focus-within {
   opacity: 1;
+}
+.wp-controls-faded:focus-within :is(button, input, select, a, label, [role="slider"]) {
   pointer-events: auto;
 }
 .wp-seek {

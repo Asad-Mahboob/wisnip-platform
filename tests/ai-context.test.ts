@@ -201,5 +201,30 @@ describe("teaching the AI Interactive Timelines", async () => {
     const issues = codeIssues(p).join(" ");
     expect(issues).toMatch(/"g", which is not viewer-writable/);
     expect(issues).toMatch(/"secret", which is not a declared variable/);
+    // A region whose scene never writes its keys gives the viewer no control (observed live: claimed working via `set`).
+    p.interaction!.variables.push({ key: "air", label: "Air", type: "number", default: 1, min: 0, max: 1, viewer: true } as never);
+    p.interaction!.regions.push({ id: "r", label: "Air control", sceneId: "a", startFrame: 0, durationInFrames: 30, keys: ["air", "g"] } as never);
+    const regionIssues = codeIssues(p).filter((i) => i.includes("region"));
+    expect(regionIssues).toHaveLength(1);
+    expect(regionIssues[0]).toMatch(/change air in scene A.*never writes it/);
+  });
+});
+
+describe("live benchmark follow-ups", () => {
+  it("marks an explicit 'don't change anything' as restrained (no permission card)", () => {
+    const a = classifyTurn({ text: "Don't change anything yet — just test it as a viewer would and tell me the weakest point." });
+    expect(a).toMatchObject({ change: false, restrained: true });
+    expect(classifyTurn({ text: "What would make the opening stronger?" }).restrained).toBeUndefined();
+  });
+
+  it("shortens old call arguments even when there are few tool results", () => {
+    const big = JSON.stringify({ productionId: "p", source: "x".repeat(5000) });
+    const messages: ChatMessage[] = [{ role: "user", content: "go" }];
+    for (let i = 0; i < 3; i++) {
+      messages.push({ role: "assistant", content: "", toolCalls: [{ id: "k" + i, name: "patch_source", arguments: big }] });
+      messages.push({ role: "tool", toolCallId: "k" + i, name: "patch_source", content: "{\"ok\":true,\"summary\":\"ok\"}" });
+    }
+    const calls = compactToolResults(messages, 6).flatMap((m) => m.role === "assistant" ? m.toolCalls ?? [] : []);
+    expect(calls.map((c) => c.arguments.length < 600)).toEqual([true, false, false]);
   });
 });
