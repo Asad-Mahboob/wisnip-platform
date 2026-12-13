@@ -186,6 +186,11 @@ function createProductionSchema() {
         fps: z.number().int().positive().max(240),
 
         mode: z.enum(["timeline", "interactive", "hybrid"]),
+
+        responsive: z.strictObject({
+          minAspect: z.number().min(0.2).max(5),
+          maxAspect: z.number().min(0.2).max(5),
+        }).refine(range => range.minAspect <= range.maxAspect, "minAspect must not exceed maxAspect").optional(),
       }),
 
       resources: z.array(resourceReference),

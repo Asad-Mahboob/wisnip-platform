@@ -138,7 +138,11 @@ export function checkRequirements(req: Requirements, production: Production): Re
     push("subtitles", missing.length === 0, missing.length ? `Narrated scenes without subtitles: ${missing.map((s) => s.name).join(", ")}.` : `${cues} subtitle cue(s).`);
   }
   const portrait = production.settings.height > production.settings.width;
-  push("orientation", (req.orientation === "portrait") === portrait, `${production.settings.width}×${production.settings.height}; required ${req.orientation}.`);
+  const responsive = production.settings.responsive;
+  // A responsive production takes the shape of its surface, so it meets either orientation it spans.
+  const spans = !!responsive && responsive.minAspect < 1 && responsive.maxAspect > 1;
+  push("orientation", spans || (req.orientation === "portrait") === portrait,
+    `${production.settings.width}×${production.settings.height}${spans ? `, responsive ${responsive!.minAspect}–${responsive!.maxAspect}` : ""}; required ${req.orientation}.`);
   const languages = new Set(narration.flatMap(({ clip }) => clip.source.type === "narration" ? [clip.source.language] : []));
   if (languages.size) push("language", [...languages].every((l) => l === req.language), `Narration language: ${[...languages].join(", ")}; required ${req.language}.`);
   if (req.productionMode !== "interactive" && req.targetSeconds && !req.exactFrames) {

@@ -1,3 +1,4 @@
+import { flowAspectRange } from "../runtime/visual/viewport";
 import { attachPreparedNarration, narrationFromSubtitles, narrationSourceIdentity } from "./narration-commands";
 import { publishStudioContext } from "../ai/studio-context";
 import { narrationKey, narrationSettings } from "../runtime/audio/narration/prepared";
@@ -1252,6 +1253,10 @@ function Workspace({
             onSelectVisual={(sceneId, id) => id === sceneId ? selectScene(sceneId) : selectVisualComponent(sceneId, id, true)}
             mix={previewMix}
             onPrepareNarration={prepareNarration}
+            onResponsiveChange={(on) => structural((draft) => {
+              if (on) draft.settings.responsive = { ...flowAspectRange };
+              else delete draft.settings.responsive;
+            })}
             narrationLocked={pendingEdits}
             onAddNarration={
               !scene.audio.some((clip) => clip.source.type === "narration") &&

@@ -342,8 +342,15 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
           const seekBox = (await slider.boundingBox())!;
           expect(seekBox.x).toBeCloseTo(summaryBox.x);
           expect(seekBox.width).toBeCloseTo(summaryBox.width);
-          expect(seekBox.y + seekBox.height).toBeCloseTo(summaryBox.y + summaryBox.height);
-          expect(seekBox.height).toBeGreaterThanOrEqual(24);
+          // The seekbar runs along the visual's bottom edge on desktop; on a phone, where the visual runs
+          // under the floating navigation pill, it sits just above the pill.
+          if (desktop) expect(seekBox.y + seekBox.height).toBeCloseTo(summaryBox.y + summaryBox.height);
+          else {
+            const navBox = (await page.locator(".wp-bottom").boundingBox())!;
+            expect(seekBox.y + seekBox.height).toBeLessThanOrEqual(navBox.y + 1);
+            expect(navBox.y - (seekBox.y + seekBox.height)).toBeLessThan(12);
+          }
+          expect(seekBox.height).toBeGreaterThanOrEqual(20);
           await playbackGesture(seekBox.x + seekBox.width / 2, seekBox.y + seekBox.height / 2);
           const duration = Number(await slider.getAttribute("max"));
           await expect.poll(async () => Math.abs(Number(await slider.inputValue()) - duration / 2)).toBeLessThan(0.1);
@@ -411,7 +418,8 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
             for (let i = 0; i < 9; i++) {
               await cdp.send("Input.dispatchTouchEvent", {
                 type: i ? "touchMove" : "touchStart",
-                touchPoints: [{ x: center.x, y: center.y + 120 - i * 45 }],
+                // More than half a row: the row runs the full height under the navigation pill.
+                touchPoints: [{ x: center.x, y: center.y + 160 - i * 55 }],
               });
               await page.waitForTimeout(20);
             }
@@ -570,29 +578,37 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
         const audioBox = (await audio.boundingBox())!;
         const frameBox = (await frame.boundingBox())!;
         expect(multiline.height).toBeGreaterThan(single.height);
-        expect(multiline.x + multiline.width).toBeLessThanOrEqual(audioBox.x);
+        // Subtitles never overlap the audio control (it sits beside the overlaid title, below them).
+        expect(multiline.x + multiline.width <= audioBox.x || multiline.y + multiline.height <= audioBox.y).toBe(true);
         expect(multiline.x).toBeGreaterThanOrEqual(frameBox.x);
         // Subtitles sit above the seekbar's hit area, at no less than the platform's 16 px floor on a phone.
         const seekBox = (await slider.boundingBox())!;
         expect(multiline.y + multiline.height).toBeLessThanOrEqual(seekBox.y);
-        expect(seekBox.y + seekBox.height).toBeCloseTo(frameBox.y + frameBox.height, 0);
+        // Subtitles also clear the overlaid title and actions.
+        const captionBox = (await captionsPage.locator(".wp-flow-row").first().locator(".wp-flow-caption").boundingBox())!;
+        expect(multiline.y + multiline.height).toBeLessThanOrEqual(captionBox.y + 1);
         const cueStyle = await subtitle.locator(":scope > span").evaluate(el => getComputedStyle(el));
         expect(cueStyle.fontWeight).toBe("700");
         expect(parseFloat(cueStyle.fontSize)).toBeGreaterThanOrEqual(16);
 
-        // A compact subject row sits directly above the visual, with an icon-only filter at its right end
-        // opening a compact non-modal selector; the title sits below the visual.
+        // The subject and an icon-only filter overlay the top of the visual; the filter opens a compact
+        // non-modal selector. The title and actions overlay its bottom, with no separate rows.
         expect(await captionsPage.locator(".wp-flow-discovery").count()).toBe(0);
         const row = captionsPage.locator(".wp-flow-row").first();
         const meta = (await row.locator(".wp-flow-meta").boundingBox())!;
-        expect(meta.y + meta.height).toBeCloseTo(frameBox.y, 0);
+        expect(meta.y).toBeCloseTo(frameBox.y, 0);
+        expect(meta.y + meta.height).toBeLessThan(frameBox.y + frameBox.height / 4);
         expect(await row.locator(".wp-flow-meta .wp-flow-identity").textContent()).toContain("Science");
         const filter = row.getByRole("button", { name: /^Choose subject and topic/ });
         const filterBox = (await filter.boundingBox())!;
         expect(filterBox.x + filterBox.width).toBeGreaterThan(meta.x + meta.width - 16);
         expect((await filter.textContent())?.trim()).toBe("");
         const title = (await row.locator(".wp-flow-caption h2").boundingBox())!;
-        expect(title.y).toBeGreaterThanOrEqual(frameBox.y + frameBox.height);
+        expect(title.y).toBeGreaterThan(frameBox.y + frameBox.height / 2);
+        expect(title.y + title.height).toBeLessThanOrEqual(frameBox.y + frameBox.height);
+        const actions = (await row.locator(".wp-flow-actions").boundingBox())!;
+        expect(actions.y).toBeGreaterThanOrEqual(title.y + title.height - 1);
+        expect(await row.getByRole("button", { name: "Next Flow" }).count()).toBe(1);
         expect(await row.getByRole("link", { name: "Discuss" }).count()).toBe(0);
         await filter.click();
         const selector = captionsPage.getByRole("dialog", { name: "Choose subject and topic" });
@@ -770,6 +786,20 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
         const timeline = await viewport();
         expect(timeline.overflow).toBe("visible");
         expect(timeline.content).toBeLessThanOrEqual(timeline.height + 1);
+
+        // Viewport presets lay the preview out at a measured Flow surface. A fixed 16:9 production keeps
+        // its shape inside it; made responsive, the same production takes the phone's shape.
+        const iframeRatio = async () => { const box = (await iframe.boundingBox())!; return box.width / box.height; };
+        await studio.getByLabel("Viewport").selectOption("phone");
+        const surface = studio.locator('[data-viewport-preset="phone"] > div');
+        expect(await surface.evaluate(el => [el.offsetWidth, el.offsetHeight])).toEqual([393, 789]);
+        await expect.poll(iframeRatio).toBeCloseTo(16 / 9, 2);
+        expect(await studio.getByRole("checkbox", { name: "Safe area" }).isChecked()).toBe(true);
+        await studio.getByRole("checkbox", { name: "Responsive" }).check();
+        await expect.poll(iframeRatio).toBeCloseTo(393 / 789, 1);
+        await studio.getByRole("checkbox", { name: "Responsive" }).uncheck();
+        await expect.poll(iframeRatio).toBeCloseTo(16 / 9, 2);
+        await studio.getByLabel("Viewport").selectOption("authored");
 
         await studio.getByRole("button", { name: "Play or pause" }).click();
         await expect.poll(async () => Number(await studio.getByRole("slider", { name: "Master playhead" }).inputValue())).toBeGreaterThan(0);

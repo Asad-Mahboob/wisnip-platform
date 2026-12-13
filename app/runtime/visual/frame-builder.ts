@@ -11,6 +11,7 @@ import type {
 } from "./types";
 
 import type { CompiledVisualResources } from "./resource-compiler";
+import { authoredViewport, type VisualViewport } from "./viewport";
 import { detailScale, type VisualQuality } from "../performance/quality-controller";
 
 function buildContext(
@@ -148,6 +149,16 @@ function resolveVisuals(
   return visuals;
 }
 
+/** Gives every visual the stage it renders for (responsive productions change size with the display). */
+function applyViewport(visuals: CompiledVisual[], viewport: VisualViewport) {
+  for (const visual of visuals) {
+    visual.context.width = viewport.width;
+    visual.context.height = viewport.height;
+    visual.context.viewport = viewport;
+    applyViewport(visual.children, viewport);
+  }
+}
+
 export function buildRenderRequest(
   production: Production,
 
@@ -155,6 +166,7 @@ export function buildRenderRequest(
 
   resources?: CompiledVisualResources,
   quality?: VisualQuality,
+  viewport: VisualViewport = authoredViewport(production.settings),
 ): VisualRenderRequest {
   const scene = snapshot.scene;
   const sceneVisible = !scene?.scene.code || detailScale(quality, scene.scene.properties?.importance) > 0;
@@ -191,10 +203,12 @@ export function buildRenderRequest(
     ];
   }
 
-  return {
-    width: production.settings.width,
+  applyViewport(visuals, viewport);
 
-    height: production.settings.height,
+  return {
+    width: viewport.width,
+
+    height: viewport.height,
 
     visuals,
 

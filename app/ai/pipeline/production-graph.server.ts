@@ -1,3 +1,4 @@
+import { flowAspectRange, flowAuthoringRules, flowReferenceCanvas } from "../../runtime/visual/viewport";
 // The AI production pipeline. Each stage is a LangGraph node whose output is checkpointed, so a
 // paused, interrupted or budget-stopped job resumes at the next unfinished stage. A requirements
 // contract derived at the start governs every stage and is validated against the result. The
@@ -298,6 +299,10 @@ export function buildProductionGraph(deps: PipelineDeps, checkpointer: BaseCheck
   const brief = (s: PipelineState) => s.brief!;
   const req = (s: PipelineState) => s.requirements!;
   const interactive = (s: PipelineState) => req(s).productionMode === "interactive";
+  /** Flow Summaries without an explicit orientation are authored once on the responsive Flow canvas. */
+  const flowCanvas = (s: PipelineState) =>
+    (brief(s).flowRole ?? (req(s).contentType === "flow" ? "summary" : null)) === "summary" &&
+    !explicitFromBrief(brief(s)).orientation && req(s).productionMode !== "interactive";
   const verifiedFacts = (s: PipelineState) => s.research!.facts.map((f) => `- ${f.claim}: ${f.detail}`).join("\n");
   const fatal = (error: unknown) => signal.aborted || (error instanceof Error && ["CredentialsUnavailable", "BudgetExceeded"].includes(error.name));
 
@@ -516,6 +521,7 @@ export function buildProductionGraph(deps: PipelineDeps, checkpointer: BaseCheck
     const r = req(s);
     const story = s.storyboard!.scenes.map((x, i) => `${i === index ? "→" : " "} ${i}. ${x.name}`).join("\n");
     const portrait = r.orientation === "portrait";
+    const responsiveFlow = flowCanvas(s);
     const references = await (services.references?.({ query: `${scene.technique} ${scene.visual}`.slice(0, 300), techniques: [scene.technique] }) ?? Promise.resolve(""))
       .catch(() => "");
     const timing = still(s)
@@ -528,8 +534,11 @@ export function buildProductionGraph(deps: PipelineDeps, checkpointer: BaseCheck
         `Interaction: ${scene.interaction || r.interaction || "design the controls that best reveal the idea"}.`
       : `Duration: ${scene.seconds.toFixed(1)} s — use props.time and props.durationInFrames/props.fps to choreograph the whole scene, with ` +
         `an establishing beat, development and a resolved ending.` + (r.subtitles && r.narration ? " Never place important content in the bottom 18% where subtitles appear." : "");
-    return `Program scene ${index + 1} of "${s.objectives!.title}" (${portrait ? "1080×1920 portrait" : "1920×1080 landscape"}; ` +
-      `the component receives width/height and must fill them).\n\nScene: ${scene.name}\nPurpose: ${scene.purpose}\n` +
+    const canvas = responsiveFlow
+      ? `a RESPONSIVE Flow Summary: reference canvas ${flowReferenceCanvas.width}×${flowReferenceCanvas.height}, stage aspect ${flowAspectRange.minAspect}–${flowAspectRange.maxAspect}. ` +
+        flowAuthoringRules
+      : `${portrait ? "1080×1920 portrait" : "1920×1080 landscape"}; the component receives width/height and must fill them`;
+    return `Program scene ${index + 1} of "${s.objectives!.title}" (${canvas}).\n\nScene: ${scene.name}\nPurpose: ${scene.purpose}\n` +
       `Technique: ${scene.technique}\nVisual direction: ${scene.visual}\nOn-screen text: ${scene.onScreenText.join(" | ") || "none"}\n${timing}\n\n` +
       `Art direction: ${JSON.stringify({ ...s.direction, music: undefined })}\n` +
       (s.concept ? `Concept: ${s.concept.name} — ${s.concept.visualWorld}\n` : "") +
@@ -616,8 +625,10 @@ export function buildProductionGraph(deps: PipelineDeps, checkpointer: BaseCheck
   function compose(s: PipelineState, base?: Production): Production {
     const r = req(s);
     const portrait = r.orientation === "portrait";
+    const canvas = flowCanvas(s) ? flowReferenceCanvas : portrait ? { width: 1080, height: 1920 } : { width: 1920, height: 1080 };
     const production = base ? structuredClone(base) : createProduction(s.objectives!.title, {
-      width: portrait ? 1080 : 1920, height: portrait ? 1920 : 1080, fps: 30, mode: r.productionMode });
+      ...canvas, fps: 30, mode: r.productionMode });
+    if (!base && flowCanvas(s)) production.settings.responsive = { ...flowAspectRange };
     production.settings.mode = r.productionMode;
     const fps = production.settings.fps;
     production.title = s.objectives!.title;

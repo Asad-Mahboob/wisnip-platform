@@ -163,3 +163,145 @@ Screenshots in [`reels/`](reels/):
 Interleaved mobile Lighthouse against `35e437b`, 6 runs each (medians; this machine was noisy, with per-run TBT ranging 224–1449 ms, so read this as "no regression" rather than a gain): score 79.5 → 88, TBT 1008 → 464 ms, main-thread work 4.39 → 3.72 s, LCP 1.37 s in both, CLS 0 in both.
 
 Screenshots in [`reels/`](reels/): `row-393-*`, `row-1366-*` (both themes), `row-*-filter.png` (selector open), `skeleton-393-dark.png` (filtered feed loading) and `skeleton-1366-light.png` (player loading).
+
+## Immersive layout, responsive productions, compact navigation
+
+**Artistic direction.** The Flow is one picture. Nothing about the platform sits
+*beside* it; everything quiet sits *on* it, in the same light ink, and gets out
+of the way. No platform-coloured bars, cards or rows remain around the visual.
+There is no decorative motion, and there is one gradient per edge: a scrim with
+a held plateau behind the text, then a fade.
+
+- **Top left:** the subject avatar, subject and topic.
+- **Top right:** the icon-only filter, on its own small dark disc so it reads
+  over any picture. An accent dot shows when a filter is active.
+- **Bottom:** the title (up to two balanced lines on phones, one on desktop),
+  then like, save, share, transcript, the next-Flow chevron and, on phones,
+  Explore as the single filled pill. Social actions are a row, never a side
+  column. The audio control aligns with the title line, the thin seekbar runs
+  along the very bottom of the picture, and subtitles sit above the caption,
+  never under it.
+- **Desktop:** the two flush 4:5 panels (Summary and Exploration) form one
+  surface, and the overlays span it. The Summary carries identity and title; the
+  Exploration carries the filter and a dark translucent actions pill, so its
+  content stays fully visible, scrollable and interactive (the overlay layer is
+  `pointer-events: none` except on its controls).
+- **Contrast.** Overlay text is light (`#f6f4ef`) with a soft shadow. The
+  Summary's scrim holds ≥ 56 % black behind each text band. Measured against
+  a pure-white production, the backdrop behind every overlay label is
+  5.2–5.8 : 1 against white, and the darkening is barely perceptible on dark
+  productions.
+- **Compact navigation (phones).** A floating pill sized to its content (256 px
+  at 393 px wide). The current destination shows its icon and name in a
+  108 px slot with a tinted fill; the others are 44 × 44 icon targets. Every
+  name stays in the accessibility tree, and `aria-current` marks the active
+  item. Over Flow the pill takes the stage's dark tone. Width changes animate
+  only without reduced motion. Home, Flow, Journeys and Library remain;
+  Clusters and search stay hidden.
+
+**Architecture.**
+
+- The overlays (`header.wp-flow-meta`, `footer.wp-flow-caption`) live inside
+  `.wp-flow-pages`, absolutely positioned over the frame or panels, so the row
+  has one box and the skeleton mirrors it exactly.
+- `flow.tsx` measures the overlays' real extent with a ResizeObserver. On
+  phones it reserves a second title line so every Flow gets the same insets.
+  It passes the result as `safeArea` through `Player` to `VisualPreview`.
+- `VisualPreview` measures its box and computes the stage. For responsive
+  productions the stage follows the box (see `authoring.md`); for fixed ones
+  it is the authored canvas. It maps the insets to stage units and sends
+  `width/height/viewport` in every render request. A resize or inset change
+  re-renders the current frame and resizes the persistent host iframe in place:
+  no reload, no new realm, no playback interruption.
+- `settings.responsive` (schema-validated, 0.2–5, min ≤ max) is the only opt-in.
+  Without it, nothing changes for existing productions.
+
+**Responsive drafts.** `content/drafts/responsive/` holds local copies with new
+ids; nothing was written to the database or published.
+
+- *The Weight of Light*: rewritten as one scene module.
+  - The sky, stars and vignette bleed to the stage edges.
+  - The sun is anchored to the left edge.
+  - The beams, sail and diagrams are framed by a camera fitted to the safe band.
+  - Captions anchor to the band's top and bottom.
+  - The radiation-wave chapter extends the wave across the full stage width.
+- *The Nature of Matter*: the six scenes share helpers. `build.mjs` patches
+  them so the backdrop, vignette and grain draw in stage space, the
+  composition sits behind a camera fitted to the safe band, and the chapter
+  mark and scale bar anchor to the safe area (the bar's length follows the
+  camera, so its label stays true).
+
+**Measurements.**
+
+- **Lighthouse, mobile.** Five interleaved runs against `6591390` on
+  `/flow/nature-of-matter`, medians:
+
+  | | `6591390` | Now |
+  |---|---|---|
+  | Score | 75 | 87 |
+  | Simulated LCP | 1.371 s | 1.373 s |
+  | TBT | 1320 ms | 478 ms |
+  | Main-thread work | 4.40 s | 3.77 s |
+  | CLS | 0 | 0 |
+
+  The LCP element is the Flow title link in both. As before, the machine was
+  noisy: read this as no regression, not a gain.
+- **First paint under 4× CPU.** Playwright traces of first loads, six
+  interleaved runs each, medians: FCP = LCP was 797 ms before and 788 ms now.
+  Layout before first paint is 290 ms before and 257 ms now; style recalc is
+  39 ms before and 37 ms now. Lighthouse's unthrottled "observed" FCP read 0.51
+  vs 0.77 s in that A/B, but the controlled traces do not reproduce it, so it
+  was run-order noise.
+- **The 4.24 s local LCP.** A local production server's *first* Flow request
+  takes 1.4–2.1 s: the process builds its catalogue index and makes cold
+  Supabase round trips. Warm requests take 0.10–0.14 s. Add the client's
+  ~0.8 s first paint at 4× CPU, plus the slow-4G transfer of the HTML and the
+  three render-blocking stylesheets, and a cold-server, throttled local run
+  lands near 4 s. The cost sits in server cold start and the network, not in
+  Flow rendering, and this change does not move it. Warming the catalogue
+  index at boot would remove most of the first-request cost. That change is
+  not made here; it is a server-start decision.
+- **Skeleton parity.** At 393 × 852, 1366 × 840 and 320 × 568, the subject
+  overlay, stage and frame are identical to the pixel while the player loads,
+  while a filtered feed loads, and once rendered. The phone caption is also
+  identical. On desktop the skeleton caption is 2 px taller; it is an overlay,
+  so nothing shifts.
+- **Measured surfaces and safe areas:** see `authoring.md`.
+
+**Tests.**
+
+- `tests/viewport.test.ts`: stage sizing, insets, fixed passthrough, schema,
+  presets.
+- `tests/responsive-drafts.test.ts`: the drafts validate, compile and read
+  `viewport`.
+- `tests/flow-browser.test.ts`, updated:
+  - overlay positions;
+  - seekbar above the pill on phones;
+  - subtitles clear the caption and the audio control;
+  - the next-Flow control is present;
+  - the swipe is longer, since the row now runs under the navigation;
+  - Studio viewport presets and the Responsive toggle.
+
+**Limitations.**
+
+- The responsive drafts are local files. To review one, open it in Studio:
+  create a production and replace its Production JSON. Audio was not
+  re-checked against the new compositions, since the timing is unchanged.
+- The Nature of Matter adaptation is mechanical. It frames the existing square
+  compositions inside the safe band and bleeds the atmosphere to the stage, so
+  phones gain sky above and below the subject rather than a recomposed
+  layout. A hand pass per scene, like The Weight of Light's, would use the
+  tall stage more fully.
+- Safe areas reserve two title lines on phones, so a one-line title leaves
+  ≈ 28 px more clear picture than reserved.
+- Studio presets simulate the surface size and insets, not device pixel ratio.
+  The preview renders at the desktop's DPR.
+- The desktop actions pill floats over the Exploration's lower right corner.
+  The Exploration scrolls beneath it, and its content stays reachable.
+
+Screenshots in [`immersive/`](immersive/):
+
+- responsive drafts at 320, 393, 1366 and 1920 in both themes;
+- the unmodified fixed-ratio original, letterboxed and not stretched;
+- the pure-white contrast fixture;
+- skeletons.

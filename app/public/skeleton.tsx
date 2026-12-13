@@ -47,12 +47,12 @@ export function Skeleton({ variant, label }: {
     <span className="sr-only">{label}</span>
     {/* The same rows and sizes as a loaded Flow (meta row, stage, caption), so nothing moves when it arrives. */}
     {variant === "flow-card" && <div aria-hidden="true">
-      <div className="wp-flow-meta wp-skeleton-meta"><i/><i/></div>
       <div className="wp-flow-stage"><div className="wp-flow-pages">
         <div className="wp-skeleton-summary"/>
         <div className="wp-flow-right-page wp-skeleton-exploration"/>
+        <div className="wp-flow-meta wp-skeleton-meta"><i/><i/></div>
+        <div className="wp-flow-caption wp-skeleton-caption"><i/><span><i/><i/><i/></span></div>
       </div></div>
-      <div className="wp-flow-caption wp-skeleton-caption"><i/><span><i/><i/><i/></span></div>
     </div>}
     {variant === "text" && <div aria-hidden="true"><i/><i/><i/><i/></div>}
   </div>;

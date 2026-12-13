@@ -15,11 +15,23 @@ import type { InteractionDefinition } from "./interaction";
 /** `hybrid` is presented as "Interactive Timeline" (cinematic playback with programmable viewer interaction). */
 export type ProductionMode = "timeline" | "interactive" | "hybrid";
 
+/**
+ * Opt-in responsive rendering. `width` × `height` become the reference canvas:
+ * the stage keeps its area and follows the viewport's aspect ratio within
+ * this range (see app/runtime/visual/viewport.ts and docs/flow-playback/authoring.md).
+ */
+export type ResponsiveSettings = {
+  minAspect: number;
+  maxAspect: number;
+};
+
 export type ProductionSettings = {
   width: number;
   height: number;
   fps: number;
   mode: ProductionMode;
+  /** Absent: a fixed-ratio production, rendered at `width` × `height` and letterboxed. */
+  responsive?: ResponsiveSettings;
 };
 
 export type CodeModule = {

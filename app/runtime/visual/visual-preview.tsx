@@ -18,6 +18,7 @@ import { hasVisualTranspiler, loadVisualTranspiler, needsTranspiler, TranspilerU
 import type { Production, VisualElement } from "../../production";
 
 import { buildRenderRequest } from "./frame-builder";
+import { responsiveRange, stageSize, stageViewport, viewportKey, type SafeArea, type VisualViewport } from "./viewport";
 
 import type { VisualRuntimeResponse, VisualRuntimeMessage } from "./types";
 
@@ -71,6 +72,11 @@ type VisualPreviewProps = {
   onSelectVisual?: (id: string) => void;
   /** Public players show their own skeleton; hide the technical status text. */
   quietStatus?: boolean;
+  /**
+   * Insets of this preview, in CSS pixels, covered by the host's own overlays
+   * (controls, captions). Passed to authored code as `ctx.viewport.safeArea`.
+   */
+  safeArea?: SafeArea;
 };
 
 export function VisualPreview(props: VisualPreviewProps) {
@@ -148,9 +154,8 @@ export function VisualPreview(props: VisualPreviewProps) {
 
   const [ready, setReady] = useState(false);
 
-  const [scale, setScale] = useState(1);
+  const [box, setBox] = useState<{ width: number; height: number }>();
   const displayScale = useRef(1);
-  displayScale.current = scale;
   const [expandedHeight, setExpandedHeight] = useState<number>();
 
   const [status, setStatus] = useState("Initializing Visual Runtime...");
@@ -212,6 +217,7 @@ export function VisualPreview(props: VisualPreviewProps) {
   }, [compilation.pending, runtime]);
 
   const { width, height } = production.settings;
+  const responsive = !fitWidth && !!responsiveRange(production.settings);
 
   // Measure before the first paint: starting at scale 1 painted the production at its
   // authored pixel size for a frame, then shrank it (a large layout shift).
@@ -221,7 +227,9 @@ export function VisualPreview(props: VisualPreviewProps) {
     if (!wrapper) return;
 
     const fit = (rect: { width: number; height: number }) => {
-      if (rect.width > 0) setScale(fitWidth ? rect.width / width : Math.min(rect.width / width, rect.height / height));
+      if (!(rect.width > 0)) return;
+      const next = { width: Math.round(rect.width * 100) / 100, height: Math.round(rect.height * 100) / 100 };
+      setBox(previous => previous && previous.width === next.width && previous.height === next.height ? previous : next);
     };
 
     fit({ width: wrapper.clientWidth, height: wrapper.clientHeight });
@@ -231,7 +239,29 @@ export function VisualPreview(props: VisualPreviewProps) {
     observer.observe(wrapper);
 
     return () => observer.disconnect();
-  }, [width, height, fitWidth]);
+  }, []);
+
+  // A responsive production renders a stage shaped like this preview; a fixed one its authored canvas.
+  const stage = useMemo(() => stageSize(production.settings, responsive ? box : undefined),
+    [production.settings, responsive, box?.width, box?.height]);
+  const scale = !box ? 1 : fitWidth ? box.width / width : Math.min(box.width / stage.width, box.height / stage.height);
+  displayScale.current = scale;
+  const insets = props.safeArea;
+  const viewport = useMemo(() => stageViewport(production.settings, stage, fitWidth ? undefined : box, insets),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [production.settings, stage, fitWidth, box?.width, box?.height, insets?.top, insets?.right, insets?.bottom, insets?.left]);
+  const viewportRef = useRef<VisualViewport>(viewport);
+  viewportRef.current = viewport;
+  const refreshViewport = useRef<(() => void) | null>(null);
+  const viewKey = viewportKey(viewport);
+  useEffect(() => {
+    const frame = iframeRef.current;
+    if (props.host && frame) {
+      frame.width = String(viewport.width);
+      frame.height = String(viewport.height);
+    }
+    refreshViewport.current?.();
+  }, [viewKey]);
 
   useEffect(() => {
     readyRef.current = false;
@@ -535,6 +565,7 @@ export function VisualPreview(props: VisualPreviewProps) {
         send({ type: "wisnip:interaction", view: snapshot.interaction });
       }
       const frameKey = [
+        viewportKey(viewportRef.current),
         snapshot.clock.frame,
         snapshot.clock.status,
         snapshot.clock.playbackRate,
@@ -563,6 +594,7 @@ export function VisualPreview(props: VisualPreviewProps) {
           snapshot,
           compilation.resources,
           runtime.quality.getQuality(),
+          viewportRef.current,
         );
         payload.displayScale = displayScale.current;
         payload.adaptive = !fixedQuality && runtime.quality.getMode() === "auto";
@@ -844,6 +876,7 @@ export function VisualPreview(props: VisualPreviewProps) {
       trimLookahead(Number.MAX_SAFE_INTEGER);
       if (!firstFrameAcknowledged && shaderRequest) render(runtime.getSnapshot());
     };
+    refreshViewport.current = () => render(runtime.getSnapshot());
     resumeRendering.current = () => {
       // The pause is not a rendering stall; measure afresh.
       measuringSince = performance.now();
@@ -876,7 +909,7 @@ export function VisualPreview(props: VisualPreviewProps) {
 
     startTimeout("Visual Runtime failed to initialize.", 10000);
 
-    const lease = props.host && mount.current ? props.host.attach(mount.current, width, height) : undefined;
+    const lease = props.host && mount.current ? props.host.attach(mount.current, viewportRef.current.width, viewportRef.current.height) : undefined;
     if (lease) {
       iframeRef.current = lease.frame;
       if (lease.ready) handleMessage(lease.ready);
@@ -894,6 +927,7 @@ export function VisualPreview(props: VisualPreviewProps) {
       assetLoader?.dispose();
 
       resumeRendering.current = null;
+      refreshViewport.current = null;
       suspendPreparation.current = null;
       announceActivity.current = null;
       unsubscribe();
@@ -935,14 +969,14 @@ export function VisualPreview(props: VisualPreviewProps) {
       {(props.host || sandboxDocument) && (
         <div
           style={{
-            width: width * scale,
-            height: (fitWidth ? expandedHeight ?? height : height) * scale,
+            width: stage.width * scale,
+            height: (fitWidth ? expandedHeight ?? height : stage.height) * scale,
             position: fitWidth ? "absolute" : "relative",
             flexShrink: 0,
             backgroundColor: props.host ? "black" : undefined,
           }}
         >
-          {props.host ? <div ref={mount} style={{ width, height, transform: `scale(${scale})`, transformOrigin: "top left" }}/> : <iframe
+          {props.host ? <div ref={mount} style={{ width: stage.width, height: stage.height, transform: `scale(${scale})`, transformOrigin: "top left" }}/> : <iframe
             key={sandboxVersion}
             ref={iframeRef}
             title="Wisnip production preview"
@@ -953,8 +987,8 @@ export function VisualPreview(props: VisualPreviewProps) {
               position: "absolute",
               top: 0,
               left: 0,
-              width,
-              height: fitWidth ? expandedHeight ?? height : height,
+              width: stage.width,
+              height: fitWidth ? expandedHeight ?? height : stage.height,
               border: 0,
               transform: `scale(${scale})`,
               transformOrigin: "top left",

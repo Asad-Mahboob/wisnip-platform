@@ -1,0 +1,991 @@
+{
+ "format": "wisnip-production",
+ "version": 1,
+ "id": "958b3cfe-32da-484e-848b-f61b36690ad5",
+ "title": "The Weight of Light (responsive draft)",
+ "description": "Light carries momentum and transfers it to matter.",
+ "settings": {
+  "width": 1080,
+  "height": 1350,
+  "fps": 30,
+  "mode": "timeline",
+  "responsive": {
+   "minAspect": 0.45,
+   "maxAspect": 1.8
+  }
+ },
+ "resources": [
+  {
+   "id": "0879ee84-3505-49c2-ad7b-fe4058d2602a",
+   "resourceId": "a353ea1f-f678-54df-8dbe-59d93b418dfe",
+   "revisionId": "530d859b-7304-44d1-a14e-878e82ce1002",
+   "parameters": {}
+  },
+  {
+   "id": "f2eefe56-27bc-4f59-8f18-8cf796154df5",
+   "resourceId": "9aa07e98-d02f-5e0a-8b94-139b82ab89b7",
+   "revisionId": "fb89acad-3a5e-4698-b865-45d5f93f2855",
+   "parameters": {}
+  },
+  {
+   "id": "c5ca6e8d-21aa-4356-a6f8-f45a237e5c13",
+   "resourceId": "6a6bf476-1f71-50ce-87c3-0875fcb8ff51",
+   "revisionId": "0d8ba138-b2d1-43f6-8052-6525a0f8ca95",
+   "parameters": {}
+  },
+  {
+   "id": "ee06928b-90e2-4055-aa76-e89c4a34ac23",
+   "resourceId": "1c96c3e8-8b26-501d-81d3-64345aca6549",
+   "revisionId": "af754963-92e8-49d0-9178-8e0230e78d9c",
+   "parameters": {}
+  },
+  {
+   "id": "7221b60e-ec6a-4f54-a543-ce6bcdeeb0bf",
+   "resourceId": "f0ad4de7-79d1-5e16-8924-e89dc9b0bcaf",
+   "revisionId": "1d2389f2-6338-4a24-ba8b-ceaf1a255e56",
+   "parameters": {}
+  },
+  {
+   "id": "537e69e2-f7b8-4e75-b6a1-03e057496ab4",
+   "resourceId": "8f645824-ea14-5114-8847-4c15f261e24e",
+   "revisionId": "0b330d0a-1c2c-4b9a-9089-5a170011be60",
+   "parameters": {}
+  },
+  {
+   "id": "6c247ff2-449b-4e7b-b113-0e070bf1efaf",
+   "resourceId": "50a1be44-a179-5642-8fde-473a8070fd1f",
+   "revisionId": "c7577260-3072-467c-9a4e-594ff08bfaad",
+   "parameters": {}
+  },
+  {
+   "id": "83f46c6a-33c8-4d2e-b182-ffd1a1a5a004",
+   "resourceId": "6e8b0fcb-840d-5ee6-8473-8a06b6772fea",
+   "revisionId": "2de4f455-8cd8-4a70-9c29-0c342d816d43",
+   "parameters": {}
+  },
+  {
+   "id": "7e4bb1f0-ec63-470a-92b9-6ac89a635c8e",
+   "resourceId": "9b09bf67-8760-54ec-86b9-7313d33abe62",
+   "revisionId": "77af17ac-d3cf-40fe-aca4-126f459c7fc3",
+   "parameters": {}
+  },
+  {
+   "id": "83bb3c90-b049-4396-8f50-ca50996ed690",
+   "resourceId": "51472e2f-34f0-5fed-8145-c242ce454000",
+   "revisionId": "67b5236b-d778-4004-a1b0-d2d4d142a444",
+   "parameters": {}
+  },
+  {
+   "id": "a6c9d2cc-5da7-409d-be7e-8fa114533fe4",
+   "resourceId": "05db919c-1f79-56e2-8d4b-ef452d948de7",
+   "revisionId": "59120a2e-c0f7-4d48-af7c-20bf5765a032",
+   "parameters": {}
+  },
+  {
+   "id": "e3473f0a-cb95-4d1a-8ca0-77e5fe1b5ccd",
+   "resourceId": "8446ee6d-4d29-5a51-8ba5-b9f5e723f88a",
+   "revisionId": "a3fd07d5-b1ff-4666-a8bc-7f83ba9edd7c",
+   "parameters": {}
+  },
+  {
+   "id": "61e3ac78-0c0d-48bb-ae9d-ebd5ec515e5f",
+   "resourceId": "aec99bbb-fa83-5759-86ca-e31781a15eeb",
+   "revisionId": "052fae16-6322-47e3-ad18-16a321117d9c",
+   "parameters": {}
+  },
+  {
+   "id": "3bdbdd1d-a3a8-4cf8-8377-b2975f6793d9",
+   "resourceId": "ef3cecd1-3d40-53a6-8f73-c92e4661da18",
+   "revisionId": "cc63402f-0284-4573-b2e0-6a6c54a4dfc0",
+   "parameters": {}
+  },
+  {
+   "id": "b2d11646-de08-4791-98f0-2b0ceccfd367",
+   "resourceId": "aa85f23e-96e7-510b-8547-89d03b4fda45",
+   "revisionId": "6687ee7d-9c2c-446d-9a66-a0f23e95a963",
+   "parameters": {}
+  }
+ ],
+ "scenes": [
+  {
+   "id": "light-1",
+   "name": "A silent engine",
+   "durationInFrames": 714,
+   "code": {
+    "language": "javascript",
+    "source": "\"use strict\";\n/* The Weight of Light: responsive scene (draft).\n   Reference canvas 1080 x 1350. The stage follows the viewport (ctx.viewport):\n   - the sky, stars and vignette bleed to every edge of the stage;\n   - the sun stays anchored to the stage's left edge, whatever its width;\n   - the sail, beams and diagrams are framed by a camera that fits the design's\n     subject region into the overlay safe area;\n   - text is anchored to the safe area's top and bottom bands, with a minimum\n     on-screen size, so it is never hidden under platform controls. */\nObject.defineProperty(exports, \"__esModule\", { value: true });\nexports.default = Scene;\nconst jsx_runtime_1 = require(\"react/jsx-runtime\");\nconst react_1 = require(\"react\");\nconst DW = 1080, DH = 1350, TAU = Math.PI * 2;\n/* The part of the design that must stay visible: the beams, the sail and the diagrams. */\nconst SUBJECT = { x: 60, y: 250, w: 960, h: 880 };\nconst clamp = x => Math.max(0, Math.min(1, x));\nconst smooth = x => { x = clamp(x); return x * x * (3 - 2 * x); };\nconst mix = (a, b, t) => a + (b - a) * t;\nconst rnd = i => { let x = Math.sin(i * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };\n\n/** Camera and anchors for one stage. All values are stage units. */\nfunction layout(view) {\n  const w = view.width, h = view.height, sa = view.safeArea;\n  const left = sa.left, right = w - sa.right, top = sa.top, bottom = h - sa.bottom;\n  const cw = Math.max(1, right - left), ch = Math.max(1, bottom - top);\n  // Fit the subject region inside the safe area; never magnify past 1.25x.\n  const s = Math.min(cw / SUBJECT.w, ch / (SUBJECT.h + 140), 1.25);\n  const cx = left + cw / 2, cy = top + ch / 2;\n  const ox = cx - (SUBJECT.x + SUBJECT.w / 2) * s, oy = cy - (SUBJECT.y + SUBJECT.h / 2) * s;\n  // At least 12 CSS px for any label, whatever the display scale.\n  const minText = 12 / Math.max(0.05, view.displayScale || 1);\n  return { w, h, s, ox, oy, left, right, top, bottom, cw, ch, minText,\n    X: x => ox + x * s, Y: y => oy + y * s };\n}\n\nfunction draw(c, L, t, g, k, d) {\n  const q = clamp(t / d), { w, h, s, X, Y } = L;\n  c.clearRect(0, 0, w, h);\n  // Sky: centred on the stage, sized by its longer side, so every ratio is covered.\n  const R = Math.max(w, h);\n  let bg = c.createRadialGradient(w * 0.37, h * 0.33, 20, w / 2, h / 2, R * 0.75);\n  bg.addColorStop(0, '#17243b');\n  bg.addColorStop(1, '#03060d');\n  c.fillStyle = bg;\n  c.fillRect(0, 0, w, h);\n  function line(x, y, x2, y2, col, lw = 2) { c.strokeStyle = col; c.lineWidth = lw * s; c.beginPath(); c.moveTo(x, y); c.lineTo(x2, y2); c.stroke(); }\n  function dot(x, y, r, col) { c.fillStyle = col; c.beginPath(); c.arc(x, y, r, 0, TAU); c.fill(); }\n  function glow(x, y, r, col) { let a = c.createRadialGradient(x, y, 0, x, y, r); a.addColorStop(0, col); a.addColorStop(1, 'transparent'); c.fillStyle = a; c.fillRect(x - r, y - r, r * 2, r * 2); }\n  function arrow(x, y, x2, y2, col) { line(x, y, x2, y2, col, 4); let a = Math.atan2(y2 - y, x2 - x), l = 18 * s; line(x2, y2, x2 - l * Math.cos(a - .5), y2 - l * Math.sin(a - .5), col, 4); line(x2, y2, x2 - l * Math.cos(a + .5), y2 - l * Math.sin(a + .5), col, 4); }\n  /* Text bands: \"top\" sits under the safe top edge, \"bottom\" above the safe bottom edge;\n     \"subject\" follows the camera. Sizes scale with the camera but never fall below minText. */\n  function text(str, band, dy, size, col = '#e6edf7', font = 'Georgia') {\n    const px = Math.max(size * s, L.minText);\n    const y = band === 'top' ? L.top + dy * s + px : band === 'bottom' ? L.bottom - dy * s : Y(dy);\n    c.fillStyle = col; c.font = `${px}px ${font}`; c.textAlign = 'center'; c.textBaseline = 'alphabetic';\n    c.fillText(str, L.left + L.cw / 2, y, L.cw - 24 * s);\n  }\n  // Stars spread over the whole stage (area-preserving stage: the count needs no change).\n  for (let i = 0; i < 170; i++) dot(rnd(i * 3) * w, rnd(i * 3 + 1) * h, (.6 + 2 * rnd(i * 3 + 2)) * Math.max(s, .6), `rgba(205,225,255,${.15 + .5 * rnd(i + 800)})`);\n  function sail(x, y, sc, open) {\n    c.save(); c.translate(x, y); c.scale(sc * s, sc * s); c.rotate(-.18 + .025 * Math.sin(g * .4));\n    let a = 220 * open, b = 300;\n    for (let j = 0; j < 4; j++) {\n      let pts = [[0, -b], [a, 0], [0, b], [-a, 0]], A = pts[j], B = pts[(j + 1) % 4];\n      let gr = c.createLinearGradient(A[0], A[1], B[0], B[1]);\n      gr.addColorStop(0, '#e8f3ff'); gr.addColorStop(.4, j % 2 ? '#536e91' : '#a8bdd4'); gr.addColorStop(.52, '#f7fbff'); gr.addColorStop(1, '#30425f');\n      c.fillStyle = gr; c.beginPath(); c.moveTo(0, 0); c.lineTo(...A); c.lineTo(...B); c.closePath(); c.fill();\n      c.strokeStyle = '#aabed7'; c.lineWidth = 1; c.stroke();\n      for (let n = 1; n < 12; n++) { let f = n / 12; c.strokeStyle = 'rgba(255,255,255,.12)'; c.beginPath(); c.moveTo(A[0] * f, A[1] * f); c.lineTo(B[0] * f, B[1] * f); c.stroke(); }\n    }\n    c.fillStyle = '#c7a875'; c.fillRect(-24, -24, 48, 48); c.fillStyle = '#344b67'; c.fillRect(-15, -15, 30, 30); c.restore();\n  }\n  // The sun is anchored to the stage's left edge (not the camera), at the beams' height.\n  const sunX = -80 * s, sunY = Y(570);\n  function sun() {\n    glow(sunX, sunY, 650 * s, 'rgba(255,172,65,.38)'); glow(sunX, sunY, 350 * s, 'rgba(255,224,147,.8)'); dot(sunX, sunY, 230 * s, '#ffdf9b');\n    for (let i = 0; i < 50; i++) { let a = rnd(i + 30) * TAU, r = (210 + rnd(i + 100) * 22) * s; dot(sunX + Math.cos(a) * r, sunY + Math.sin(a) * r, (5 + rnd(i) * 12) * s, 'rgba(255,150,60,.18)'); }\n  }\n  function beam(y, x0, x1, reverse = false) {\n    line(x0, y, x1, y, 'rgba(255,211,139,.12)', 2);\n    for (let i = 0; i < 5; i++) { let f = ((g * .65 + i / 5) % 1); if (reverse) f = 1 - f; let x = mix(x0, x1, f); glow(x, y, 22 * s, 'rgba(255,205,120,.35)'); dot(x, y, 4 * s, '#ffe4b4'); }\n  }\n  text('S I L V E R   /   S I L E N C E', 'top', 30, 23, '#a7b9d0', 'monospace');\n  if (k === 0 || k === 4) {\n    sun();\n    // The sail keeps its place in the composition; beams run from the sun's limb to it.\n    let x = X(k === 0 ? mix(630, 700, smooth(q)) : mix(700, 850, smooth(q))), y = Y(630);\n    const beamStart = Math.max(sunX + 230 * s + 20 * s, X(150));\n    for (let i = 0; i < 11; i++) beam(Y(320 + i * 60), beamStart, x - 100 * s);\n    sail(x, y, k === 4 ? mix(1, .48, smooth(q)) : 1, smooth(t / 6) * .94 + .06);\n    if (t > 8) { arrow(x + 50 * s, Y(960), x + 180 * s, Y(960), '#ffda9a'); text('Momentum transfer', 'bottom', 40, 32, '#ffd99b'); }\n    if (k === 4 && q > .7) { text('THE WEIGHT OF LIGHT', 'top', 110, 62); text('A silent engine', 'top', 190, 35, '#b4c5da'); }\n  }\n  if (k === 1) {\n    let mirror = smooth((t - 9) / 2);\n    c.fillStyle = mirror > .5 ? '#b8cce2' : '#283243'; c.fillRect(X(690), Y(280), 42 * s, 650 * s);\n    for (let i = 0; i < 7; i++) { let y = Y(360 + i * 75); beam(y, Math.min(X(100), sunX + 260 * s), X(690)); if (mirror > .5) beam(y + 25 * s, X(100), X(690), true); glow(X(690), y, 45 * s, 'rgba(255,192,99,.25)'); }\n    arrow(X(740), Y(605), X(740 + 100 + 100 * mirror), Y(605), '#ffda9a');\n    text(mirror > .5 ? 'Reflection' : 'Absorption', 'top', 90, 60);\n    text(mirror > .5 ? 'Δp = 2E/c' : 'Δp = E/c', 'bottom', 40, 68, '#ffda9a');\n  }\n  if (k === 2) {\n    // The wave spans the full stage width, so wide screens show more of it.\n    let y = Y(600);\n    line(0, y, w, y, '#33455f');\n    c.beginPath();\n    for (let px = 0; px <= w; px += 3) {\n      const x = (px - L.ox) / s;\n      let yy = y + 100 * s * Math.sin(x * .023 - g * 4) * Math.exp(-Math.pow((x - 540) / 290, 2));\n      if (px === 0) c.moveTo(px, yy); else c.lineTo(px, yy);\n    }\n    c.strokeStyle = '#a9d7ff'; c.lineWidth = 5 * s; c.stroke();\n    glow(X(540), y, 220 * s, 'rgba(115,170,255,.16)');\n    arrow(X(260), Y(820), X(820), Y(820), '#ffda9a');\n    text(t < 10 ? 'Momentum is not just mv' : 'p = E / c', 'top', 90, t < 10 ? 49 : 92);\n    text(t < 20 ? 'Energy travels with the wave' : 'Rest mass = 0   •   Momentum ≠ 0', 'bottom', 40, 39, '#ffda9a');\n  }\n  if (k === 3) {\n    let count = Math.floor(mix(1, 26, smooth(t / 10)));\n    for (let i = 0; i < count; i++) beam(Y(300 + i * 600 / 26), Math.min(X(100), 40 * s), X(740));\n    c.fillStyle = '#b6c9de'; c.fillRect(X(740), Y(270), 35 * s, 690 * s);\n    for (let i = 0; i < 5; i++) arrow(X(790), Y(370 + i * 120), X(900), Y(370 + i * 120), '#ffda9a');\n    text('Radiation pressure', 'top', 90, 60);\n    text(t < 9 ? 'Many tiny transfers' : '≈ 9.1 μN / m²', 'bottom', 90, 62, '#ffda9a');\n    text('Perfect mirror • sunlight at 1 AU', 'bottom', 40, 29, '#b4c5da');\n  }\n  // Vignette over the whole stage.\n  let vig = c.createRadialGradient(w / 2, h / 2, Math.min(w, h) * .3, w / 2, h / 2, R * .68);\n  vig.addColorStop(0, 'transparent'); vig.addColorStop(1, 'rgba(0,0,0,.55)');\n  c.fillStyle = vig; c.fillRect(0, 0, w, h);\n}\n\nfunction stageOf(width, height, viewport) {\n  if (viewport && viewport.width > 0) return viewport;\n  // Older players and exports: the reference canvas, no overlays.\n  return { width: width || DW, height: height || DH, displayScale: 1, safeArea: { top: 0, right: 0, bottom: 0, left: 0 } };\n}\n\nfunction Scene({ frame = 0, globalTime = 0, fps = 30, durationInFrames = 900, quality, width, height, viewport, properties }) {\n  const ref = (0, react_1.useRef)(null);\n  const view = stageOf(width, height, viewport);\n  (0, react_1.useLayoutEffect)(() => {\n    const a = ref.current;\n    if (!a) return;\n    // Buffer: device pixels for the displayed size, scaled by quality, capped at ~2.8 MP.\n    const dpr = Math.min(2, (typeof window !== 'undefined' && window.devicePixelRatio) || 1);\n    const rs = Math.max(.4, Math.min(1, quality?.renderScale || 1));\n    let px = Math.max(.5, Math.min(1.5, (view.displayScale || 1) * dpr)) * rs;\n    if (view.width * view.height * px * px > 1500 * 1875) px = Math.sqrt(1500 * 1875 / (view.width * view.height));\n    const bw = Math.round(view.width * px), bh = Math.round(view.height * px);\n    if (a.width !== bw || a.height !== bh) { a.width = bw; a.height = bh; }\n    const c = a.getContext('2d');\n    c.setTransform(bw / view.width, 0, 0, bh / view.height, 0, 0);\n    const k = typeof properties?.chapter === 'number' ? properties.chapter : 0;\n    draw(c, layout(view), frame / fps, globalTime, k, durationInFrames / fps);\n  }, [frame, globalTime, fps, durationInFrames, quality?.renderScale, view.width, view.height, view.displayScale,\n    view.safeArea.top, view.safeArea.right, view.safeArea.bottom, view.safeArea.left, properties?.chapter]);\n  return (0, jsx_runtime_1.jsx)(\"canvas\", { ref, style: { width: '100%', height: '100%', display: 'block' } });\n}\n"
+   },
+   "visuals": [],
+   "audio": [
+    {
+     "id": "light-1-n0",
+     "name": "narration",
+     "enabled": true,
+     "category": "narration",
+     "source": {
+      "type": "narration",
+      "text": "Far from Earth, a spacecraft unfolds a mirror thinner than a human hair.",
+      "language": "en",
+      "voice": "af_heart",
+      "preparedResourceRefId": "0879ee84-3505-49c2-ad7b-fe4058d2602a",
+      "preparedKey": "a353ea1ff67834df6dbe59d93b418dfe57d68c3f2a445ebb14b9054f9163dc44"
+     },
+     "startFrame": 30,
+     "durationInFrames": 210,
+     "offsetInSeconds": 0,
+     "volume": 1,
+     "pan": 0,
+     "fadeInFrames": 0,
+     "fadeOutFrames": 0,
+     "loop": false,
+     "properties": {}
+    },
+    {
+     "id": "light-1-n1",
+     "name": "narration",
+     "enabled": true,
+     "category": "narration",
+     "source": {
+      "type": "narration",
+      "text": "There is no exhaust. No engine is firing. Yet sunlight can make it accelerate.",
+      "language": "en",
+      "voice": "af_heart",
+      "preparedResourceRefId": "f2eefe56-27bc-4f59-8f18-8cf796154df5",
+      "preparedKey": "9aa07e98d02fce0a4b94139b82ab89b78fa02fd014d62251c42854b20022ee87"
+     },
+     "startFrame": 240,
+     "durationInFrames": 240,
+     "offsetInSeconds": 0,
+     "volume": 1,
+     "pan": 0,
+     "fadeInFrames": 0,
+     "fadeOutFrames": 0,
+     "loop": false,
+     "properties": {}
+    },
+    {
+     "id": "light-1-n2",
+     "name": "narration",
+     "enabled": true,
+     "category": "narration",
+     "source": {
+      "type": "narration",
+      "text": "How can light, which has no rest mass, push something that does?",
+      "language": "en",
+      "voice": "af_heart",
+      "preparedResourceRefId": "c5ca6e8d-21aa-4356-a6f8-f45a237e5c13",
+      "preparedKey": "6a6bf4761f7140ce67c30875fcb8ff514825143ce58bf4273a9252a41e36294f"
+     },
+     "startFrame": 480,
+     "durationInFrames": 210,
+     "offsetInSeconds": 0,
+     "volume": 1,
+     "pan": 0,
+     "fadeInFrames": 0,
+     "fadeOutFrames": 0,
+     "loop": false,
+     "properties": {}
+    },
+    {
+     "id": "light-1-score",
+     "name": "score",
+     "enabled": true,
+     "category": "score",
+     "source": {
+      "type": "code",
+      "code": {
+       "language": "javascript",
+       "source": "{\"notes\": [{\"startTime\": 0, \"frequency\": 55, \"duration\": 23.8, \"waveform\": \"sine\", \"volume\": 0.035, \"pan\": 0, \"envelope\": {\"attack\": 1, \"decay\": 0.5, \"sustain\": 0.8, \"release\": 0.7}}, {\"startTime\": 0, \"frequency\": 82.41, \"duration\": 23.8, \"waveform\": \"sine\", \"volume\": 0.035, \"pan\": 0, \"envelope\": {\"attack\": 1, \"decay\": 0.5, \"sustain\": 0.8, \"release\": 0.7}}, {\"startTime\": 0, \"frequency\": 164.81, \"duration\": 23.8, \"waveform\": \"sine\", \"volume\": 0.035, \"pan\": 0, \"envelope\": {\"attack\": 1, \"decay\": 0.5, \"sustain\": 0.8, \"release\": 0.7}}], \"volume\": 0.7}"
+      }
+     },
+     "startFrame": 0,
+     "durationInFrames": 714,
+     "offsetInSeconds": 0,
+     "volume": 0.5,
+     "pan": 0,
+     "fadeInFrames": 0,
+     "fadeOutFrames": 0,
+     "loop": false,
+     "properties": {}
+    }
+   ],
+   "subtitles": [
+    {
+     "id": "light-1-subs",
+     "language": "en",
+     "label": "English",
+     "cues": [
+      {
+       "id": "light-1-c0-0",
+       "text": "Far from Earth, a spacecraft unfolds a",
+       "startFrame": 30,
+       "durationInFrames": 113
+      },
+      {
+       "id": "light-1-c0-1",
+       "text": "mirror thinner than a human hair.",
+       "startFrame": 143,
+       "durationInFrames": 97
+      },
+      {
+       "id": "light-1-c1-0",
+       "text": "There is no exhaust. No engine is",
+       "startFrame": 240,
+       "durationInFrames": 120
+      },
+      {
+       "id": "light-1-c1-1",
+       "text": "firing. Yet sunlight can make it accelerate.",
+       "startFrame": 360,
+       "durationInFrames": 120
+      },
+      {
+       "id": "light-1-c2-0",
+       "text": "How can light, which has no rest",
+       "startFrame": 480,
+       "durationInFrames": 122
+      },
+      {
+       "id": "light-1-c2-1",
+       "text": "mass, push something that does?",
+       "startFrame": 602,
+       "durationInFrames": 88
+      }
+     ],
+     "style": {
+      "color": "#efe6d6",
+      "padding": "5px 10px",
+      "fontSize": 16,
+      "maxWidth": 0.86,
+      "position": "bottom",
+      "textAlign": "center",
+      "fontFamily": "Iowan Old Style, Palatino, Georgia, serif",
+      "lineHeight": 1.35,
+      "borderRadius": 6,
+      "bottomOffset": 0.06,
+      "backgroundColor": "rgba(5,6,11,0.55)"
+     }
+    }
+   ],
+   "properties": {
+    "chapter": 0
+   }
+  },
+  {
+   "id": "light-2",
+   "name": "The invisible impact",
+   "durationInFrames": 744,
+   "code": {
+    "language": "javascript",
+    "source": "\"use strict\";\n/* The Weight of Light: responsive scene (draft).\n   Reference canvas 1080 x 1350. The stage follows the viewport (ctx.viewport):\n   - the sky, stars and vignette bleed to every edge of the stage;\n   - the sun stays anchored to the stage's left edge, whatever its width;\n   - the sail, beams and diagrams are framed by a camera that fits the design's\n     subject region into the overlay safe area;\n   - text is anchored to the safe area's top and bottom bands, with a minimum\n     on-screen size, so it is never hidden under platform controls. */\nObject.defineProperty(exports, \"__esModule\", { value: true });\nexports.default = Scene;\nconst jsx_runtime_1 = require(\"react/jsx-runtime\");\nconst react_1 = require(\"react\");\nconst DW = 1080, DH = 1350, TAU = Math.PI * 2;\n/* The part of the design that must stay visible: the beams, the sail and the diagrams. */\nconst SUBJECT = { x: 60, y: 250, w: 960, h: 880 };\nconst clamp = x => Math.max(0, Math.min(1, x));\nconst smooth = x => { x = clamp(x); return x * x * (3 - 2 * x); };\nconst mix = (a, b, t) => a + (b - a) * t;\nconst rnd = i => { let x = Math.sin(i * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };\n\n/** Camera and anchors for one stage. All values are stage units. */\nfunction layout(view) {\n  const w = view.width, h = view.height, sa = view.safeArea;\n  const left = sa.left, right = w - sa.right, top = sa.top, bottom = h - sa.bottom;\n  const cw = Math.max(1, right - left), ch = Math.max(1, bottom - top);\n  // Fit the subject region inside the safe area; never magnify past 1.25x.\n  const s = Math.min(cw / SUBJECT.w, ch / (SUBJECT.h + 140), 1.25);\n  const cx = left + cw / 2, cy = top + ch / 2;\n  const ox = cx - (SUBJECT.x + SUBJECT.w / 2) * s, oy = cy - (SUBJECT.y + SUBJECT.h / 2) * s;\n  // At least 12 CSS px for any label, whatever the display scale.\n  const minText = 12 / Math.max(0.05, view.displayScale || 1);\n  return { w, h, s, ox, oy, left, right, top, bottom, cw, ch, minText,\n    X: x => ox + x * s, Y: y => oy + y * s };\n}\n\nfunction draw(c, L, t, g, k, d) {\n  const q = clamp(t / d), { w, h, s, X, Y } = L;\n  c.clearRect(0, 0, w, h);\n  // Sky: centred on the stage, sized by its longer side, so every ratio is covered.\n  const R = Math.max(w, h);\n  let bg = c.createRadialGradient(w * 0.37, h * 0.33, 20, w / 2, h / 2, R * 0.75);\n  bg.addColorStop(0, '#17243b');\n  bg.addColorStop(1, '#03060d');\n  c.fillStyle = bg;\n  c.fillRect(0, 0, w, h);\n  function line(x, y, x2, y2, col, lw = 2) { c.strokeStyle = col; c.lineWidth = lw * s; c.beginPath(); c.moveTo(x, y); c.lineTo(x2, y2); c.stroke(); }\n  function dot(x, y, r, col) { c.fillStyle = col; c.beginPath(); c.arc(x, y, r, 0, TAU); c.fill(); }\n  function glow(x, y, r, col) { let a = c.createRadialGradient(x, y, 0, x, y, r); a.addColorStop(0, col); a.addColorStop(1, 'transparent'); c.fillStyle = a; c.fillRect(x - r, y - r, r * 2, r * 2); }\n  function arrow(x, y, x2, y2, col) { line(x, y, x2, y2, col, 4); let a = Math.atan2(y2 - y, x2 - x), l = 18 * s; line(x2, y2, x2 - l * Math.cos(a - .5), y2 - l * Math.sin(a - .5), col, 4); line(x2, y2, x2 - l * Math.cos(a + .5), y2 - l * Math.sin(a + .5), col, 4); }\n  /* Text bands: \"top\" sits under the safe top edge, \"bottom\" above the safe bottom edge;\n     \"subject\" follows the camera. Sizes scale with the camera but never fall below minText. */\n  function text(str, band, dy, size, col = '#e6edf7', font = 'Georgia') {\n    const px = Math.max(size * s, L.minText);\n    const y = band === 'top' ? L.top + dy * s + px : band === 'bottom' ? L.bottom - dy * s : Y(dy);\n    c.fillStyle = col; c.font = `${px}px ${font}`; c.textAlign = 'center'; c.textBaseline = 'alphabetic';\n    c.fillText(str, L.left + L.cw / 2, y, L.cw - 24 * s);\n  }\n  // Stars spread over the whole stage (area-preserving stage: the count needs no change).\n  for (let i = 0; i < 170; i++) dot(rnd(i * 3) * w, rnd(i * 3 + 1) * h, (.6 + 2 * rnd(i * 3 + 2)) * Math.max(s, .6), `rgba(205,225,255,${.15 + .5 * rnd(i + 800)})`);\n  function sail(x, y, sc, open) {\n    c.save(); c.translate(x, y); c.scale(sc * s, sc * s); c.rotate(-.18 + .025 * Math.sin(g * .4));\n    let a = 220 * open, b = 300;\n    for (let j = 0; j < 4; j++) {\n      let pts = [[0, -b], [a, 0], [0, b], [-a, 0]], A = pts[j], B = pts[(j + 1) % 4];\n      let gr = c.createLinearGradient(A[0], A[1], B[0], B[1]);\n      gr.addColorStop(0, '#e8f3ff'); gr.addColorStop(.4, j % 2 ? '#536e91' : '#a8bdd4'); gr.addColorStop(.52, '#f7fbff'); gr.addColorStop(1, '#30425f');\n      c.fillStyle = gr; c.beginPath(); c.moveTo(0, 0); c.lineTo(...A); c.lineTo(...B); c.closePath(); c.fill();\n      c.strokeStyle = '#aabed7'; c.lineWidth = 1; c.stroke();\n      for (let n = 1; n < 12; n++) { let f = n / 12; c.strokeStyle = 'rgba(255,255,255,.12)'; c.beginPath(); c.moveTo(A[0] * f, A[1] * f); c.lineTo(B[0] * f, B[1] * f); c.stroke(); }\n    }\n    c.fillStyle = '#c7a875'; c.fillRect(-24, -24, 48, 48); c.fillStyle = '#344b67'; c.fillRect(-15, -15, 30, 30); c.restore();\n  }\n  // The sun is anchored to the stage's left edge (not the camera), at the beams' height.\n  const sunX = -80 * s, sunY = Y(570);\n  function sun() {\n    glow(sunX, sunY, 650 * s, 'rgba(255,172,65,.38)'); glow(sunX, sunY, 350 * s, 'rgba(255,224,147,.8)'); dot(sunX, sunY, 230 * s, '#ffdf9b');\n    for (let i = 0; i < 50; i++) { let a = rnd(i + 30) * TAU, r = (210 + rnd(i + 100) * 22) * s; dot(sunX + Math.cos(a) * r, sunY + Math.sin(a) * r, (5 + rnd(i) * 12) * s, 'rgba(255,150,60,.18)'); }\n  }\n  function beam(y, x0, x1, reverse = false) {\n    line(x0, y, x1, y, 'rgba(255,211,139,.12)', 2);\n    for (let i = 0; i < 5; i++) { let f = ((g * .65 + i / 5) % 1); if (reverse) f = 1 - f; let x = mix(x0, x1, f); glow(x, y, 22 * s, 'rgba(255,205,120,.35)'); dot(x, y, 4 * s, '#ffe4b4'); }\n  }\n  text('S I L V E R   /   S I L E N C E', 'top', 30, 23, '#a7b9d0', 'monospace');\n  if (k === 0 || k === 4) {\n    sun();\n    // The sail keeps its place in the composition; beams run from the sun's limb to it.\n    let x = X(k === 0 ? mix(630, 700, smooth(q)) : mix(700, 850, smooth(q))), y = Y(630);\n    const beamStart = Math.max(sunX + 230 * s + 20 * s, X(150));\n    for (let i = 0; i < 11; i++) beam(Y(320 + i * 60), beamStart, x - 100 * s);\n    sail(x, y, k === 4 ? mix(1, .48, smooth(q)) : 1, smooth(t / 6) * .94 + .06);\n    if (t > 8) { arrow(x + 50 * s, Y(960), x + 180 * s, Y(960), '#ffda9a'); text('Momentum transfer', 'bottom', 40, 32, '#ffd99b'); }\n    if (k === 4 && q > .7) { text('THE WEIGHT OF LIGHT', 'top', 110, 62); text('A silent engine', 'top', 190, 35, '#b4c5da'); }\n  }\n  if (k === 1) {\n    let mirror = smooth((t - 9) / 2);\n    c.fillStyle = mirror > .5 ? '#b8cce2' : '#283243'; c.fillRect(X(690), Y(280), 42 * s, 650 * s);\n    for (let i = 0; i < 7; i++) { let y = Y(360 + i * 75); beam(y, Math.min(X(100), sunX + 260 * s), X(690)); if (mirror > .5) beam(y + 25 * s, X(100), X(690), true); glow(X(690), y, 45 * s, 'rgba(255,192,99,.25)'); }\n    arrow(X(740), Y(605), X(740 + 100 + 100 * mirror), Y(605), '#ffda9a');\n    text(mirror > .5 ? 'Reflection' : 'Absorption', 'top', 90, 60);\n    text(mirror > .5 ? 'Δp = 2E/c' : 'Δp = E/c', 'bottom', 40, 68, '#ffda9a');\n  }\n  if (k === 2) {\n    // The wave spans the full stage width, so wide screens show more of it.\n    let y = Y(600);\n    line(0, y, w, y, '#33455f');\n    c.beginPath();\n    for (let px = 0; px <= w; px += 3) {\n      const x = (px - L.ox) / s;\n      let yy = y + 100 * s * Math.sin(x * .023 - g * 4) * Math.exp(-Math.pow((x - 540) / 290, 2));\n      if (px === 0) c.moveTo(px, yy); else c.lineTo(px, yy);\n    }\n    c.strokeStyle = '#a9d7ff'; c.lineWidth = 5 * s; c.stroke();\n    glow(X(540), y, 220 * s, 'rgba(115,170,255,.16)');\n    arrow(X(260), Y(820), X(820), Y(820), '#ffda9a');\n    text(t < 10 ? 'Momentum is not just mv' : 'p = E / c', 'top', 90, t < 10 ? 49 : 92);\n    text(t < 20 ? 'Energy travels with the wave' : 'Rest mass = 0   •   Momentum ≠ 0', 'bottom', 40, 39, '#ffda9a');\n  }\n  if (k === 3) {\n    let count = Math.floor(mix(1, 26, smooth(t / 10)));\n    for (let i = 0; i < count; i++) beam(Y(300 + i * 600 / 26), Math.min(X(100), 40 * s), X(740));\n    c.fillStyle = '#b6c9de'; c.fillRect(X(740), Y(270), 35 * s, 690 * s);\n    for (let i = 0; i < 5; i++) arrow(X(790), Y(370 + i * 120), X(900), Y(370 + i * 120), '#ffda9a');\n    text('Radiation pressure', 'top', 90, 60);\n    text(t < 9 ? 'Many tiny transfers' : '≈ 9.1 μN / m²', 'bottom', 90, 62, '#ffda9a');\n    text('Perfect mirror • sunlight at 1 AU', 'bottom', 40, 29, '#b4c5da');\n  }\n  // Vignette over the whole stage.\n  let vig = c.createRadialGradient(w / 2, h / 2, Math.min(w, h) * .3, w / 2, h / 2, R * .68);\n  vig.addColorStop(0, 'transparent'); vig.addColorStop(1, 'rgba(0,0,0,.55)');\n  c.fillStyle = vig; c.fillRect(0, 0, w, h);\n}\n\nfunction stageOf(width, height, viewport) {\n  if (viewport && viewport.width > 0) return viewport;\n  // Older players and exports: the reference canvas, no overlays.\n  return { width: width || DW, height: height || DH, displayScale: 1, safeArea: { top: 0, right: 0, bottom: 0, left: 0 } };\n}\n\nfunction Scene({ frame = 0, globalTime = 0, fps = 30, durationInFrames = 900, quality, width, height, viewport, properties }) {\n  const ref = (0, react_1.useRef)(null);\n  const view = stageOf(width, height, viewport);\n  (0, react_1.useLayoutEffect)(() => {\n    const a = ref.current;\n    if (!a) return;\n    // Buffer: device pixels for the displayed size, scaled by quality, capped at ~2.8 MP.\n    const dpr = Math.min(2, (typeof window !== 'undefined' && window.devicePixelRatio) || 1);\n    const rs = Math.max(.4, Math.min(1, quality?.renderScale || 1));\n    let px = Math.max(.5, Math.min(1.5, (view.displayScale || 1) * dpr)) * rs;\n    if (view.width * view.height * px * px > 1500 * 1875) px = Math.sqrt(1500 * 1875 / (view.width * view.height));\n    const bw = Math.round(view.width * px), bh = Math.round(view.height * px);\n    if (a.width !== bw || a.height !== bh) { a.width = bw; a.height = bh; }\n    const c = a.getContext('2d');\n    c.setTransform(bw / view.width, 0, 0, bh / view.height, 0, 0);\n    const k = typeof properties?.chapter === 'number' ? properties.chapter : 0;\n    draw(c, layout(view), frame / fps, globalTime, k, durationInFrames / fps);\n  }, [frame, globalTime, fps, durationInFrames, quality?.renderScale, view.width, view.height, view.displayScale,\n    view.safeArea.top, view.safeArea.right, view.safeArea.bottom, view.safeArea.left, properties?.chapter]);\n  return (0, jsx_runtime_1.jsx)(\"canvas\", { ref, style: { width: '100%', height: '100%', display: 'block' } });\n}\n"
+   },
+   "visuals": [],
+   "audio": [
+    {
+     "id": "light-2-n0",
+     "name": "narration",
+     "enabled": true,
+     "category": "narration",
+     "source": {
+      "type": "narration",
+      "text": "Imagine a beam striking a dark surface. Its light is absorbed, transferring momentum to the surface.",
+      "language": "en",
+      "voice": "af_heart",
+      "preparedResourceRefId": "ee06928b-90e2-4055-aa76-e89c4a34ac23",
+      "preparedKey": "1c96c3e88b26401d01d364345aca6549c666287676d90122589a8dd584cd9d06"
+     },
+     "startFrame": 30,
+     "durationInFrames": 270,
+     "offsetInSeconds": 0,
+     "volume": 1,
+     "pan": 0,
+     "fadeInFrames": 0,
+     "fadeOutFrames": 0,
+     "loop": false,
+     "properties": {}
+    },
+    {
+     "id": "light-2-n1",
+     "name": "narration",
+     "enabled": true,
+     "category": "narration",
+     "source": {
+      "type": "narration",
+      "text": "Now replace the surface with a mirror. The light reverses direction.",
+      "language": "en",
+      "voice": "af_heart",
+      "preparedResourceRefId": "7221b60e-ec6a-4f54-a543-ce6bcdeeb0bf",
+      "preparedKey": "f0ad4de779d1be164924e89dc9b0bcaf24fb93df49eb08eca67abcf3dcbb92bb"
+     },
+     "startFrame": 300,
+     "durationInFrames": 210,
+     "offsetInSeconds": 0,
+     "volume": 1,
+     "pan": 0,
+     "fadeInFrames": 0,
+     "fadeOutFrames": 0,
+     "loop": false,
+     "properties": {}
+    },
+    {
+     "id": "light-2-n2",
+     "name": "narration",
+     "enabled": true,
+     "category": "narration",
+     "source": {
+      "type": "narration",
+      "text": "Reversing momentum transfers twice as much, for perfect reflection straight back.",
+      "language": "en",
+      "voice": "af_heart",
+      "preparedResourceRefId": "537e69e2-f7b8-4e75-b6a1-03e057496ab4",
+      "preparedKey": "8f645824ea14811468474c15f261e24ec11511d74143f91a5b67f75e0dd42247"
+     },
+     "startFrame": 510,
+     "durationInFrames": 210,
+     "offsetInSeconds": 0,
+     "volume": 1,
+     "pan": 0,
+     "fadeInFrames": 0,
+     "fadeOutFrames": 0,
+     "loop": false,
+     "properties": {}
+    },
+    {
+     "id": "light-2-score",
+     "name": "score",
+     "enabled": true,
+     "category": "score",
+     "source": {
+      "type": "code",
+      "code": {
+       "language": "javascript",
+       "source": "{\"notes\": [{\"startTime\": 0, \"frequency\": 55, \"duration\": 24.8, \"waveform\": \"sine\", \"volume\": 0.035, \"pan\": 0, \"envelope\": {\"attack\": 1, \"decay\": 0.5, \"sustain\": 0.8, \"release\": 0.7}}, {\"startTime\": 0, \"frequency\": 82.41, \"duration\": 24.8, \"waveform\": \"sine\", \"volume\": 0.035, \"pan\": 0, \"envelope\": {\"attack\": 1, \"decay\": 0.5, \"sustain\": 0.8, \"release\": 0.7}}, {\"startTime\": 0, \"frequency\": 164.81, \"duration\": 24.8, \"waveform\": \"sine\", \"volume\": 0.035, \"pan\": 0, \"envelope\": {\"attack\": 1, \"decay\": 0.5, \"sustain\": 0.8, \"release\": 0.7}}], \"volume\": 0.7}"
+      }
+     },
+     "startFrame": 0,
+     "durationInFrames": 744,
+     "offsetInSeconds": 0,
+     "volume": 0.5,
+     "pan": 0,
+     "fadeInFrames": 0,
+     "fadeOutFrames": 0,
+     "loop": false,
+     "properties": {}
+    }
+   ],
+   "subtitles": [
+    {
+     "id": "light-2-subs",
+     "language": "en",
+     "label": "English",
+     "cues": [
+      {
+       "id": "light-2-c0-0",
+       "text": "Imagine a beam striking a dark surface.",
+       "startFrame": 30,
+       "durationInFrames": 118
+      },
+      {
+       "id": "light-2-c0-1",
+       "text": "Its light is absorbed, transferring momentum to",
+       "startFrame": 148,
+       "durationInFrames": 118
+      },
+      {
+       "id": "light-2-c0-2",
+       "text": "the surface.",
+       "startFrame": 266,
+       "durationInFrames": 34
+      },
+      {
+       "id": "light-2-c1-0",
+       "text": "Now replace the surface with a mirror.",
+       "startFrame": 300,
+       "durationInFrames": 134
+      },
+      {
+       "id": "light-2-c1-1",
+       "text": "The light reverses direction.",
+       "startFrame": 434,
+       "durationInFrames": 76
+      },
+      {
+       "id": "light-2-c2-0",
+       "text": "Reversing momentum transfers twice as much, for",
+       "startFrame": 510,
+       "durationInFrames": 134
+      },
+      {
+       "id": "light-2-c2-1",
+       "text": "perfect reflection straight back.",
+       "startFrame": 644,
+       "durationInFrames": 76
+      }
+     ],
+     "style": {
+      "color": "#efe6d6",
+      "padding": "5px 10px",
+      "fontSize": 16,
+      "maxWidth": 0.86,
+      "position": "bottom",
+      "textAlign": "center",
+      "fontFamily": "Iowan Old Style, Palatino, Georgia, serif",
+      "lineHeight": 1.35,
+      "borderRadius": 6,
+      "bottomOffset": 0.06,
+      "backgroundColor": "rgba(5,6,11,0.55)"
+     }
+    }
+   ],
+   "properties": {
+    "chapter": 1
+   }
+  },
+  {
+   "id": "light-3",
+   "name": "Momentum without mass",
+   "durationInFrames": 864,
+   "code": {
+    "language": "javascript",
+    "source": "\"use strict\";\n/* The Weight of Light: responsive scene (draft).\n   Reference canvas 1080 x 1350. The stage follows the viewport (ctx.viewport):\n   - the sky, stars and vignette bleed to every edge of the stage;\n   - the sun stays anchored to the stage's left edge, whatever its width;\n   - the sail, beams and diagrams are framed by a camera that fits the design's\n     subject region into the overlay safe area;\n   - text is anchored to the safe area's top and bottom bands, with a minimum\n     on-screen size, so it is never hidden under platform controls. */\nObject.defineProperty(exports, \"__esModule\", { value: true });\nexports.default = Scene;\nconst jsx_runtime_1 = require(\"react/jsx-runtime\");\nconst react_1 = require(\"react\");\nconst DW = 1080, DH = 1350, TAU = Math.PI * 2;\n/* The part of the design that must stay visible: the beams, the sail and the diagrams. */\nconst SUBJECT = { x: 60, y: 250, w: 960, h: 880 };\nconst clamp = x => Math.max(0, Math.min(1, x));\nconst smooth = x => { x = clamp(x); return x * x * (3 - 2 * x); };\nconst mix = (a, b, t) => a + (b - a) * t;\nconst rnd = i => { let x = Math.sin(i * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };\n\n/** Camera and anchors for one stage. All values are stage units. */\nfunction layout(view) {\n  const w = view.width, h = view.height, sa = view.safeArea;\n  const left = sa.left, right = w - sa.right, top = sa.top, bottom = h - sa.bottom;\n  const cw = Math.max(1, right - left), ch = Math.max(1, bottom - top);\n  // Fit the subject region inside the safe area; never magnify past 1.25x.\n  const s = Math.min(cw / SUBJECT.w, ch / (SUBJECT.h + 140), 1.25);\n  const cx = left + cw / 2, cy = top + ch / 2;\n  const ox = cx - (SUBJECT.x + SUBJECT.w / 2) * s, oy = cy - (SUBJECT.y + SUBJECT.h / 2) * s;\n  // At least 12 CSS px for any label, whatever the display scale.\n  const minText = 12 / Math.max(0.05, view.displayScale || 1);\n  return { w, h, s, ox, oy, left, right, top, bottom, cw, ch, minText,\n    X: x => ox + x * s, Y: y => oy + y * s };\n}\n\nfunction draw(c, L, t, g, k, d) {\n  const q = clamp(t / d), { w, h, s, X, Y } = L;\n  c.clearRect(0, 0, w, h);\n  // Sky: centred on the stage, sized by its longer side, so every ratio is covered.\n  const R = Math.max(w, h);\n  let bg = c.createRadialGradient(w * 0.37, h * 0.33, 20, w / 2, h / 2, R * 0.75);\n  bg.addColorStop(0, '#17243b');\n  bg.addColorStop(1, '#03060d');\n  c.fillStyle = bg;\n  c.fillRect(0, 0, w, h);\n  function line(x, y, x2, y2, col, lw = 2) { c.strokeStyle = col; c.lineWidth = lw * s; c.beginPath(); c.moveTo(x, y); c.lineTo(x2, y2); c.stroke(); }\n  function dot(x, y, r, col) { c.fillStyle = col; c.beginPath(); c.arc(x, y, r, 0, TAU); c.fill(); }\n  function glow(x, y, r, col) { let a = c.createRadialGradient(x, y, 0, x, y, r); a.addColorStop(0, col); a.addColorStop(1, 'transparent'); c.fillStyle = a; c.fillRect(x - r, y - r, r * 2, r * 2); }\n  function arrow(x, y, x2, y2, col) { line(x, y, x2, y2, col, 4); let a = Math.atan2(y2 - y, x2 - x), l = 18 * s; line(x2, y2, x2 - l * Math.cos(a - .5), y2 - l * Math.sin(a - .5), col, 4); line(x2, y2, x2 - l * Math.cos(a + .5), y2 - l * Math.sin(a + .5), col, 4); }\n  /* Text bands: \"top\" sits under the safe top edge, \"bottom\" above the safe bottom edge;\n     \"subject\" follows the camera. Sizes scale with the camera but never fall below minText. */\n  function text(str, band, dy, size, col = '#e6edf7', font = 'Georgia') {\n    const px = Math.max(size * s, L.minText);\n    const y = band === 'top' ? L.top + dy * s + px : band === 'bottom' ? L.bottom - dy * s : Y(dy);\n    c.fillStyle = col; c.font = `${px}px ${font}`; c.textAlign = 'center'; c.textBaseline = 'alphabetic';\n    c.fillText(str, L.left + L.cw / 2, y, L.cw - 24 * s);\n  }\n  // Stars spread over the whole stage (area-preserving stage: the count needs no change).\n  for (let i = 0; i < 170; i++) dot(rnd(i * 3) * w, rnd(i * 3 + 1) * h, (.6 + 2 * rnd(i * 3 + 2)) * Math.max(s, .6), `rgba(205,225,255,${.15 + .5 * rnd(i + 800)})`);\n  function sail(x, y, sc, open) {\n    c.save(); c.translate(x, y); c.scale(sc * s, sc * s); c.rotate(-.18 + .025 * Math.sin(g * .4));\n    let a = 220 * open, b = 300;\n    for (let j = 0; j < 4; j++) {\n      let pts = [[0, -b], [a, 0], [0, b], [-a, 0]], A = pts[j], B = pts[(j + 1) % 4];\n      let gr = c.createLinearGradient(A[0], A[1], B[0], B[1]);\n      gr.addColorStop(0, '#e8f3ff'); gr.addColorStop(.4, j % 2 ? '#536e91' : '#a8bdd4'); gr.addColorStop(.52, '#f7fbff'); gr.addColorStop(1, '#30425f');\n      c.fillStyle = gr; c.beginPath(); c.moveTo(0, 0); c.lineTo(...A); c.lineTo(...B); c.closePath(); c.fill();\n      c.strokeStyle = '#aabed7'; c.lineWidth = 1; c.stroke();\n      for (let n = 1; n < 12; n++) { let f = n / 12; c.strokeStyle = 'rgba(255,255,255,.12)'; c.beginPath(); c.moveTo(A[0] * f, A[1] * f); c.lineTo(B[0] * f, B[1] * f); c.stroke(); }\n    }\n    c.fillStyle = '#c7a875'; c.fillRect(-24, -24, 48, 48); c.fillStyle = '#344b67'; c.fillRect(-15, -15, 30, 30); c.restore();\n  }\n  // The sun is anchored to the stage's left edge (not the camera), at the beams' height.\n  const sunX = -80 * s, sunY = Y(570);\n  function sun() {\n    glow(sunX, sunY, 650 * s, 'rgba(255,172,65,.38)'); glow(sunX, sunY, 350 * s, 'rgba(255,224,147,.8)'); dot(sunX, sunY, 230 * s, '#ffdf9b');\n    for (let i = 0; i < 50; i++) { let a = rnd(i + 30) * TAU, r = (210 + rnd(i + 100) * 22) * s; dot(sunX + Math.cos(a) * r, sunY + Math.sin(a) * r, (5 + rnd(i) * 12) * s, 'rgba(255,150,60,.18)'); }\n  }\n  function beam(y, x0, x1, reverse = false) {\n    line(x0, y, x1, y, 'rgba(255,211,139,.12)', 2);\n    for (let i = 0; i < 5; i++) { let f = ((g * .65 + i / 5) % 1); if (reverse) f = 1 - f; let x = mix(x0, x1, f); glow(x, y, 22 * s, 'rgba(255,205,120,.35)'); dot(x, y, 4 * s, '#ffe4b4'); }\n  }\n  text('S I L V E R   /   S I L E N C E', 'top', 30, 23, '#a7b9d0', 'monospace');\n  if (k === 0 || k === 4) {\n    sun();\n    // The sail keeps its place in the composition; beams run from the sun's limb to it.\n    let x = X(k === 0 ? mix(630, 700, smooth(q)) : mix(700, 850, smooth(q))), y = Y(630);\n    const beamStart = Math.max(sunX + 230 * s + 20 * s, X(150));\n    for (let i = 0; i < 11; i++) beam(Y(320 + i * 60), beamStart, x - 100 * s);\n    sail(x, y, k === 4 ? mix(1, .48, smooth(q)) : 1, smooth(t / 6) * .94 + .06);\n    if (t > 8) { arrow(x + 50 * s, Y(960), x + 180 * s, Y(960), '#ffda9a'); text('Momentum transfer', 'bottom', 40, 32, '#ffd99b'); }\n    if (k === 4 && q > .7) { text('THE WEIGHT OF LIGHT', 'top', 110, 62); text('A silent engine', 'top', 190, 35, '#b4c5da'); }\n  }\n  if (k === 1) {\n    let mirror = smooth((t - 9) / 2);\n    c.fillStyle = mirror > .5 ? '#b8cce2' : '#283243'; c.fillRect(X(690), Y(280), 42 * s, 650 * s);\n    for (let i = 0; i < 7; i++) { let y = Y(360 + i * 75); beam(y, Math.min(X(100), sunX + 260 * s), X(690)); if (mirror > .5) beam(y + 25 * s, X(100), X(690), true); glow(X(690), y, 45 * s, 'rgba(255,192,99,.25)'); }\n    arrow(X(740), Y(605), X(740 + 100 + 100 * mirror), Y(605), '#ffda9a');\n    text(mirror > .5 ? 'Reflection' : 'Absorption', 'top', 90, 60);\n    text(mirror > .5 ? 'Δp = 2E/c' : 'Δp = E/c', 'bottom', 40, 68, '#ffda9a');\n  }\n  if (k === 2) {\n    // The wave spans the full stage width, so wide screens show more of it.\n    let y = Y(600);\n    line(0, y, w, y, '#33455f');\n    c.beginPath();\n    for (let px = 0; px <= w; px += 3) {\n      const x = (px - L.ox) / s;\n      let yy = y + 100 * s * Math.sin(x * .023 - g * 4) * Math.exp(-Math.pow((x - 540) / 290, 2));\n      if (px === 0) c.moveTo(px, yy); else c.lineTo(px, yy);\n    }\n    c.strokeStyle = '#a9d7ff'; c.lineWidth = 5 * s; c.stroke();\n    glow(X(540), y, 220 * s, 'rgba(115,170,255,.16)');\n    arrow(X(260), Y(820), X(820), Y(820), '#ffda9a');\n    text(t < 10 ? 'Momentum is not just mv' : 'p = E / c', 'top', 90, t < 10 ? 49 : 92);\n    text(t < 20 ? 'Energy travels with the wave' : 'Rest mass = 0   •   Momentum ≠ 0', 'bottom', 40, 39, '#ffda9a');\n  }\n  if (k === 3) {\n    let count = Math.floor(mix(1, 26, smooth(t / 10)));\n    for (let i = 0; i < count; i++) beam(Y(300 + i * 600 / 26), Math.min(X(100), 40 * s), X(740));\n    c.fillStyle = '#b6c9de'; c.fillRect(X(740), Y(270), 35 * s, 690 * s);\n    for (let i = 0; i < 5; i++) arrow(X(790), Y(370 + i * 120), X(900), Y(370 + i * 120), '#ffda9a');\n    text('Radiation pressure', 'top', 90, 60);\n    text(t < 9 ? 'Many tiny transfers' : '≈ 9.1 μN / m²', 'bottom', 90, 62, '#ffda9a');\n    text('Perfect mirror • sunlight at 1 AU', 'bottom', 40, 29, '#b4c5da');\n  }\n  // Vignette over the whole stage.\n  let vig = c.createRadialGradient(w / 2, h / 2, Math.min(w, h) * .3, w / 2, h / 2, R * .68);\n  vig.addColorStop(0, 'transparent'); vig.addColorStop(1, 'rgba(0,0,0,.55)');\n  c.fillStyle = vig; c.fillRect(0, 0, w, h);\n}\n\nfunction stageOf(width, height, viewport) {\n  if (viewport && viewport.width > 0) return viewport;\n  // Older players and exports: the reference canvas, no overlays.\n  return { width: width || DW, height: height || DH, displayScale: 1, safeArea: { top: 0, right: 0, bottom: 0, left: 0 } };\n}\n\nfunction Scene({ frame = 0, globalTime = 0, fps = 30, durationInFrames = 900, quality, width, height, viewport, properties }) {\n  const ref = (0, react_1.useRef)(null);\n  const view = stageOf(width, height, viewport);\n  (0, react_1.useLayoutEffect)(() => {\n    const a = ref.current;\n    if (!a) return;\n    // Buffer: device pixels for the displayed size, scaled by quality, capped at ~2.8 MP.\n    const dpr = Math.min(2, (typeof window !== 'undefined' && window.devicePixelRatio) || 1);\n    const rs = Math.max(.4, Math.min(1, quality?.renderScale || 1));\n    let px = Math.max(.5, Math.min(1.5, (view.displayScale || 1) * dpr)) * rs;\n    if (view.width * view.height * px * px > 1500 * 1875) px = Math.sqrt(1500 * 1875 / (view.width * view.height));\n    const bw = Math.round(view.width * px), bh = Math.round(view.height * px);\n    if (a.width !== bw || a.height !== bh) { a.width = bw; a.height = bh; }\n    const c = a.getContext('2d');\n    c.setTransform(bw / view.width, 0, 0, bh / view.height, 0, 0);\n    const k = typeof properties?.chapter === 'number' ? properties.chapter : 0;\n    draw(c, layout(view), frame / fps, globalTime, k, durationInFrames / fps);\n  }, [frame, globalTime, fps, durationInFrames, quality?.renderScale, view.width, view.height, view.displayScale,\n    view.safeArea.top, view.safeArea.right, view.safeArea.bottom, view.safeArea.left, properties?.chapter]);\n  return (0, jsx_runtime_1.jsx)(\"canvas\", { ref, style: { width: '100%', height: '100%', display: 'block' } });\n}\n"
+   },
+   "visuals": [],
+   "audio": [
+    {
+     "id": "light-3-n0",
+     "name": "narration",
+     "enabled": true,
+     "category": "narration",
+     "source": {
+      "type": "narration",
+      "text": "We usually meet momentum as mass times velocity. But that rule is an approximation for slow massive objects.",
+      "language": "en",
+      "voice": "af_heart",
+      "preparedResourceRefId": "6c247ff2-449b-4e7b-b113-0e070bf1efaf",
+      "preparedKey": "50a1be44a179d642bfde473a8070fd1f29368e0381fa094b090b0f1dfd6274f0"
+     },
+     "startFrame": 30,
+     "durationInFrames": 300,
+     "offsetInSeconds": 0,
+     "volume": 1,
+     "pan": 0,
+     "fadeInFrames": 0,
+     "fadeOutFrames": 0,
+     "loop": false,
+     "properties": {}
+    },
+    {
+     "id": "light-3-n1",
+     "name": "narration",
+     "enabled": true,
+     "category": "narration",
+     "source": {
+      "type": "narration",
+      "text": "Light carries energy. In a vacuum, its momentum equals its energy divided by the speed of light.",
+      "language": "en",
+      "voice": "af_heart",
+      "preparedResourceRefId": "83f46c6a-33c8-4d2e-b182-ffd1a1a5a004",
+      "preparedKey": "6e8b0fcb840dfee674738a06b6772fea4aa7142096d137c077e1cd066691fdce"
+     },
+     "startFrame": 330,
+     "durationInFrames": 300,
+     "offsetInSeconds": 0,
+     "volume": 1,
+     "pan": 0,
+     "fadeInFrames": 0,
+     "fadeOutFrames": 0,
+     "loop": false,
+     "properties": {}
+    },
+    {
+     "id": "light-3-n2",
+     "name": "narration",
+     "enabled": true,
+     "category": "narration",
+     "source": {
+      "type": "narration",
+      "text": "A photon has zero rest mass, but its momentum is not zero.",
+      "language": "en",
+      "voice": "af_heart",
+      "preparedResourceRefId": "7e4bb1f0-ec63-470a-92b9-6ac89a635c8e",
+      "preparedKey": "9b09bf678760d4ece6b97313d33abe629cdf49db9a9fcb48b3b11cbc66fd1261"
+     },
+     "startFrame": 630,
+     "durationInFrames": 210,
+     "offsetInSeconds": 0,
+     "volume": 1,
+     "pan": 0,
+     "fadeInFrames": 0,
+     "fadeOutFrames": 0,
+     "loop": false,
+     "properties": {}
+    },
+    {
+     "id": "light-3-score",
+     "name": "score",
+     "enabled": true,
+     "category": "score",
+     "source": {
+      "type": "code",
+      "code": {
+       "language": "javascript",
+       "source": "{\"notes\": [{\"startTime\": 0, \"frequency\": 55, \"duration\": 28.8, \"waveform\": \"sine\", \"volume\": 0.035, \"pan\": 0, \"envelope\": {\"attack\": 1, \"decay\": 0.5, \"sustain\": 0.8, \"release\": 0.7}}, {\"startTime\": 0, \"frequency\": 82.41, \"duration\": 28.8, \"waveform\": \"sine\", \"volume\": 0.035, \"pan\": 0, \"envelope\": {\"attack\": 1, \"decay\": 0.5, \"sustain\": 0.8, \"release\": 0.7}}, {\"startTime\": 0, \"frequency\": 164.81, \"duration\": 28.8, \"waveform\": \"sine\", \"volume\": 0.035, \"pan\": 0, \"envelope\": {\"attack\": 1, \"decay\": 0.5, \"sustain\": 0.8, \"release\": 0.7}}], \"volume\": 0.7}"
+      }
+     },
+     "startFrame": 0,
+     "durationInFrames": 864,
+     "offsetInSeconds": 0,
+     "volume": 0.5,
+     "pan": 0,
+     "fadeInFrames": 0,
+     "fadeOutFrames": 0,
+     "loop": false,
+     "properties": {}
+    }
+   ],
+   "subtitles": [
+    {
+     "id": "light-3-subs",
+     "language": "en",
+     "label": "English",
+     "cues": [
+      {
+       "id": "light-3-c0-0",
+       "text": "We usually meet momentum as mass times",
+       "startFrame": 30,
+       "durationInFrames": 117
+      },
+      {
+       "id": "light-3-c0-1",
+       "text": "velocity. But that rule is an approximation",
+       "startFrame": 147,
+       "durationInFrames": 116
+      },
+      {
+       "id": "light-3-c0-2",
+       "text": "for slow massive objects.",
+       "startFrame": 263,
+       "durationInFrames": 67
+      },
+      {
+       "id": "light-3-c1-0",
+       "text": "Light carries energy. In a vacuum, its",
+       "startFrame": 330,
+       "durationInFrames": 124
+      },
+      {
+       "id": "light-3-c1-1",
+       "text": "momentum equals its energy divided by the",
+       "startFrame": 454,
+       "durationInFrames": 123
+      },
+      {
+       "id": "light-3-c1-2",
+       "text": "speed of light.",
+       "startFrame": 577,
+       "durationInFrames": 53
+      },
+      {
+       "id": "light-3-c2-0",
+       "text": "A photon has zero rest mass, but",
+       "startFrame": 630,
+       "durationInFrames": 122
+      },
+      {
+       "id": "light-3-c2-1",
+       "text": "its momentum is not zero.",
+       "startFrame": 752,
+       "durationInFrames": 88
+      }
+     ],
+     "style": {
+      "color": "#efe6d6",
+      "padding": "5px 10px",
+      "fontSize": 16,
+      "maxWidth": 0.86,
+      "position": "bottom",
+      "textAlign": "center",
+      "fontFamily": "Iowan Old Style, Palatino, Georgia, serif",
+      "lineHeight": 1.35,
+      "borderRadius": 6,
+      "bottomOffset": 0.06,
+      "backgroundColor": "rgba(5,6,11,0.55)"
+     }
+    }
+   ],
+   "properties": {
+    "chapter": 2
+   }
+  },
+  {
+   "id": "light-4",
+   "name": "A pressure made of light",
+   "durationInFrames": 864,
+   "code": {
+    "language": "javascript",
+    "source": "\"use strict\";\n/* The Weight of Light: responsive scene (draft).\n   Reference canvas 1080 x 1350. The stage follows the viewport (ctx.viewport):\n   - the sky, stars and vignette bleed to every edge of the stage;\n   - the sun stays anchored to the stage's left edge, whatever its width;\n   - the sail, beams and diagrams are framed by a camera that fits the design's\n     subject region into the overlay safe area;\n   - text is anchored to the safe area's top and bottom bands, with a minimum\n     on-screen size, so it is never hidden under platform controls. */\nObject.defineProperty(exports, \"__esModule\", { value: true });\nexports.default = Scene;\nconst jsx_runtime_1 = require(\"react/jsx-runtime\");\nconst react_1 = require(\"react\");\nconst DW = 1080, DH = 1350, TAU = Math.PI * 2;\n/* The part of the design that must stay visible: the beams, the sail and the diagrams. */\nconst SUBJECT = { x: 60, y: 250, w: 960, h: 880 };\nconst clamp = x => Math.max(0, Math.min(1, x));\nconst smooth = x => { x = clamp(x); return x * x * (3 - 2 * x); };\nconst mix = (a, b, t) => a + (b - a) * t;\nconst rnd = i => { let x = Math.sin(i * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };\n\n/** Camera and anchors for one stage. All values are stage units. */\nfunction layout(view) {\n  const w = view.width, h = view.height, sa = view.safeArea;\n  const left = sa.left, right = w - sa.right, top = sa.top, bottom = h - sa.bottom;\n  const cw = Math.max(1, right - left), ch = Math.max(1, bottom - top);\n  // Fit the subject region inside the safe area; never magnify past 1.25x.\n  const s = Math.min(cw / SUBJECT.w, ch / (SUBJECT.h + 140), 1.25);\n  const cx = left + cw / 2, cy = top + ch / 2;\n  const ox = cx - (SUBJECT.x + SUBJECT.w / 2) * s, oy = cy - (SUBJECT.y + SUBJECT.h / 2) * s;\n  // At least 12 CSS px for any label, whatever the display scale.\n  const minText = 12 / Math.max(0.05, view.displayScale || 1);\n  return { w, h, s, ox, oy, left, right, top, bottom, cw, ch, minText,\n    X: x => ox + x * s, Y: y => oy + y * s };\n}\n\nfunction draw(c, L, t, g, k, d) {\n  const q = clamp(t / d), { w, h, s, X, Y } = L;\n  c.clearRect(0, 0, w, h);\n  // Sky: centred on the stage, sized by its longer side, so every ratio is covered.\n  const R = Math.max(w, h);\n  let bg = c.createRadialGradient(w * 0.37, h * 0.33, 20, w / 2, h / 2, R * 0.75);\n  bg.addColorStop(0, '#17243b');\n  bg.addColorStop(1, '#03060d');\n  c.fillStyle = bg;\n  c.fillRect(0, 0, w, h);\n  function line(x, y, x2, y2, col, lw = 2) { c.strokeStyle = col; c.lineWidth = lw * s; c.beginPath(); c.moveTo(x, y); c.lineTo(x2, y2); c.stroke(); }\n  function dot(x, y, r, col) { c.fillStyle = col; c.beginPath(); c.arc(x, y, r, 0, TAU); c.fill(); }\n  function glow(x, y, r, col) { let a = c.createRadialGradient(x, y, 0, x, y, r); a.addColorStop(0, col); a.addColorStop(1, 'transparent'); c.fillStyle = a; c.fillRect(x - r, y - r, r * 2, r * 2); }\n  function arrow(x, y, x2, y2, col) { line(x, y, x2, y2, col, 4); let a = Math.atan2(y2 - y, x2 - x), l = 18 * s; line(x2, y2, x2 - l * Math.cos(a - .5), y2 - l * Math.sin(a - .5), col, 4); line(x2, y2, x2 - l * Math.cos(a + .5), y2 - l * Math.sin(a + .5), col, 4); }\n  /* Text bands: \"top\" sits under the safe top edge, \"bottom\" above the safe bottom edge;\n     \"subject\" follows the camera. Sizes scale with the camera but never fall below minText. */\n  function text(str, band, dy, size, col = '#e6edf7', font = 'Georgia') {\n    const px = Math.max(size * s, L.minText);\n    const y = band === 'top' ? L.top + dy * s + px : band === 'bottom' ? L.bottom - dy * s : Y(dy);\n    c.fillStyle = col; c.font = `${px}px ${font}`; c.textAlign = 'center'; c.textBaseline = 'alphabetic';\n    c.fillText(str, L.left + L.cw / 2, y, L.cw - 24 * s);\n  }\n  // Stars spread over the whole stage (area-preserving stage: the count needs no change).\n  for (let i = 0; i < 170; i++) dot(rnd(i * 3) * w, rnd(i * 3 + 1) * h, (.6 + 2 * rnd(i * 3 + 2)) * Math.max(s, .6), `rgba(205,225,255,${.15 + .5 * rnd(i + 800)})`);\n  function sail(x, y, sc, open) {\n    c.save(); c.translate(x, y); c.scale(sc * s, sc * s); c.rotate(-.18 + .025 * Math.sin(g * .4));\n    let a = 220 * open, b = 300;\n    for (let j = 0; j < 4; j++) {\n      let pts = [[0, -b], [a, 0], [0, b], [-a, 0]], A = pts[j], B = pts[(j + 1) % 4];\n      let gr = c.createLinearGradient(A[0], A[1], B[0], B[1]);\n      gr.addColorStop(0, '#e8f3ff'); gr.addColorStop(.4, j % 2 ? '#536e91' : '#a8bdd4'); gr.addColorStop(.52, '#f7fbff'); gr.addColorStop(1, '#30425f');\n      c.fillStyle = gr; c.beginPath(); c.moveTo(0, 0); c.lineTo(...A); c.lineTo(...B); c.closePath(); c.fill();\n      c.strokeStyle = '#aabed7'; c.lineWidth = 1; c.stroke();\n      for (let n = 1; n < 12; n++) { let f = n / 12; c.strokeStyle = 'rgba(255,255,255,.12)'; c.beginPath(); c.moveTo(A[0] * f, A[1] * f); c.lineTo(B[0] * f, B[1] * f); c.stroke(); }\n    }\n    c.fillStyle = '#c7a875'; c.fillRect(-24, -24, 48, 48); c.fillStyle = '#344b67'; c.fillRect(-15, -15, 30, 30); c.restore();\n  }\n  // The sun is anchored to the stage's left edge (not the camera), at the beams' height.\n  const sunX = -80 * s, sunY = Y(570);\n  function sun() {\n    glow(sunX, sunY, 650 * s, 'rgba(255,172,65,.38)'); glow(sunX, sunY, 350 * s, 'rgba(255,224,147,.8)'); dot(sunX, sunY, 230 * s, '#ffdf9b');\n    for (let i = 0; i < 50; i++) { let a = rnd(i + 30) * TAU, r = (210 + rnd(i + 100) * 22) * s; dot(sunX + Math.cos(a) * r, sunY + Math.sin(a) * r, (5 + rnd(i) * 12) * s, 'rgba(255,150,60,.18)'); }\n  }\n  function beam(y, x0, x1, reverse = false) {\n    line(x0, y, x1, y, 'rgba(255,211,139,.12)', 2);\n    for (let i = 0; i < 5; i++) { let f = ((g * .65 + i / 5) % 1); if (reverse) f = 1 - f; let x = mix(x0, x1, f); glow(x, y, 22 * s, 'rgba(255,205,120,.35)'); dot(x, y, 4 * s, '#ffe4b4'); }\n  }\n  text('S I L V E R   /   S I L E N C E', 'top', 30, 23, '#a7b9d0', 'monospace');\n  if (k === 0 || k === 4) {\n    sun();\n    // The sail keeps its place in the composition; beams run from the sun's limb to it.\n    let x = X(k === 0 ? mix(630, 700, smooth(q)) : mix(700, 850, smooth(q))), y = Y(630);\n    const beamStart = Math.max(sunX + 230 * s + 20 * s, X(150));\n    for (let i = 0; i < 11; i++) beam(Y(320 + i * 60), beamStart, x - 100 * s);\n    sail(x, y, k === 4 ? mix(1, .48, smooth(q)) : 1, smooth(t / 6) * .94 + .06);\n    if (t > 8) { arrow(x + 50 * s, Y(960), x + 180 * s, Y(960), '#ffda9a'); text('Momentum transfer', 'bottom', 40, 32, '#ffd99b'); }\n    if (k === 4 && q > .7) { text('THE WEIGHT OF LIGHT', 'top', 110, 62); text('A silent engine', 'top', 190, 35, '#b4c5da'); }\n  }\n  if (k === 1) {\n    let mirror = smooth((t - 9) / 2);\n    c.fillStyle = mirror > .5 ? '#b8cce2' : '#283243'; c.fillRect(X(690), Y(280), 42 * s, 650 * s);\n    for (let i = 0; i < 7; i++) { let y = Y(360 + i * 75); beam(y, Math.min(X(100), sunX + 260 * s), X(690)); if (mirror > .5) beam(y + 25 * s, X(100), X(690), true); glow(X(690), y, 45 * s, 'rgba(255,192,99,.25)'); }\n    arrow(X(740), Y(605), X(740 + 100 + 100 * mirror), Y(605), '#ffda9a');\n    text(mirror > .5 ? 'Reflection' : 'Absorption', 'top', 90, 60);\n    text(mirror > .5 ? 'Δp = 2E/c' : 'Δp = E/c', 'bottom', 40, 68, '#ffda9a');\n  }\n  if (k === 2) {\n    // The wave spans the full stage width, so wide screens show more of it.\n    let y = Y(600);\n    line(0, y, w, y, '#33455f');\n    c.beginPath();\n    for (let px = 0; px <= w; px += 3) {\n      const x = (px - L.ox) / s;\n      let yy = y + 100 * s * Math.sin(x * .023 - g * 4) * Math.exp(-Math.pow((x - 540) / 290, 2));\n      if (px === 0) c.moveTo(px, yy); else c.lineTo(px, yy);\n    }\n    c.strokeStyle = '#a9d7ff'; c.lineWidth = 5 * s; c.stroke();\n    glow(X(540), y, 220 * s, 'rgba(115,170,255,.16)');\n    arrow(X(260), Y(820), X(820), Y(820), '#ffda9a');\n    text(t < 10 ? 'Momentum is not just mv' : 'p = E / c', 'top', 90, t < 10 ? 49 : 92);\n    text(t < 20 ? 'Energy travels with the wave' : 'Rest mass = 0   •   Momentum ≠ 0', 'bottom', 40, 39, '#ffda9a');\n  }\n  if (k === 3) {\n    let count = Math.floor(mix(1, 26, smooth(t / 10)));\n    for (let i = 0; i < count; i++) beam(Y(300 + i * 600 / 26), Math.min(X(100), 40 * s), X(740));\n    c.fillStyle = '#b6c9de'; c.fillRect(X(740), Y(270), 35 * s, 690 * s);\n    for (let i = 0; i < 5; i++) arrow(X(790), Y(370 + i * 120), X(900), Y(370 + i * 120), '#ffda9a');\n    text('Radiation pressure', 'top', 90, 60);\n    text(t < 9 ? 'Many tiny transfers' : '≈ 9.1 μN / m²', 'bottom', 90, 62, '#ffda9a');\n    text('Perfect mirror • sunlight at 1 AU', 'bottom', 40, 29, '#b4c5da');\n  }\n  // Vignette over the whole stage.\n  let vig = c.createRadialGradient(w / 2, h / 2, Math.min(w, h) * .3, w / 2, h / 2, R * .68);\n  vig.addColorStop(0, 'transparent'); vig.addColorStop(1, 'rgba(0,0,0,.55)');\n  c.fillStyle = vig; c.fillRect(0, 0, w, h);\n}\n\nfunction stageOf(width, height, viewport) {\n  if (viewport && viewport.width > 0) return viewport;\n  // Older players and exports: the reference canvas, no overlays.\n  return { width: width || DW, height: height || DH, displayScale: 1, safeArea: { top: 0, right: 0, bottom: 0, left: 0 } };\n}\n\nfunction Scene({ frame = 0, globalTime = 0, fps = 30, durationInFrames = 900, quality, width, height, viewport, properties }) {\n  const ref = (0, react_1.useRef)(null);\n  const view = stageOf(width, height, viewport);\n  (0, react_1.useLayoutEffect)(() => {\n    const a = ref.current;\n    if (!a) return;\n    // Buffer: device pixels for the displayed size, scaled by quality, capped at ~2.8 MP.\n    const dpr = Math.min(2, (typeof window !== 'undefined' && window.devicePixelRatio) || 1);\n    const rs = Math.max(.4, Math.min(1, quality?.renderScale || 1));\n    let px = Math.max(.5, Math.min(1.5, (view.displayScale || 1) * dpr)) * rs;\n    if (view.width * view.height * px * px > 1500 * 1875) px = Math.sqrt(1500 * 1875 / (view.width * view.height));\n    const bw = Math.round(view.width * px), bh = Math.round(view.height * px);\n    if (a.width !== bw || a.height !== bh) { a.width = bw; a.height = bh; }\n    const c = a.getContext('2d');\n    c.setTransform(bw / view.width, 0, 0, bh / view.height, 0, 0);\n    const k = typeof properties?.chapter === 'number' ? properties.chapter : 0;\n    draw(c, layout(view), frame / fps, globalTime, k, durationInFrames / fps);\n  }, [frame, globalTime, fps, durationInFrames, quality?.renderScale, view.width, view.height, view.displayScale,\n    view.safeArea.top, view.safeArea.right, view.safeArea.bottom, view.safeArea.left, properties?.chapter]);\n  return (0, jsx_runtime_1.jsx)(\"canvas\", { ref, style: { width: '100%', height: '100%', display: 'block' } });\n}\n"
+   },
+   "visuals": [],
+   "audio": [
+    {
+     "id": "light-4-n0",
+     "name": "narration",
+     "enabled": true,
+     "category": "narration",
+     "source": {
+      "type": "narration",
+      "text": "One photon transfers an extraordinarily small momentum. A beam delivers countless photons every second.",
+      "language": "en",
+      "voice": "af_heart",
+      "preparedResourceRefId": "83bb3c90-b049-4396-8f50-ca50996ed690",
+      "preparedKey": "51472e2f34f0efed1145c242ce4540005bdb60a873635dd632b817cf8c5744e2"
+     },
+     "startFrame": 30,
+     "durationInFrames": 270,
+     "offsetInSeconds": 0,
+     "volume": 1,
+     "pan": 0,
+     "fadeInFrames": 0,
+     "fadeOutFrames": 0,
+     "loop": false,
+     "properties": {}
+    },
+    {
+     "id": "light-4-n1",
+     "name": "narration",
+     "enabled": true,
+     "category": "narration",
+     "source": {
+      "type": "narration",
+      "text": "At Earth’s distance from the Sun, a perfect mirror facing sunlight receives about nine micronewtons per square metre.",
+      "language": "en",
+      "voice": "af_heart",
+      "preparedResourceRefId": "a6c9d2cc-5da7-409d-be7e-8fa114533fe4",
+      "preparedKey": "05db919c1f79b6e2dd4bef452d948de7b53f8fb2aad646b30c1c28509b148973"
+     },
+     "startFrame": 300,
+     "durationInFrames": 330,
+     "offsetInSeconds": 0,
+     "volume": 1,
+     "pan": 0,
+     "fadeInFrames": 0,
+     "fadeOutFrames": 0,
+     "loop": false,
+     "properties": {}
+    },
+    {
+     "id": "light-4-n2",
+     "name": "narration",
+     "enabled": true,
+     "category": "narration",
+     "source": {
+      "type": "narration",
+      "text": "That is tiny. But in space, the push can continue for days.",
+      "language": "en",
+      "voice": "af_heart",
+      "preparedResourceRefId": "e3473f0a-cb95-4d1a-8ca0-77e5fe1b5ccd",
+      "preparedKey": "8446ee6d4d29ea518ba5b9f5e723f88a1d37609eb10267a9d142ad8cee6c67e2"
+     },
+     "startFrame": 630,
+     "durationInFrames": 210,
+     "offsetInSeconds": 0,
+     "volume": 1,
+     "pan": 0,
+     "fadeInFrames": 0,
+     "fadeOutFrames": 0,
+     "loop": false,
+     "properties": {}
+    },
+    {
+     "id": "light-4-score",
+     "name": "score",
+     "enabled": true,
+     "category": "score",
+     "source": {
+      "type": "code",
+      "code": {
+       "language": "javascript",
+       "source": "{\"notes\": [{\"startTime\": 0, \"frequency\": 55, \"duration\": 28.8, \"waveform\": \"sine\", \"volume\": 0.035, \"pan\": 0, \"envelope\": {\"attack\": 1, \"decay\": 0.5, \"sustain\": 0.8, \"release\": 0.7}}, {\"startTime\": 0, \"frequency\": 82.41, \"duration\": 28.8, \"waveform\": \"sine\", \"volume\": 0.035, \"pan\": 0, \"envelope\": {\"attack\": 1, \"decay\": 0.5, \"sustain\": 0.8, \"release\": 0.7}}, {\"startTime\": 0, \"frequency\": 164.81, \"duration\": 28.8, \"waveform\": \"sine\", \"volume\": 0.035, \"pan\": 0, \"envelope\": {\"attack\": 1, \"decay\": 0.5, \"sustain\": 0.8, \"release\": 0.7}}], \"volume\": 0.7}"
+      }
+     },
+     "startFrame": 0,
+     "durationInFrames": 864,
+     "offsetInSeconds": 0,
+     "volume": 0.5,
+     "pan": 0,
+     "fadeInFrames": 0,
+     "fadeOutFrames": 0,
+     "loop": false,
+     "properties": {}
+    }
+   ],
+   "subtitles": [
+    {
+     "id": "light-4-subs",
+     "language": "en",
+     "label": "English",
+     "cues": [
+      {
+       "id": "light-4-c0-0",
+       "text": "One photon transfers an extraordinarily small momentum.",
+       "startFrame": 30,
+       "durationInFrames": 135
+      },
+      {
+       "id": "light-4-c0-1",
+       "text": "A beam delivers countless photons every second.",
+       "startFrame": 165,
+       "durationInFrames": 135
+      },
+      {
+       "id": "light-4-c1-0",
+       "text": "At Earth’s distance from the Sun, a",
+       "startFrame": 300,
+       "durationInFrames": 128
+      },
+      {
+       "id": "light-4-c1-1",
+       "text": "perfect mirror facing sunlight receives about nine",
+       "startFrame": 428,
+       "durationInFrames": 129
+      },
+      {
+       "id": "light-4-c1-2",
+       "text": "micronewtons per square metre.",
+       "startFrame": 557,
+       "durationInFrames": 73
+      },
+      {
+       "id": "light-4-c2-0",
+       "text": "That is tiny. But in space, the",
+       "startFrame": 630,
+       "durationInFrames": 122
+      },
+      {
+       "id": "light-4-c2-1",
+       "text": "push can continue for days.",
+       "startFrame": 752,
+       "durationInFrames": 88
+      }
+     ],
+     "style": {
+      "color": "#efe6d6",
+      "padding": "5px 10px",
+      "fontSize": 16,
+      "maxWidth": 0.86,
+      "position": "bottom",
+      "textAlign": "center",
+      "fontFamily": "Iowan Old Style, Palatino, Georgia, serif",
+      "lineHeight": 1.35,
+      "borderRadius": 6,
+      "bottomOffset": 0.06,
+      "backgroundColor": "rgba(5,6,11,0.55)"
+     }
+    }
+   ],
+   "properties": {
+    "chapter": 3
+   }
+  },
+  {
+   "id": "light-5",
+   "name": "The long voyage",
+   "durationInFrames": 1044,
+   "code": {
+    "language": "javascript",
+    "source": "\"use strict\";\n/* The Weight of Light: responsive scene (draft).\n   Reference canvas 1080 x 1350. The stage follows the viewport (ctx.viewport):\n   - the sky, stars and vignette bleed to every edge of the stage;\n   - the sun stays anchored to the stage's left edge, whatever its width;\n   - the sail, beams and diagrams are framed by a camera that fits the design's\n     subject region into the overlay safe area;\n   - text is anchored to the safe area's top and bottom bands, with a minimum\n     on-screen size, so it is never hidden under platform controls. */\nObject.defineProperty(exports, \"__esModule\", { value: true });\nexports.default = Scene;\nconst jsx_runtime_1 = require(\"react/jsx-runtime\");\nconst react_1 = require(\"react\");\nconst DW = 1080, DH = 1350, TAU = Math.PI * 2;\n/* The part of the design that must stay visible: the beams, the sail and the diagrams. */\nconst SUBJECT = { x: 60, y: 250, w: 960, h: 880 };\nconst clamp = x => Math.max(0, Math.min(1, x));\nconst smooth = x => { x = clamp(x); return x * x * (3 - 2 * x); };\nconst mix = (a, b, t) => a + (b - a) * t;\nconst rnd = i => { let x = Math.sin(i * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };\n\n/** Camera and anchors for one stage. All values are stage units. */\nfunction layout(view) {\n  const w = view.width, h = view.height, sa = view.safeArea;\n  const left = sa.left, right = w - sa.right, top = sa.top, bottom = h - sa.bottom;\n  const cw = Math.max(1, right - left), ch = Math.max(1, bottom - top);\n  // Fit the subject region inside the safe area; never magnify past 1.25x.\n  const s = Math.min(cw / SUBJECT.w, ch / (SUBJECT.h + 140), 1.25);\n  const cx = left + cw / 2, cy = top + ch / 2;\n  const ox = cx - (SUBJECT.x + SUBJECT.w / 2) * s, oy = cy - (SUBJECT.y + SUBJECT.h / 2) * s;\n  // At least 12 CSS px for any label, whatever the display scale.\n  const minText = 12 / Math.max(0.05, view.displayScale || 1);\n  return { w, h, s, ox, oy, left, right, top, bottom, cw, ch, minText,\n    X: x => ox + x * s, Y: y => oy + y * s };\n}\n\nfunction draw(c, L, t, g, k, d) {\n  const q = clamp(t / d), { w, h, s, X, Y } = L;\n  c.clearRect(0, 0, w, h);\n  // Sky: centred on the stage, sized by its longer side, so every ratio is covered.\n  const R = Math.max(w, h);\n  let bg = c.createRadialGradient(w * 0.37, h * 0.33, 20, w / 2, h / 2, R * 0.75);\n  bg.addColorStop(0, '#17243b');\n  bg.addColorStop(1, '#03060d');\n  c.fillStyle = bg;\n  c.fillRect(0, 0, w, h);\n  function line(x, y, x2, y2, col, lw = 2) { c.strokeStyle = col; c.lineWidth = lw * s; c.beginPath(); c.moveTo(x, y); c.lineTo(x2, y2); c.stroke(); }\n  function dot(x, y, r, col) { c.fillStyle = col; c.beginPath(); c.arc(x, y, r, 0, TAU); c.fill(); }\n  function glow(x, y, r, col) { let a = c.createRadialGradient(x, y, 0, x, y, r); a.addColorStop(0, col); a.addColorStop(1, 'transparent'); c.fillStyle = a; c.fillRect(x - r, y - r, r * 2, r * 2); }\n  function arrow(x, y, x2, y2, col) { line(x, y, x2, y2, col, 4); let a = Math.atan2(y2 - y, x2 - x), l = 18 * s; line(x2, y2, x2 - l * Math.cos(a - .5), y2 - l * Math.sin(a - .5), col, 4); line(x2, y2, x2 - l * Math.cos(a + .5), y2 - l * Math.sin(a + .5), col, 4); }\n  /* Text bands: \"top\" sits under the safe top edge, \"bottom\" above the safe bottom edge;\n     \"subject\" follows the camera. Sizes scale with the camera but never fall below minText. */\n  function text(str, band, dy, size, col = '#e6edf7', font = 'Georgia') {\n    const px = Math.max(size * s, L.minText);\n    const y = band === 'top' ? L.top + dy * s + px : band === 'bottom' ? L.bottom - dy * s : Y(dy);\n    c.fillStyle = col; c.font = `${px}px ${font}`; c.textAlign = 'center'; c.textBaseline = 'alphabetic';\n    c.fillText(str, L.left + L.cw / 2, y, L.cw - 24 * s);\n  }\n  // Stars spread over the whole stage (area-preserving stage: the count needs no change).\n  for (let i = 0; i < 170; i++) dot(rnd(i * 3) * w, rnd(i * 3 + 1) * h, (.6 + 2 * rnd(i * 3 + 2)) * Math.max(s, .6), `rgba(205,225,255,${.15 + .5 * rnd(i + 800)})`);\n  function sail(x, y, sc, open) {\n    c.save(); c.translate(x, y); c.scale(sc * s, sc * s); c.rotate(-.18 + .025 * Math.sin(g * .4));\n    let a = 220 * open, b = 300;\n    for (let j = 0; j < 4; j++) {\n      let pts = [[0, -b], [a, 0], [0, b], [-a, 0]], A = pts[j], B = pts[(j + 1) % 4];\n      let gr = c.createLinearGradient(A[0], A[1], B[0], B[1]);\n      gr.addColorStop(0, '#e8f3ff'); gr.addColorStop(.4, j % 2 ? '#536e91' : '#a8bdd4'); gr.addColorStop(.52, '#f7fbff'); gr.addColorStop(1, '#30425f');\n      c.fillStyle = gr; c.beginPath(); c.moveTo(0, 0); c.lineTo(...A); c.lineTo(...B); c.closePath(); c.fill();\n      c.strokeStyle = '#aabed7'; c.lineWidth = 1; c.stroke();\n      for (let n = 1; n < 12; n++) { let f = n / 12; c.strokeStyle = 'rgba(255,255,255,.12)'; c.beginPath(); c.moveTo(A[0] * f, A[1] * f); c.lineTo(B[0] * f, B[1] * f); c.stroke(); }\n    }\n    c.fillStyle = '#c7a875'; c.fillRect(-24, -24, 48, 48); c.fillStyle = '#344b67'; c.fillRect(-15, -15, 30, 30); c.restore();\n  }\n  // The sun is anchored to the stage's left edge (not the camera), at the beams' height.\n  const sunX = -80 * s, sunY = Y(570);\n  function sun() {\n    glow(sunX, sunY, 650 * s, 'rgba(255,172,65,.38)'); glow(sunX, sunY, 350 * s, 'rgba(255,224,147,.8)'); dot(sunX, sunY, 230 * s, '#ffdf9b');\n    for (let i = 0; i < 50; i++) { let a = rnd(i + 30) * TAU, r = (210 + rnd(i + 100) * 22) * s; dot(sunX + Math.cos(a) * r, sunY + Math.sin(a) * r, (5 + rnd(i) * 12) * s, 'rgba(255,150,60,.18)'); }\n  }\n  function beam(y, x0, x1, reverse = false) {\n    line(x0, y, x1, y, 'rgba(255,211,139,.12)', 2);\n    for (let i = 0; i < 5; i++) { let f = ((g * .65 + i / 5) % 1); if (reverse) f = 1 - f; let x = mix(x0, x1, f); glow(x, y, 22 * s, 'rgba(255,205,120,.35)'); dot(x, y, 4 * s, '#ffe4b4'); }\n  }\n  text('S I L V E R   /   S I L E N C E', 'top', 30, 23, '#a7b9d0', 'monospace');\n  if (k === 0 || k === 4) {\n    sun();\n    // The sail keeps its place in the composition; beams run from the sun's limb to it.\n    let x = X(k === 0 ? mix(630, 700, smooth(q)) : mix(700, 850, smooth(q))), y = Y(630);\n    const beamStart = Math.max(sunX + 230 * s + 20 * s, X(150));\n    for (let i = 0; i < 11; i++) beam(Y(320 + i * 60), beamStart, x - 100 * s);\n    sail(x, y, k === 4 ? mix(1, .48, smooth(q)) : 1, smooth(t / 6) * .94 + .06);\n    if (t > 8) { arrow(x + 50 * s, Y(960), x + 180 * s, Y(960), '#ffda9a'); text('Momentum transfer', 'bottom', 40, 32, '#ffd99b'); }\n    if (k === 4 && q > .7) { text('THE WEIGHT OF LIGHT', 'top', 110, 62); text('A silent engine', 'top', 190, 35, '#b4c5da'); }\n  }\n  if (k === 1) {\n    let mirror = smooth((t - 9) / 2);\n    c.fillStyle = mirror > .5 ? '#b8cce2' : '#283243'; c.fillRect(X(690), Y(280), 42 * s, 650 * s);\n    for (let i = 0; i < 7; i++) { let y = Y(360 + i * 75); beam(y, Math.min(X(100), sunX + 260 * s), X(690)); if (mirror > .5) beam(y + 25 * s, X(100), X(690), true); glow(X(690), y, 45 * s, 'rgba(255,192,99,.25)'); }\n    arrow(X(740), Y(605), X(740 + 100 + 100 * mirror), Y(605), '#ffda9a');\n    text(mirror > .5 ? 'Reflection' : 'Absorption', 'top', 90, 60);\n    text(mirror > .5 ? 'Δp = 2E/c' : 'Δp = E/c', 'bottom', 40, 68, '#ffda9a');\n  }\n  if (k === 2) {\n    // The wave spans the full stage width, so wide screens show more of it.\n    let y = Y(600);\n    line(0, y, w, y, '#33455f');\n    c.beginPath();\n    for (let px = 0; px <= w; px += 3) {\n      const x = (px - L.ox) / s;\n      let yy = y + 100 * s * Math.sin(x * .023 - g * 4) * Math.exp(-Math.pow((x - 540) / 290, 2));\n      if (px === 0) c.moveTo(px, yy); else c.lineTo(px, yy);\n    }\n    c.strokeStyle = '#a9d7ff'; c.lineWidth = 5 * s; c.stroke();\n    glow(X(540), y, 220 * s, 'rgba(115,170,255,.16)');\n    arrow(X(260), Y(820), X(820), Y(820), '#ffda9a');\n    text(t < 10 ? 'Momentum is not just mv' : 'p = E / c', 'top', 90, t < 10 ? 49 : 92);\n    text(t < 20 ? 'Energy travels with the wave' : 'Rest mass = 0   •   Momentum ≠ 0', 'bottom', 40, 39, '#ffda9a');\n  }\n  if (k === 3) {\n    let count = Math.floor(mix(1, 26, smooth(t / 10)));\n    for (let i = 0; i < count; i++) beam(Y(300 + i * 600 / 26), Math.min(X(100), 40 * s), X(740));\n    c.fillStyle = '#b6c9de'; c.fillRect(X(740), Y(270), 35 * s, 690 * s);\n    for (let i = 0; i < 5; i++) arrow(X(790), Y(370 + i * 120), X(900), Y(370 + i * 120), '#ffda9a');\n    text('Radiation pressure', 'top', 90, 60);\n    text(t < 9 ? 'Many tiny transfers' : '≈ 9.1 μN / m²', 'bottom', 90, 62, '#ffda9a');\n    text('Perfect mirror • sunlight at 1 AU', 'bottom', 40, 29, '#b4c5da');\n  }\n  // Vignette over the whole stage.\n  let vig = c.createRadialGradient(w / 2, h / 2, Math.min(w, h) * .3, w / 2, h / 2, R * .68);\n  vig.addColorStop(0, 'transparent'); vig.addColorStop(1, 'rgba(0,0,0,.55)');\n  c.fillStyle = vig; c.fillRect(0, 0, w, h);\n}\n\nfunction stageOf(width, height, viewport) {\n  if (viewport && viewport.width > 0) return viewport;\n  // Older players and exports: the reference canvas, no overlays.\n  return { width: width || DW, height: height || DH, displayScale: 1, safeArea: { top: 0, right: 0, bottom: 0, left: 0 } };\n}\n\nfunction Scene({ frame = 0, globalTime = 0, fps = 30, durationInFrames = 900, quality, width, height, viewport, properties }) {\n  const ref = (0, react_1.useRef)(null);\n  const view = stageOf(width, height, viewport);\n  (0, react_1.useLayoutEffect)(() => {\n    const a = ref.current;\n    if (!a) return;\n    // Buffer: device pixels for the displayed size, scaled by quality, capped at ~2.8 MP.\n    const dpr = Math.min(2, (typeof window !== 'undefined' && window.devicePixelRatio) || 1);\n    const rs = Math.max(.4, Math.min(1, quality?.renderScale || 1));\n    let px = Math.max(.5, Math.min(1.5, (view.displayScale || 1) * dpr)) * rs;\n    if (view.width * view.height * px * px > 1500 * 1875) px = Math.sqrt(1500 * 1875 / (view.width * view.height));\n    const bw = Math.round(view.width * px), bh = Math.round(view.height * px);\n    if (a.width !== bw || a.height !== bh) { a.width = bw; a.height = bh; }\n    const c = a.getContext('2d');\n    c.setTransform(bw / view.width, 0, 0, bh / view.height, 0, 0);\n    const k = typeof properties?.chapter === 'number' ? properties.chapter : 0;\n    draw(c, layout(view), frame / fps, globalTime, k, durationInFrames / fps);\n  }, [frame, globalTime, fps, durationInFrames, quality?.renderScale, view.width, view.height, view.displayScale,\n    view.safeArea.top, view.safeArea.right, view.safeArea.bottom, view.safeArea.left, properties?.chapter]);\n  return (0, jsx_runtime_1.jsx)(\"canvas\", { ref, style: { width: '100%', height: '100%', display: 'block' } });\n}\n"
+   },
+   "visuals": [],
+   "audio": [
+    {
+     "id": "light-5-n0",
+     "name": "narration",
+     "enabled": true,
+     "category": "narration",
+     "source": {
+      "type": "narration",
+      "text": "A hundred square metres of sail can receive almost one thousandth of a newton of force.",
+      "language": "en",
+      "voice": "af_heart",
+      "preparedResourceRefId": "61e3ac78-0c0d-48bb-ae9d-ebd5ec515e5f",
+      "preparedKey": "aec99bbbfa83f759e6cae31781a15eeb932ae97efe4000a4abda99c262f9c8a9"
+     },
+     "startFrame": 30,
+     "durationInFrames": 270,
+     "offsetInSeconds": 0,
+     "volume": 1,
+     "pan": 0,
+     "fadeInFrames": 0,
+     "fadeOutFrames": 0,
+     "loop": false,
+     "properties": {}
+    },
+    {
+     "id": "light-5-n1",
+     "name": "narration",
+     "enabled": true,
+     "category": "narration",
+     "source": {
+      "type": "narration",
+      "text": "For a ten kilogram spacecraft, that means roughly eight metres per second of extra speed each day, if sunlight and orientation stay constant.",
+      "language": "en",
+      "voice": "af_heart",
+      "preparedResourceRefId": "3bdbdd1d-a3a8-4cf8-8377-b2975f6793d9",
+      "preparedKey": "ef3cecd13d4093a65f73c92e4661da18be0da4b6113beb7db14d4e36b3cfbcda"
+     },
+     "startFrame": 300,
+     "durationInFrames": 390,
+     "offsetInSeconds": 0,
+     "volume": 1,
+     "pan": 0,
+     "fadeInFrames": 0,
+     "fadeOutFrames": 0,
+     "loop": false,
+     "properties": {}
+    },
+    {
+     "id": "light-5-n2",
+     "name": "narration",
+     "enabled": true,
+     "category": "narration",
+     "source": {
+      "type": "narration",
+      "text": "Light does not need rest mass to change the motion of matter. The universe has given us an engine made of momentum.",
+      "language": "en",
+      "voice": "af_heart",
+      "preparedResourceRefId": "b2d11646-de08-4791-98f0-2b0ceccfd367",
+      "preparedKey": "aa85f23e96e7210be54789d03b4fda4528a69c0bf2b235a4ce58215cbff0c701"
+     },
+     "startFrame": 690,
+     "durationInFrames": 330,
+     "offsetInSeconds": 0,
+     "volume": 1,
+     "pan": 0,
+     "fadeInFrames": 0,
+     "fadeOutFrames": 0,
+     "loop": false,
+     "properties": {}
+    },
+    {
+     "id": "light-5-score",
+     "name": "score",
+     "enabled": true,
+     "category": "score",
+     "source": {
+      "type": "code",
+      "code": {
+       "language": "javascript",
+       "source": "{\"notes\": [{\"startTime\": 0, \"frequency\": 55, \"duration\": 34.8, \"waveform\": \"sine\", \"volume\": 0.035, \"pan\": 0, \"envelope\": {\"attack\": 1, \"decay\": 0.5, \"sustain\": 0.8, \"release\": 0.7}}, {\"startTime\": 0, \"frequency\": 82.41, \"duration\": 34.8, \"waveform\": \"sine\", \"volume\": 0.035, \"pan\": 0, \"envelope\": {\"attack\": 1, \"decay\": 0.5, \"sustain\": 0.8, \"release\": 0.7}}, {\"startTime\": 0, \"frequency\": 164.81, \"duration\": 34.8, \"waveform\": \"sine\", \"volume\": 0.035, \"pan\": 0, \"envelope\": {\"attack\": 1, \"decay\": 0.5, \"sustain\": 0.8, \"release\": 0.7}}], \"volume\": 0.7}"
+      }
+     },
+     "startFrame": 0,
+     "durationInFrames": 1044,
+     "offsetInSeconds": 0,
+     "volume": 0.5,
+     "pan": 0,
+     "fadeInFrames": 0,
+     "fadeOutFrames": 0,
+     "loop": false,
+     "properties": {}
+    }
+   ],
+   "subtitles": [
+    {
+     "id": "light-5-subs",
+     "language": "en",
+     "label": "English",
+     "cues": [
+      {
+       "id": "light-5-c0-0",
+       "text": "A hundred square metres of sail can",
+       "startFrame": 30,
+       "durationInFrames": 118
+      },
+      {
+       "id": "light-5-c0-1",
+       "text": "receive almost one thousandth of a newton",
+       "startFrame": 148,
+       "durationInFrames": 118
+      },
+      {
+       "id": "light-5-c0-2",
+       "text": "of force.",
+       "startFrame": 266,
+       "durationInFrames": 34
+      },
+      {
+       "id": "light-5-c1-0",
+       "text": "For a ten kilogram spacecraft, that means",
+       "startFrame": 300,
+       "durationInFrames": 119
+      },
+      {
+       "id": "light-5-c1-1",
+       "text": "roughly eight metres per second of extra",
+       "startFrame": 419,
+       "durationInFrames": 118
+      },
+      {
+       "id": "light-5-c1-2",
+       "text": "speed each day, if sunlight and orientation",
+       "startFrame": 537,
+       "durationInFrames": 119
+      },
+      {
+       "id": "light-5-c1-3",
+       "text": "stay constant.",
+       "startFrame": 656,
+       "durationInFrames": 34
+      },
+      {
+       "id": "light-5-c2-0",
+       "text": "Light does not need rest mass to",
+       "startFrame": 690,
+       "durationInFrames": 105
+      },
+      {
+       "id": "light-5-c2-1",
+       "text": "change the motion of matter. The universe",
+       "startFrame": 795,
+       "durationInFrames": 105
+      },
+      {
+       "id": "light-5-c2-2",
+       "text": "has given us an engine made of",
+       "startFrame": 900,
+       "durationInFrames": 105
+      },
+      {
+       "id": "light-5-c2-3",
+       "text": "momentum.",
+       "startFrame": 1005,
+       "durationInFrames": 15
+      }
+     ],
+     "style": {
+      "color": "#efe6d6",
+      "padding": "5px 10px",
+      "fontSize": 16,
+      "maxWidth": 0.86,
+      "position": "bottom",
+      "textAlign": "center",
+      "fontFamily": "Iowan Old Style, Palatino, Georgia, serif",
+      "lineHeight": 1.35,
+      "borderRadius": 6,
+      "bottomOffset": 0.06,
+      "backgroundColor": "rgba(5,6,11,0.55)"
+     }
+    }
+   ],
+   "properties": {
+    "chapter": 4
+   }
+  }
+ ],
+ "properties": {
+  "flow": "the-weight-of-light",
+  "part": "summary",
+  "visualIdentity": "Silver & Silence",
+  "responsiveDraftOf": "235daa6b-20e7-4bba-9e1a-f6d1477a0b0a"
+ }
+}

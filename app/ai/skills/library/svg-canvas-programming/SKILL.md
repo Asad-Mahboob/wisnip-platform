@@ -47,9 +47,12 @@ return <canvas ref={canvas} style={{ position: "absolute", inset: 0, width: "100
 ```
 Trails must be computed from time (e.g. draw the last N positions analytically), not accumulated across frames: seeking must produce the same image.
 
+## Responsive productions
+When `settings.responsive` is set (every Flow Summary), `width`/`height` are the *stage*, which follows the screen, and `props.viewport` adds `aspect`, `orientation`, `safeArea` (stage units) and `displayScale`. Fill the stage edge to edge; frame the subject with a uniform camera fitted into the safe area; anchor HUD text to the safe-area edges; extend fields and timelines to the full width instead of letterboxing. An SVG `viewBox` with `preserveAspectRatio="xMidYMid slice"` is acceptable only for pure backgrounds: it crops. See the flow-authoring skill for the canvas and inset values.
+
 ## Typography
 - Only system fonts load (CSP permits `blob:` fonts from prepared assets only). Use `system-ui, -apple-system, "Segoe UI", sans-serif` or a serif stack, and design with weight, size, tracking and space rather than exotic faces.
-- Size text from `height` (titles 5–8 % of height, labels ≥ 3 %). Keep text out of the bottom 18 % in timeline productions (subtitles live there).
+- Size text from `height` (titles 5–8 % of height, labels ≥ 3 %), or in responsive productions from the camera scale with a 12 CSS px floor (`12 / viewport.displayScale`). Keep text out of the bottom 18 % in timeline productions (subtitles live there), or out of `viewport.safeArea` when it is given.
 - Contrast ≥ 4.5:1 for body text. Prefer sentence case, few words, one idea per moment.
 
 ## Quality

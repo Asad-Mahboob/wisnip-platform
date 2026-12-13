@@ -1,3 +1,4 @@
+import type { SafeArea } from "../runtime/visual/viewport";
 import type { FlowHost } from "./flow-host";
 import { samplePlayback, viewingLevel, type PlaybackSample } from "./flow-history";
 import { Skeleton } from "./skeleton";
@@ -63,7 +64,7 @@ function readableSubtitle(style: JsonObject): CSSProperties {
   return { ...authored, fontSize: `max(var(--wp-subtitle-min, 1rem), ${authored.fontSize})` };
 }
 
-export default function Player({ host, runtimeSource, entry, revision, active, playbackEnabled = true, mode, opening, start = 0, onPlayingChange, onPlayIntent, onPreparedChange, onFormat, reveal = true, fitExploration = false, onLibrary, inheritTheme }: {
+export default function Player({ host, runtimeSource, entry, revision, active, playbackEnabled = true, mode, opening, start = 0, onPlayingChange, onPlayIntent, onPreparedChange, onFormat, reveal = true, fitExploration = false, onLibrary, inheritTheme, safeArea }: {
   host?: FlowHost;
   runtimeSource?: FlowHost["runtimeSource"];
   entry: string; revision: string; active: boolean; playbackEnabled?: boolean; mode: "flow" | "journey" | "background" | "exploration"; opening?: Promise<Production | null>; start?: number; onPlayingChange?: (playing: boolean) => void; onPlayIntent?: (play: boolean) => void; onPreparedChange?: (ready: boolean) => void; reveal?: boolean; fitExploration?: boolean;
@@ -71,6 +72,8 @@ export default function Player({ host, runtimeSource, entry, revision, active, p
   inheritTheme?: boolean;
   /** Reports the production's authored frame size once its definition is validated. */
   onFormat?: (width: number, height: number) => void;
+  /** Insets covered by the host's overlays (CSS pixels), for responsive productions. */
+  safeArea?: SafeArea;
 }) {
   const { blocked: platformBlocked, muted, setMuted, open, user, preferences, preview, flowHistory } = usePlatform();
   const inLibrary = !!onLibrary;
@@ -611,8 +614,9 @@ export default function Player({ host, runtimeSource, entry, revision, active, p
       <VisualPreview inlineRuntime={runtimeSource} host={host} runtime={runtime} resources={runtime.getPreparedResources() ?? undefined}
         onFrameRendered={frame => { acknowledgedFrame.current = frame; }}
         resolveAssetUrl={signedAsset} onReady={value => { setFirstFrame(value); playbackDiagnostic(value ? "visual-first-frame" : "visual-waiting", { mode, entry }); }}
-        canRender={sceneWindow.current?.canRender} fitWidth={fitExploration} quietStatus inheritTheme={inheritTheme} cachePublicAssets={!preview} publicInteractions={!background} onResourceMessage={message} suspendRendering={!active || hidden || blocked || videoActive}/>
+        canRender={sceneWindow.current?.canRender} fitWidth={fitExploration} safeArea={safeArea} quietStatus inheritTheme={inheritTheme} cachePublicAssets={!preview} publicInteractions={!background} onResourceMessage={message} suspendRendering={!active || hidden || blocked || videoActive}/>
     </div>}
+    {mode === "flow" && <div className="wp-flow-scrim" aria-hidden="true"/>}
     {runtime && productionData && !fitExploration && snapshot?.scene?.scene.prerender?.mode === "video" &&
       <div className={reveal ? undefined : "invisible"}>
         <Suspense fallback={null}>

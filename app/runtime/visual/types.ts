@@ -3,6 +3,7 @@ import type { PreparedVisualModels } from "./model-preparation";
 import type { VisualQuality } from "../performance/quality-controller";
 import type { PresentationTheme } from "./presentation-theme";
 import type { InteractionView } from "../interaction/controller";
+import type { VisualViewport } from "./viewport";
 export type VisualContext = {
  frame: number; time: number; globalFrame: number; globalTime: number;
  fps: number; width: number; height: number; durationInFrames: number;
@@ -19,6 +20,12 @@ export type VisualContext = {
   * displayed size and adaptive quality. Set by the sandbox.
   */
  resolution?: { scale: number; width: number; height: number };
+ /**
+  * The stage this frame is rendered for: its size (equal to `width` /
+  * `height`), aspect, orientation, the reference canvas, and the overlay safe
+  * area in stage units. Fixed productions always see their authored canvas.
+  */
+ viewport?: VisualViewport;
 };
 export type VisualModuleRegistration = { id: string; code: string; imports?: Record<string,string> };
 export type CompiledVisual = { id: string; code: string; resourceModuleId?: string; entryPoint?: string; context: VisualContext; children: CompiledVisual[] };

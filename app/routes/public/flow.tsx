@@ -4,7 +4,7 @@ import { Skeleton } from "../../public/skeleton";
 import { emptyHints, type DiscoveryHints } from "../../public/flow-history.browser";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Link, useLocation, useNavigation } from "react-router";
-import { ChevronUp, Compass, SlidersHorizontal } from "lucide-react";
+import { ChevronDown, Compass, ScrollText, SlidersHorizontal } from "lucide-react";
 import type { Route } from "./+types/flow";
 import { loadFlow, type FlowAbout } from "../../public/flow.server";
 import type { Publication } from "../../catalogue/published.server";
@@ -12,6 +12,7 @@ import { Empty, Social, SubjectAvatar, TextBlocks } from "../../public/ui";
 import { Modal, usePlatform } from "./layout";
 import { seoMeta } from "../../public/seo";
 import { PublicErrorPage } from "../../public/error-page";
+import type { SafeArea } from "../../runtime/visual/viewport";
 
 export function loader({ request, context, params }: Route.LoaderArgs) {
   return loadFlow(request, true, context, undefined, (params as { slug?: string }).slug);
@@ -182,6 +183,32 @@ function Feed({ loaderData }: Route.ComponentProps) {
   }, [anchorIndex, exploring]);
 
   const entryIds = entries.map(entry => entry.id).join(",");
+  // The overlays' footprint on the Summary, passed to responsive productions as their safe area.
+  // Every row shares the same overlay geometry, so the first row is measured.
+  const [safeArea, setSafeArea] = useState<SafeArea>();
+  useEffect(() => {
+    const root = list.current;
+    if (!root) return;
+    const measure = () => {
+      const row = root.querySelector(".wp-flow-row");
+      const frame = row?.querySelector(".wp-flow-frame")?.getBoundingClientRect();
+      const meta = row?.querySelector(".wp-flow-meta")?.getBoundingClientRect();
+      const caption = row?.querySelector(".wp-flow-caption")?.getBoundingClientRect();
+      const title = row?.querySelector(".wp-flow-caption h2");
+      if (!frame || !meta || !caption || !title || !frame.height) return;
+      // Reserve the tallest caption (two title lines on phones), whichever Flow is measured.
+      const line = parseFloat(getComputedStyle(title).lineHeight) || 0;
+      const lines = line ? Math.round(title.getBoundingClientRect().height / line) : 1;
+      const spare = desktop ? 0 : Math.max(0, 2 - lines) * line;
+      const next = { top: Math.max(0, Math.round(meta.bottom - frame.top)), right: 0,
+        bottom: Math.max(0, Math.round(frame.bottom - caption.top + spare)), left: 0 };
+      setSafeArea(previous => previous && previous.top === next.top && previous.bottom === next.bottom ? previous : next);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(root);
+    return () => observer.disconnect();
+  }, [entryIds.length > 0, desktop]);
   useEffect(() => {
     const visible = new Map<string, IntersectionObserverEntry>();
     const observer = new IntersectionObserver(changes => {
@@ -358,18 +385,6 @@ function Feed({ loaderData }: Route.ComponentProps) {
             const subjectLabel = subject?.metadata.title ?? "Uncategorized";
             return (
               <article data-flow-row={entry.id} className="wp-flow-row" key={entry.id}>
-                <header className="wp-flow-meta">
-                  {subject ? (
-                    <Link className="wp-flow-identity" to={filterUrl(subject.id)} tabIndex={isActive ? undefined : -1}>
-                      <SubjectAvatar subject={subject} />
-                      <strong>{subjectLabel}</strong>{topic && <small>{topic.metadata.title}</small>}
-                    </Link>
-                  ) : (
-                    <span className="wp-flow-identity"><SubjectAvatar subject={subject} />
-                      <strong>{subjectLabel}</strong>{topic && <small>{topic.metadata.title}</small>}</span>
-                  )}
-                  {filterButton(isActive)}
-                </header>
                 <div className="wp-flow-stage"><div className="wp-flow-pages">
                   <div className="wp-flow-frame" data-flow-player={entry.id}>
                     {!summary?.revisionId && <p className="wp-player-status">Playback is unavailable.</p>}
@@ -387,6 +402,7 @@ function Feed({ loaderData }: Route.ComponentProps) {
                             first.opening.revision === summary.revisionId ? first.opening.snapshot : undefined}
                           start={!leftOpening && entry === entries[0] ? first?.start ?? 0 : 0}
                           mode="flow"
+                          safeArea={safeArea}
                           onPreparedChange={ready => markSettled(entry.id, ready)}
                           active={isActive && !changingFeed && !exploring && desktopExploring !== entry.id}
                         />
@@ -409,28 +425,44 @@ function Feed({ loaderData }: Route.ComponentProps) {
                         ) : mounted ? <Skeleton variant="exploration" label="Loading exploration"/> : null)}
                     </div>
                   </div>
-                </div></div>
-                <footer className="wp-flow-caption">
-                  <h2 className="wp-flow-title"><Link className="wp-flow-title-link" to={"/flow/" + entry.slug}>{entry.metadata.title}</Link></h2>
-                  <div className="wp-flow-actions">
-                    <Social
-                      id={entry.id}
-                      reactions={reactions}
-                      url={"/flow/" + entry.slug}
-                    />
-                    {associatedExploration && (
-                      <button
-                        className="wp-mobile"
-                        onClick={() => openExploration(entry)}
-                      >
-                        <Compass size={18} strokeWidth={1.75} />
-                        Explore
-                      </button>
+                  {/* Metadata overlays the surface; only its controls take input, so the visual and the
+                      Exploration beneath stay interactive. */}
+                  <header className="wp-flow-meta">
+                    {subject ? (
+                      <Link className="wp-flow-identity" to={filterUrl(subject.id)} tabIndex={isActive ? undefined : -1}>
+                        <SubjectAvatar subject={subject} />
+                        <span><strong>{subjectLabel}</strong>{topic && <small>{topic.metadata.title}</small>}</span>
+                      </Link>
+                    ) : (
+                      <span className="wp-flow-identity"><SubjectAvatar subject={subject} />
+                        <span><strong>{subjectLabel}</strong>{topic && <small>{topic.metadata.title}</small>}</span></span>
                     )}
-                  </div>
-                  {about?.id === entry.id && <FlowNotes about={about}/>}
-                </footer>
-                {index < entries.length - 1 && <button className="wp-flow-advance" aria-label="Next Flow" onClick={event => { event.currentTarget.blur(); advance(1); }}><ChevronUp size={16}/></button>}
+                    {filterButton(isActive)}
+                  </header>
+                  <footer className="wp-flow-caption">
+                    <h2 className="wp-flow-title"><Link className="wp-flow-title-link" to={"/flow/" + entry.slug}
+                      tabIndex={isActive ? undefined : -1}>{entry.metadata.title}</Link></h2>
+                    <div className="wp-flow-actions">
+                      <Social
+                        id={entry.id}
+                        reactions={reactions}
+                        url={"/flow/" + entry.slug}
+                      />
+                      {about?.id === entry.id && <FlowNotes about={about}/>}
+                      {index < entries.length - 1 && <button className="wp-flow-advance" aria-label="Next Flow"
+                        onClick={event => { event.currentTarget.blur(); advance(1); }}><ChevronDown size={18} strokeWidth={1.75}/></button>}
+                      {associatedExploration && (
+                        <button
+                          className="wp-mobile wp-flow-explore"
+                          onClick={() => openExploration(entry)}
+                        >
+                          <Compass size={17} strokeWidth={1.75} />
+                          Explore
+                        </button>
+                      )}
+                    </div>
+                  </footer>
+                </div></div>
                 {!desktop && (isExploring || mounted && lastExploration === entry.id) && (
                   <Modal
                     title={entry.metadata.title}
@@ -469,7 +501,7 @@ function Feed({ loaderData }: Route.ComponentProps) {
 function FlowNotes({ about }: { about: FlowAbout }) {
   if (!about.transcript.length && !about.notes.length && !about.concepts.length) return null;
   return <details className="wp-flow-notes">
-    <summary>Transcript<span className="sr-only"> and key ideas</span></summary>
+    <summary aria-label="Transcript and key ideas" title="Transcript"><ScrollText size={18} strokeWidth={1.75} aria-hidden="true"/></summary>
     <div className="wp-flow-notes-body">
       {about.transcript.length > 0 && <section aria-label="Narration transcript">
         <h3>Narration</h3>

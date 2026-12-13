@@ -1,7 +1,7 @@
 import { PrerenderedVideo } from "./prerendered-video";
 import { AssetCache, createRuntimeAudioResolver, type PreparedResources } from "../resources";
 import { resourceProvider, resolveLibraryAsset } from "./resource-library";
-import { Play, Pause, Square, RefreshCw, Activity, Maximize, Minimize } from "lucide-react";
+import { Play, Pause, Square, RefreshCw, Activity, Maximize, Minimize, Frame } from "lucide-react";
 import { applyMix, type Mix } from "./studio-mixer";
 import { memo, useEffect, useMemo, useState, useRef } from "react";
 import type { CodeModule, Production, VisualElement } from "../production/types";
@@ -11,6 +11,7 @@ import {
   type ProductionLifecycle,
 } from "../runtime/production-runtime";
 import { VisualPreview } from "../runtime/visual/visual-preview";
+import { flowAspectRange, responsiveRange, viewportPresets, type ViewportPreset } from "../runtime/visual/viewport";
 import { renderProceduralAudio } from "../runtime/audio/procedural-renderer";
 import { rememberWaveform } from "./waveforms";
 import { subtitleStyle } from "./subtitle-designer";
@@ -38,6 +39,7 @@ export const LivePreview = memo(function LivePreview({
   onSelectVisual,
   editionTheme,
   presentation,
+  onResponsiveChange,
 }: {
   production: Production;
   selected: string;
@@ -51,6 +53,8 @@ export const LivePreview = memo(function LivePreview({
   onSelectVisual?: (scene: string, visual: string) => void;
   editionTheme?: EditionStyle;
   presentation?: ProductionPresentation;
+  /** Turns responsive stage sizing on (Flow's aspect range) or off. */
+  onResponsiveChange?: (responsive: boolean) => void;
 }) {
   const [session, setSession] = useState<{
     runtime: ProductionRuntime;
@@ -68,6 +72,8 @@ export const LivePreview = memo(function LivePreview({
   const [inspector, setInspector] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [videoActive, setVideoActive] = useState(false);
+  const [presetId, setPresetId] = useState("authored");
+  const [guides, setGuides] = useState(true);
   const surface = useRef<HTMLDivElement>(null);
   const [fullscreen, setFullscreen] = useState(false);
   useEffect(() => {
@@ -277,6 +283,7 @@ export const LivePreview = memo(function LivePreview({
   const interactive = production.settings.mode === "interactive";
   const fitWidth = interactive || (presentation === "exploration" && production.settings.mode === "hybrid");
   const inheritTheme = fitWidth && !!editionTheme;
+  const preset = viewportPresets.find(item => item.id === presetId && item.width);
   const clock = runtime ? snapshot?.clock : undefined,
     ready = !!runtime && life?.status === "ready";
   return (
@@ -288,7 +295,8 @@ export const LivePreview = memo(function LivePreview({
         style={{ ...(inheritTheme ? editionTheme : undefined), containerType: "size" }}
       >
         {runtime && (!production.resources.length || prepared?.runtime === runtime) ? (
-          <div className={videoActive ? "invisible h-full" : fitWidth ? "h-full overflow-y-auto" : "h-full"}><VisualPreview
+          <PresetSurface preset={fitWidth ? undefined : preset} guides={guides}
+            className={videoActive ? "invisible h-full" : fitWidth ? "h-full overflow-y-auto" : "h-full"}><VisualPreview
             key={attempt}
             runtime={runtime}
             resources={prepared?.runtime === runtime ? prepared.resources : undefined}
@@ -302,7 +310,8 @@ export const LivePreview = memo(function LivePreview({
               const current = runtime.getSnapshot().scene?.scene.id;
               if (current) onSelectVisual(current, id);
             } : undefined}
-          /></div>
+            safeArea={fitWidth ? undefined : preset?.safeArea}
+          /></PresetSurface>
         ) : <AdminPlaceholder variant="preview" label="Preparing Visual Preview" />}
         {runtime && presentation !== "exploration" && snapshot?.scene?.scene.prerender?.mode === "video" &&
           <PrerenderedVideo production={production} runtime={runtime} snapshot={snapshot} onActive={setVideoActive} />}
@@ -333,6 +342,24 @@ export const LivePreview = memo(function LivePreview({
           <span className="text-muted">
             {life?.status ?? "idle"} · {snapshot?.scene?.scene.name}
           </span>
+          {!fitWidth && <>
+            <label className="flex items-center gap-1 text-muted" title="Preview on a measured Flow surface">
+              <Frame size={14} aria-hidden="true" />
+              <span className="sr-only">Viewport</span>
+              <select className="rounded border border-border bg-surface px-1 py-0.5 text-xs text-text" value={presetId}
+                onChange={event => setPresetId(event.target.value)}>
+                {viewportPresets.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+              </select>
+            </label>
+            {preset?.safeArea && <label className="flex items-center gap-1">
+              <input type="checkbox" checked={guides} onChange={event => setGuides(event.target.checked)} /> Safe area
+            </label>}
+            {onResponsiveChange && <label className="flex items-center gap-1"
+              title={"Responsive stage: the canvas follows the viewport between aspect " + flowAspectRange.minAspect + " and " + flowAspectRange.maxAspect + ", keeping the authored area."}>
+              <input type="checkbox" checked={!!responsiveRange(production.settings)}
+                onChange={event => onResponsiveChange(event.target.checked)} /> Responsive
+            </label>}
+          </>}
           <button type="button" className={button} onClick={() => { void toggleFullscreen(); }}
             aria-pressed={fullscreen} aria-label={fullscreen ? "Exit fullscreen" : "Fullscreen preview"}
             title={fullscreen ? "Exit fullscreen" : "Fullscreen preview"}>
@@ -472,3 +499,37 @@ export const LivePreview = memo(function LivePreview({
     </div>
   );
 });
+
+/**
+ * Lays the preview out at a preset's true CSS size and scales it to fit, so the
+ * production measures the same box, display scale and safe area it gets in Flow.
+ */
+function PresetSurface({ preset, guides, className, children }: {
+  preset?: ViewportPreset; guides: boolean; className: string; children: React.ReactNode;
+}) {
+  const outer = useRef<HTMLDivElement>(null);
+  const [fit, setFit] = useState(1);
+  useEffect(() => {
+    const element = outer.current;
+    if (!element || !preset?.width || !preset.height) return;
+    const { width, height } = preset;
+    const measure = () => setFit(Math.min(1, (element.clientWidth - 16) / width, (element.clientHeight - 16) / height));
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [preset]);
+  if (!preset?.width || !preset.height) return <div className={className}>{children}</div>;
+  const safe = preset.safeArea;
+  const band = "pointer-events-none absolute inset-x-0 border-dashed border-[#f2c36b] bg-[rgb(242_195_107/12%)]";
+  return <div ref={outer} className={className + " grid place-items-center overflow-hidden"} data-viewport-preset={preset.id}>
+    <div className="relative shrink-0 overflow-hidden" style={{ width: preset.width, height: preset.height,
+      transform: `scale(${Math.max(0.05, fit)})`, boxShadow: "0 0 0 1px rgb(255 255 255 / 18%)" }}>
+      {children}
+      {guides && safe && <>
+        <div className={band + " top-0 border-b"} style={{ height: safe.top }} aria-hidden="true" />
+        <div className={band + " bottom-0 border-t"} style={{ height: safe.bottom }} aria-hidden="true" />
+      </>}
+    </div>
+  </div>;
+}

@@ -244,6 +244,8 @@ describe("production pipeline", () => {
     const saved = data.productions.get(report.productionId)!;
     const production = saved.production;
     expect(production.title).toBe("The Salt Pact");
+    // A Flow Summary is authored once on the responsive Flow canvas (docs/flow-playback/authoring.md).
+    expect(production.settings).toMatchObject({ width: 1080, height: 1350, responsive: { minAspect: 0.45, maxAspect: 1.8 } });
     expect(production.resources).toEqual([]); // the unreadable library resource was not attached
     expect(production.scenes).toHaveLength(2);
     for (const scene of production.scenes) {
