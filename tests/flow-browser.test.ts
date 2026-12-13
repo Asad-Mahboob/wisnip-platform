@@ -243,6 +243,9 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
       }
     } else if (request.url?.startsWith("/rest/v1/rpc/admin_published_productions")) {
       result = [];
+    } else if (request.url?.endsWith("/studio_save_v2")) {
+      savedStudio = args.p_document;
+      result = { version: args.p_expected + 1, revision: null, deduplicated: false, unchanged: false };
     } else if (request.url?.endsWith("/studio_save") || request.url?.endsWith("/studio_create_library_body")) {
       savedStudio = args.p_document;
       if (request.url.endsWith("/studio_create_library_body")) createdLibraryProductionId = savedStudio?.id;
@@ -369,12 +372,46 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
             await page.locator("dialog[open]").frameLocator("iframe").getByRole("button", { name: "Count 1" }).waitFor();
             await page.getByRole("button", { name: "Close dialog" }).click();
           }
-          await summaries.nth(1).evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
-          await expect.poll(() => summaries.first().locator(".wp-flow-player-slot").getAttribute("inert")).toBe("");
-          const pausedFrame = await firstFrame.getAttribute("data-frame");
-          await page.waitForTimeout(150);
-          expect(await firstFrame.getAttribute("data-frame")).toBe(pausedFrame);
-          expect(await firstIframe!.evaluate(el => el.isConnected)).toBe(true);
+          const oldRealm = await firstIframe!.contentFrame();
+          await oldRealm!.evaluate(() => {
+            Object.assign(window, { flowIsolationProbe: true });
+          });
+          const bottom = await page.locator(".wp-bottom").boundingBox();
+          const top = await page.locator(".wp-top").boundingBox();
+          if (desktop) {
+            await page.mouse.move(center.x, center.y);
+            await page.mouse.wheel(0, 680);
+          } else {
+            const cdp = await page.context().newCDPSession(page);
+            for (let i = 0; i < 9; i++) {
+              await cdp.send("Input.dispatchTouchEvent", {
+                type: i ? "touchMove" : "touchStart",
+                touchPoints: [{ x: center.x, y: center.y + 120 - i * 45 }],
+              });
+              await page.waitForTimeout(20);
+            }
+            await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+            await cdp.detach();
+          }
+          await expect.poll(() => page.locator(".wp-top").boundingBox()).toEqual(top);
+          expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && scrollY === 0)).toBe(true);
+          await expect.poll(() => summaries.nth(1).locator("iframe").count(), { timeout: 8000 }).toBe(1);
+          expect(await firstIframe!.evaluate(el => el.isConnected)).toBe(false);
+          expect(await page.locator(".wp-flow-frame iframe").count()).toBe(1);
+          expect(await page.locator(".wp-player-flow [aria-label='Toggle fullscreen']").count()).toBe(0);
+          // Let the native fling finish before initiating a second gesture.
+          await expect.poll(() => page.locator(".wp-flow-list").evaluate(el =>
+            Math.abs(el.scrollTop - el.clientHeight)), { timeout: 8000 }).toBeLessThan(2);
+          expect(oldRealm!.isDetached()).toBe(true);
+          expect(await summaries.nth(1).frameLocator("iframe").locator("body").evaluate(() =>
+            "flowIsolationProbe" in window)).toBe(false);
+          expect(await page.locator(".wp-bottom").boundingBox()).toEqual(bottom);
+          expect(await page.locator(".wp-top").boundingBox()).toEqual(top);
+          await page.keyboard.press("PageUp");
+          await expect.poll(() => summaries.first().locator("iframe").count(), { timeout: 8000 }).toBe(1);
+          await expect.poll(async () => Number(await slider.inputValue()), { timeout: 8000 }).toBeGreaterThan(duration / 2 - .2);
+          await page.getByRole("button", { name: "Next Flow" }).first().click();
+          await expect.poll(() => summaries.nth(1).locator("iframe").count(), { timeout: 8000 }).toBe(1);
 
           await summaries.nth(11).scrollIntoViewIfNeeded();
           await expect.poll(() => titles.count()).toBe(24);
@@ -383,10 +420,10 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
           await expect.poll(() => titles.count(), { timeout: 15_000 }).toBe(36);
           expect(new Set(await titles.allTextContents()).size).toBe(36);
           expect(offsets).toEqual([0, 12, 24]);
-          expect(await page.locator(".wp-flow-player-slot").count()).toBeLessThanOrEqual(3);
+          expect(await page.locator(".wp-flow-player-slot").count()).toBeLessThanOrEqual(1);
           await page.getByText("Topics", { exact: true }).click();
           await page.getByRole("link", { name: "Motion", exact: true }).click();
-          await expect.poll(() => titles.count()).toBe(12);
+          await expect.poll(() => titles.count(), { timeout: 15_000 }).toBe(12);
 
           await page.goto(url + "/library");
           const dialog = page.getByRole("dialog", { name: "Library" });
@@ -397,7 +434,7 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
             ["Motion definition", "A change in position over time."],
             ["Example concept", "Examples"],
           ] as const) {
-            await page.getByRole("button", { name: new RegExp("^" + title) }).click();
+            await page.getByRole("link", { name: new RegExp(title) }).click();
             const entryTitle = dialog.getByRole("heading", { name: title });
             await expect.poll(() => entryTitle.evaluate(el => ({
               focused: document.activeElement === el,
@@ -417,7 +454,7 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
             await dialog.getByRole("button", { name: "Close dialog" }).click();
             expect(await instance!.evaluate(frame => frame.isConnected)).toBe(false);
           }
-          await page.getByRole("button", { name: /^Expanded concept/ }).click();
+          await page.getByRole("link", { name: /Expanded concept/ }).click();
           const knowledge = dialog.frameLocator("iframe");
           async function interact(target: Locator) {
             // Convert from the authored canvas to the scaled iframe on the page.
@@ -547,7 +584,7 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
         const explore = async () => {
           const control = page.locator(".wp-flow-row").first().locator(".wp-exploration")
             .frameLocator("iframe").getByRole("button", { name: "Count 0" });
-          await control.click();
+          await control.press("Enter");
           await expect.poll(async () => (await historyContext.cookies(url)).some(cookie =>
             cookie.name === "wisnip-flow-local")).toBe(true);
         };
@@ -846,4 +883,4 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
     database.closeAllConnections();
     database.close();
   }
-}, 120_000);
+}, 240_000);

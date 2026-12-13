@@ -4576,3 +4576,113 @@ html {
   .wp-interaction-actions { margin: 0; flex: none; }
   .wp-interaction-continue, .wp-interaction-skip { padding: 0 0.8rem; }
 }
+
+/* The feed is the sole vertical scroller between the existing navigation bars. */
+.wp-platform:has(main .wp-flow .wp-flow-list) {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  overflow: clip;
+}
+.wp-platform:has(.wp-flow-list) > main,
+.wp-wrap.wp-flow > div:not([hidden]) {
+  flex: 1;
+  min-height: 0;
+}
+.wp-platform > main:has(.wp-flow-list) > div:not([hidden]),
+.wp-wrap.wp-flow:has(.wp-flow-list) {
+  height: 100%;
+  min-height: 0;
+}
+.wp-wrap.wp-flow:has(.wp-flow-list) {
+  display: flex;
+  flex-direction: column;
+  padding-block: .45rem;
+}
+.wp-flow .wp-flow-discovery {
+  margin-bottom: .45rem;
+  padding-bottom: .45rem;
+}
+.wp-flow .wp-flow-list {
+  display: block;
+  height: 100%;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scroll-snap-type: y mandatory;
+  scrollbar-width: none;
+}
+.wp-flow .wp-flow-row {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+  padding-block: .5rem 1.125rem;
+  overflow: clip;
+}
+.wp-flow .wp-flow-book-header { margin-bottom: .375rem; }
+.wp-flow .wp-flow-caption { padding-top: .375rem; }
+.wp-flow-stage {
+  container-type: size;
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+}
+.wp-flow-stage .wp-flow-pages {
+  width: min(100cqw, calc(160cqh + var(--wp-book-gap)));
+}
+.wp-flow .wp-exploration,
+.wp-flow-notes-body { overscroll-behavior: contain; }
+.wp-flow .wp-seek { touch-action: none; }
+.wp-platform .wp-flow-advance {
+  position: absolute;
+  inset: auto 50% 0 auto;
+  transform: translateX(50%);
+  width: 3rem;
+  min-height: 0;
+  height: 1.25rem;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  color: var(--wp-muted-text);
+}
+.wp-flow .wp-flow-notes { margin-top: .125rem; }
+.wp-flow .wp-flow-notes > summary { min-height: 1.75rem; }
+.wp-flow-notes[open] {
+  position: absolute;
+  inset: .5rem;
+  z-index: 3;
+  background: var(--wp-surface);
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+@media (max-width: 759px) {
+  .wp-flow-stage .wp-flow-pages { width: min(100cqw, 80cqh); }
+}
+/* Keep the filter labels and touch targets when height is scarce. */
+@media (max-height: 690px) {
+  .wp-flow .wp-flow-discovery { margin-bottom: .25rem; padding-bottom: .25rem; }
+  .wp-flow .wp-flow-subjects { padding-block: 0; }
+  .wp-flow .wp-flow-discovery .wp-subject-option {
+    display: flex;
+    align-items: center;
+    min-height: 2.5rem;
+  }
+  .wp-flow .wp-flow-discovery .wp-subject-option .wp-flow-avatar {
+    width: 1.625rem;
+    height: 1.625rem;
+  }
+  .wp-flow .wp-flow-book-header { margin: 0; }
+  .wp-flow .wp-flow-caption { padding-top: .125rem; row-gap: 0; }
+  .wp-flow .wp-flow-row { padding-top: .125rem; }
+  .wp-wrap.wp-flow:has(.wp-flow-list) { padding-block: .125rem; }
+}
+@media (max-width: 350px) {
+  .wp-platform .wp-flow-actions > .wp-mobile { padding-inline: .375rem; gap: .25rem; }
+  .wp-flow .wp-flow-actions { gap: 0; }
+  .wp-flow .wp-flow-row { padding-inline: .375rem; }
+}

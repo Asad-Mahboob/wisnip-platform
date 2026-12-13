@@ -1,8 +1,10 @@
+import { FlowHost } from "../../public/flow-host";
+import { productionUrl } from "../../public/links";
 import { Skeleton } from "../../public/skeleton";
 import { emptyHints, type DiscoveryHints } from "../../public/flow-history.browser";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigation } from "react-router";
-import { Compass } from "lucide-react";
+import { ChevronUp, Compass } from "lucide-react";
 import type { Route } from "./+types/flow";
 import { loadFlow, type FlowAbout } from "../../public/flow.server";
 import type { Publication } from "../../catalogue/published.server";
@@ -37,6 +39,9 @@ export default function Flow(props: Route.ComponentProps) {
 function Feed({ loaderData }: Route.ComponentProps) {
 
   const { flowHistory, user, preview } = usePlatform();
+  const [host] = useState(() => new FlowHost());
+  useEffect(() => { if (loaderData.entries.length) host.warm(); }, [host]);
+  useEffect(() => () => host.dispose(), [host]);
   const [initial] = useState(loaderData);
   const [pages, setPages] = useState(initial.needsLocal ? [] : [initial]);
   const [loading, setLoading] = useState(false);
@@ -46,6 +51,7 @@ function Feed({ loaderData }: Route.ComponentProps) {
   const [lastExploration, setLastExploration] = useState<string>();
   const [desktop, setDesktop] = useState(false);
   const [desktopExploring, setDesktopExploring] = useState<string>();
+  const [leftOpening, setLeftOpening] = useState(false);
   const [lastFocused, setLastFocused] = useState(active);
   const request = useRef<AbortController | null>(null);
   const hints = useRef<Promise<DiscoveryHints> | undefined>(undefined);
@@ -126,25 +132,58 @@ function Feed({ loaderData }: Route.ComponentProps) {
   }, [entries.length]);
 
   const anchorIndex = entries.findIndex(entry => entry.id === (active ?? lastFocused));
-  // Startup priority: the visible Flow prepares alone. Its neighbours (for
-  // seamless scrolling) and its exploration start once its first frame is
-  // shown, so several productions never compete for the CPU, GPU and network
-  // during the initial load.
-  const [settled, setSettled] = useState<ReadonlySet<string>>(() => new Set());
-  const markSettled = useCallback((id: string, ready: boolean) => setSettled(previous => {
-    if (previous.has(id) === ready) return previous;
-    const next = new Set(previous);
-    if (ready) next.add(id);
-    else next.delete(id);
-    return next;
-  }), []);
-  const anchorReady = anchorIndex >= 0 && settled.has(entries[anchorIndex].id);
+  const [settled, setSettled] = useState<string>();
+  const markSettled = useCallback((id: string, ready: boolean) => {
+    setSettled(previous => ready ? id : previous === id ? undefined : previous);
+  }, []);
+  const upcoming = entries[anchorIndex + 1];
+  const revision = upcoming && "summary" in upcoming.metadata ? upcoming.metadata.summary?.revisionId : null;
+  const upcomingUrl = revision ? productionUrl(upcoming.id, revision) : undefined;
+  useEffect(() => {
+    if (!active || active !== settled || !upcomingUrl || exploring || preview) return;
+    const device = navigator as Navigator & { deviceMemory?: number; connection?: { saveData?: boolean; effectiveType?: string } };
+    if (device.connection?.saveData || /2g|3g/.test(device.connection?.effectiveType ?? "") ||
+        (device.deviceMemory ?? 8) < 4 || device.hardwareConcurrency < 4) return;
+    // Wait for a quiet interval after the opening frame and narration startup.
+    let idle: number | undefined;
+    const prepare = () => {
+      if (document.hidden) return;
+      host.prepare(upcomingUrl);
+      if (matchMedia("(pointer: fine)").matches && device.hardwareConcurrency >= 8 && (device.deviceMemory ?? 4) >= 8) host.warm();
+    };
+    const timer = setTimeout(() => {
+      if (window.requestIdleCallback) idle = window.requestIdleCallback(prepare);
+      else prepare();
+    }, 1200);
+    return () => {
+      clearTimeout(timer);
+      if (idle !== undefined) window.cancelIdleCallback(idle);
+    };
+  }, [active, settled, upcomingUrl, exploring, preview, host]);
+
+  function advance(delta: number) {
+    const root = list.current;
+    if (!root || exploring) return;
+    const row = root.querySelectorAll<HTMLElement>(".wp-flow-row")[anchorIndex + delta];
+    row?.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+  }
+  useEffect(() => {
+    const navigate = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+          document.querySelector("dialog[open]") ||
+          (event.target instanceof Element && event.target.closest("input,button,textarea,select,summary,a,[contenteditable],.wp-exploration"))) return;
+      const delta = ["ArrowDown", "PageDown"].includes(event.key) ? 1 : ["ArrowUp", "PageUp"].includes(event.key) ? -1 : 0;
+      if (delta) { event.preventDefault(); advance(delta); }
+    };
+    window.addEventListener("keydown", navigate);
+    return () => window.removeEventListener("keydown", navigate);
+  }, [anchorIndex, exploring]);
 
   const entryIds = entries.map(entry => entry.id).join(",");
   useEffect(() => {
     const visible = new Map<string, IntersectionObserverEntry>();
     const observer = new IntersectionObserver(changes => {
-      changes.forEach(change => visible.set((change.target as HTMLElement).dataset.flowPlayer!, change));
+      changes.forEach(change => visible.set((change.target as HTMLElement).dataset.flowRow!, change));
       let best: string | undefined;
       let ratio = 0;
       for (const [id, entry] of visible) {
@@ -153,9 +192,13 @@ function Feed({ loaderData }: Route.ComponentProps) {
         ratio = entry.intersectionRatio;
       }
       setActive(best);
-      if (best) setLastFocused(best);
-    }, { rootMargin: desktop ? "-64px 0px 0px" : "-64px 0px -64px", threshold: [0, .35, .51, .65, .8, 1] });
-    list.current?.querySelectorAll("[data-flow-player]").forEach(node => observer.observe(node));
+      if (best) {
+        setLastFocused(best);
+        if (best !== entries[0]?.id) setLeftOpening(true);
+        setDesktopExploring(previous => previous === best ? previous : undefined);
+      }
+    }, { root: list.current, threshold: [0, .35, .51, .65, .8, 1] });
+    list.current?.querySelectorAll("[data-flow-row]").forEach(node => observer.observe(node));
     return () => observer.disconnect();
   }, [entryIds, desktop]);
 
@@ -165,7 +208,7 @@ function Feed({ loaderData }: Route.ComponentProps) {
       if (!entry.isIntersecting) return;
       observer.disconnect();
       loadNext();
-    }, { rootMargin: "0px 0px 650px" });
+    }, { root: list.current, rootMargin: "0px 0px 125%" });
     observer.observe(sentinel.current);
     return () => observer.disconnect();
   }, [next, loading, failed, location.search]);
@@ -183,7 +226,7 @@ function Feed({ loaderData }: Route.ComponentProps) {
     const revision = entry && "exploration" in entry.metadata ? entry.metadata.exploration?.revisionId : null;
     if (!entry || !revision) return <p className="wp-flow-explore-empty">No exploration is available for this Flow.</p>;
     return <Suspense fallback={<Skeleton variant="exploration" label="Loading exploration"/>}>
-      <Player key={entry.id + revision} entry={entry.id} revision={revision} mode="exploration" fitExploration inheritTheme active={playbackActive}
+      <Player runtimeSource={host.runtimeSource} key={entry.id + revision} entry={entry.id} revision={revision} mode="exploration" fitExploration inheritTheme active={playbackActive}
         playbackEnabled={!desktop || desktopExploring === entry.id}
         onPlayIntent={desktop ? play => setDesktopExploring(current => play ? entry.id : current === entry.id ? undefined : current) : undefined}/>
     </Suspense>;
@@ -328,11 +371,10 @@ function Feed({ loaderData }: Route.ComponentProps) {
             );
             const isExploring = exploring?.id === entry.id;
             const isActive = active === entry.id;
-            const mounted = anchorIndex >= 0 && Math.abs(index - anchorIndex) <= 1 &&
-              (index === anchorIndex || anchorReady || settled.has(entry.id));
-            const explorationReady = settled.has(entry.id) || !summary?.revisionId;
+            const mounted = index === anchorIndex;
+            const explorationReady = settled === entry.id || !summary?.revisionId;
             return (
-              <article className="wp-flow-row" key={entry.id}>
+              <article data-flow-row={entry.id} className="wp-flow-row" key={entry.id}>
                 <header className="wp-flow-book-header">
                   {subject ? (
                     <Link
@@ -345,7 +387,7 @@ function Feed({ loaderData }: Route.ComponentProps) {
                     <div className="wp-flow-identity">{identity}</div>
                   )}
                 </header>
-                <div className="wp-flow-pages">
+                <div className="wp-flow-stage"><div className="wp-flow-pages">
                   <div className="wp-flow-frame" data-flow-player={entry.id}>
                     {!summary?.revisionId && <p className="wp-player-status">Playback is unavailable.</p>}
                     {mounted && summary?.revisionId && (
@@ -355,12 +397,12 @@ function Feed({ loaderData }: Route.ComponentProps) {
                           <Skeleton variant="flow" label="Loading Flow" />
                         }
                       >
-                        <Player
+                        <Player host={host}
                           entry={entry.id}
                           revision={summary.revisionId}
                           opening={first?.opening?.entry === entry.id &&
                             first.opening.revision === summary.revisionId ? first.opening.snapshot : undefined}
-                          start={entry === entries[0] ? first?.start ?? 0 : 0}
+                          start={!leftOpening && entry === entries[0] ? first?.start ?? 0 : 0}
                           mode="flow"
                           onPreparedChange={ready => markSettled(entry.id, ready)}
                           active={isActive && !changingFeed && !exploring && desktopExploring !== entry.id}
@@ -384,7 +426,7 @@ function Feed({ loaderData }: Route.ComponentProps) {
                         ) : mounted ? <Skeleton variant="exploration" label="Loading exploration"/> : null)}
                     </div>
                   </div>
-                </div>
+                </div></div>
                 <footer className="wp-flow-caption">
                   <h2><Link className="wp-flow-title-link" to={"/flow/" + entry.slug}>{entry.metadata.title}</Link></h2>
                   <div className="wp-flow-actions">
@@ -406,6 +448,7 @@ function Feed({ loaderData }: Route.ComponentProps) {
                   </div>
                 </footer>
                 {about?.id === entry.id && <FlowNotes about={about}/>}
+                {index < entries.length - 1 && <button className="wp-flow-advance" aria-label="Next Flow" onClick={event => { event.currentTarget.blur(); advance(1); }}><ChevronUp size={16}/></button>}
                 {!desktop && (isExploring || mounted && lastExploration === entry.id) && (
                   <Modal
                     title={entry.metadata.title}

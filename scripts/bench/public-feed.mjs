@@ -5,7 +5,7 @@
 // DOM documents and nodes and mounted sandbox iframes, so growth across
 // rounds is visible.
 //
-//   node scripts/bench/public-feed.mjs [--rounds 4] [--width 1300 --height 860] [--mobile]
+//   node scripts/bench/public-feed.mjs [--count 16] [--rounds 4] [--width 1300 --height 860] [--mobile]
 import "dotenv/config";
 import { chromium, devices } from "playwright-core";
 import { catalogue, fixtureHelpers, narrate, narrationResource } from "./public-fixture.mjs";
@@ -18,7 +18,7 @@ const narration = await narrationResource(helpers);
 const { sources } = await import("./public-startup-sources.mjs");
 const data = catalogue({ narration });
 const kinds = ["svg", "canvas", "raw", "three"];
-const flows = Array.from({ length: 16 }, (_, i) => {
+const flows = Array.from({ length: Number(arg("count", 16)) }, (_, i) => {
   const kind = kinds[i % 4];
   const value = helpers.createProduction(kind + " " + i, { width: 640, height: 360, fps: 30, mode: "timeline" });
   value.scenes = [helpers.createScene("Scene", 30 * 30)];
@@ -36,6 +36,11 @@ try {
   page.on("pageerror", error => errors.push(error.message));
   await page.addInitScript(() => {
     if (window.top !== window) return;
+    window.highWater = { summaries: 0, frames: 0 };
+    new MutationObserver(() => {
+      window.highWater.summaries = Math.max(window.highWater.summaries, document.querySelectorAll("[data-flow-player] iframe").length);
+      window.highWater.frames = Math.max(window.highWater.frames, document.querySelectorAll("iframe").length);
+    }).observe(document, { childList: true, subtree: true });
     window.acks = []; window.host = []; window.longTasks = [];
     window.addEventListener("message", event => {
       if (event.origin !== "null" || event.data?.type !== "wisnip:rendered" || event.data.handover) return;
@@ -71,6 +76,7 @@ try {
     }
     // Rapid direction changes.
     for (let k = 0; k < 10; k++) {
+      await page.mouse.move(mobile ? 170 : 370, 410);
       await page.mouse.wheel(0, k % 2 ? -900 : 1200);
       await page.waitForTimeout(120);
     }
@@ -81,11 +87,13 @@ try {
     const heap = await cdp.send("Runtime.getHeapUsage");
     const frames = await page.locator("iframe").count();
     const valid = activations.filter(v => v !== null);
-    report.push({ round, scrollHostP50: pct(host, .5), scrollHostP95: pct(host, .95), scrollHostP99: pct(host, .99),
+    const highWater = await page.evaluate(() => window.highWater);
+    report.push({ round, highWater, scrollHostP50: pct(host, .5), scrollHostP95: pct(host, .95), scrollHostP99: pct(host, .99),
       activationMedianMs: pct(valid, .5), activationWorstMs: pct(valid, 1), failedActivations: activations.length - valid.length,
-      heapMiB: +(heap.usedSize / 2 ** 20).toFixed(1), documents: counters.documents, nodes: counters.nodes, iframes: frames,
+      heapMiB: +(heap.usedSize / 2 ** 20).toFixed(1), documents: counters.documents, nodes: counters.nodes, listeners: counters.jsEventListeners, iframes: frames, summaries: await page.locator("[data-flow-player] iframe").count(),
       longTasks: await page.evaluate(() => window.longTasks.length) });
     console.log(JSON.stringify(report.at(-1)));
   }
+  if (report.some(r => r.failedActivations || r.highWater.summaries > 1) || errors.length) process.exitCode = 1;
   console.log(JSON.stringify({ summary: "feed", mobile, errors }));
 } finally { await browser.close(); server.stop(); }

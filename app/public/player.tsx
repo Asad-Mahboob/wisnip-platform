@@ -1,3 +1,4 @@
+import type { FlowHost } from "./flow-host";
 import { samplePlayback, viewingLevel, type PlaybackSample } from "./flow-history";
 import { Skeleton } from "./skeleton";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -48,7 +49,9 @@ function sharedPlaybackContext() {
 const publicAudioAssets = new AudioBufferCache(32 * 1024 * 1024);
 let rejectedHistoryViewer: string | undefined;
 
-export default function Player({ entry, revision, active, playbackEnabled = true, mode, opening, start = 0, onPlayingChange, onPlayIntent, onPreparedChange, reveal = true, fitExploration = false, onLibrary, inheritTheme }: {
+export default function Player({ host, runtimeSource, entry, revision, active, playbackEnabled = true, mode, opening, start = 0, onPlayingChange, onPlayIntent, onPreparedChange, reveal = true, fitExploration = false, onLibrary, inheritTheme }: {
+  host?: FlowHost;
+  runtimeSource?: FlowHost["runtimeSource"];
   entry: string; revision: string; active: boolean; playbackEnabled?: boolean; mode: "flow" | "journey" | "background" | "exploration"; opening?: Promise<Production | null>; start?: number; onPlayingChange?: (playing: boolean) => void; onPlayIntent?: (play: boolean) => void; onPreparedChange?: (ready: boolean) => void; reveal?: boolean; fitExploration?: boolean;
   onLibrary?: (id: string) => void;
   inheritTheme?: boolean;
@@ -160,7 +163,8 @@ export default function Player({ entry, revision, active, playbackEnabled = true
     acknowledgedFrame.current = undefined;
     const url = productionUrl(entry, revision) + (preview && background ? "?preview=1" : "");
     const fetchProduction = () => read<Production>(mode === "journey" ? url + "?manifest" : url, abort.signal, "high");
-    const candidate = openingSnapshot.current;
+    host?.warm();
+    const candidate = host?.take(url, abort.signal) ?? openingSnapshot.current;
     const streamed = attempt === 0 && candidate && !usedOpeningSnapshots.has(candidate) ? candidate : undefined;
     if (streamed) usedOpeningSnapshots.add(streamed);
     const request = streamed ? streamed.catch(() => null).then(production => production ?? fetchProduction()) : fetchProduction();
@@ -197,7 +201,7 @@ export default function Player({ entry, revision, active, playbackEnabled = true
       const playable = { ...production, scenes: production.scenes.map(scene => ({ ...scene, audio: background ? [] :
         scene.audio.map(clip => clip.source.type === "narration" && clip.source.language !== selected ? { ...clip, enabled: false } : clip),
       })) };
-      const r = instance = new ProductionRuntime(playable, undefined, { requireVisual: true, audioRequired: false });
+      const r = instance = new ProductionRuntime(playable, host?.activate(), { requireVisual: true, audioRequired: false });
       diagnostic("runtime-created");
       r.attachResources({ provider: ({ resourceId, revisionId }) => loader ? loader.document({ resourceId, revisionId }) :
         read(preview && background ? "/admin/studio-api?" + new URLSearchParams({ resource: resourceId, revision: revisionId }) :
@@ -299,7 +303,7 @@ export default function Player({ entry, revision, active, playbackEnabled = true
       if (instance && !inLibrary) writeSessionValue(positionKey, String(position.current));
       instance?.dispose();
     };
-  }, [entry, revision, attempt, language, background, background && motion, positionKey, interactionKey, start, preview, fitExploration, mode, inLibrary]);
+  }, [host, entry, revision, attempt, language, background, background && motion, positionKey, interactionKey, start, preview, fitExploration, mode, inLibrary]);
 
   const fetchRevision = useCallback(async (resource: string, revision: string, signal?: AbortSignal) => {
     if (preview && background) return (await read<{ resource: Resource }>(
@@ -556,7 +560,7 @@ export default function Player({ entry, revision, active, playbackEnabled = true
   return <div ref={surface} className={`wp-player wp-player-${mode}${fitExploration ? " wp-player-fit-exploration" : ""}${inheritTheme ? " wp-player-inherited-theme" : ""}`} onPointerMove={showControls}
     style={mode === "exploration" && !fitExploration && productionData ? { aspectRatio: productionData.settings.width + " / " + productionData.settings.height } : undefined}>
     {runtime && prepared && VisualPreview && <div className={videoActive || !reveal ? "relative invisible h-full" : "relative h-full"}>
-      <VisualPreview runtime={runtime} resources={runtime.getPreparedResources() ?? undefined}
+      <VisualPreview inlineRuntime={runtimeSource} host={host} runtime={runtime} resources={runtime.getPreparedResources() ?? undefined}
         onFrameRendered={frame => { acknowledgedFrame.current = frame; }}
         resolveAssetUrl={signedAsset} onReady={value => { setFirstFrame(value); playbackDiagnostic(value ? "visual-first-frame" : "visual-waiting", { mode, entry }); }}
         canRender={sceneWindow.current?.canRender} fitWidth={fitExploration} quietStatus inheritTheme={inheritTheme} cachePublicAssets={!preview} publicInteractions={!background} onResourceMessage={message} suspendRendering={!active || hidden || blocked || videoActive}/>

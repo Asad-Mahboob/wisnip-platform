@@ -9,7 +9,9 @@ export default defineConfig(({ command }) => {
   const asset = runtime && 'assets/visual-runtime-' +
     createHash('sha256').update(runtime).digest('hex').slice(0, 20) + '.js';
   return {
-    define: { __WISNIP_VISUAL_RUNTIME_URL__: JSON.stringify(asset ? '/' + asset : '/runtime/visual-runtime.js') },
+    define: {
+      __WISNIP_VISUAL_RUNTIME_HASH__: JSON.stringify(runtime ? createHash('sha256').update(runtime).digest('base64') : ''),
+      __WISNIP_VISUAL_RUNTIME_URL__: JSON.stringify(asset ? '/' + asset : '/runtime/visual-runtime.js') },
     plugins: [tailwindcss(), reactRouter(), {
       name: 'wisnip-visual-runtime-asset',
       generateBundle() {

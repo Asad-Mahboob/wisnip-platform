@@ -1,3 +1,6 @@
+import { createSandboxDocument, type InlineRuntime } from "./sandbox-document";
+import type { FlowHost } from "../../public/flow-host";
+
 import { detectInitialQuality, qualityTier, rememberQuality } from "../performance/device-quality";
 import { sceneShaderPrograms, shaderWarmer, type ShaderProgram } from "./shader-warmup";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -34,8 +37,6 @@ const publicVisualAssets = new AssetCache(32 * 1024 * 1024);
 const LOOKAHEAD_SCENES = 4;
 const LOOKAHEAD_SECONDS = 180;
 
-type InlineRuntime = { source: string; sha256: string };
-
 function visualsNeedTranspiler(visuals: VisualElement[]): boolean {
   return visuals.some(visual => (visual.code && needsTranspiler(visual.code)) || visualsNeedTranspiler(visual.children));
 }
@@ -44,68 +45,8 @@ function visualsNeedTranspiler(visuals: VisualElement[]): boolean {
 function productionNeedsTranspiler(production: Production): boolean {
   return production.scenes.some(scene => (scene.code && needsTranspiler(scene.code)) || visualsNeedTranspiler(scene.visuals));
 }
-function createSandboxDocument(origin: string, inline?: InlineRuntime, publicInteractions = false, fitWidth = false,
-  studioSelection = false, inheritTheme = false): string {
-  const scriptUrl = new URL(visualRuntimeUrl, origin).href;
-
-  return `
-    <!DOCTYPE html>
-    <html${inheritTheme ? ' data-wisnip-inherited-theme' : ''}>
-      <head>
-        <meta charset="UTF-8" />
-
-        <meta
-          http-equiv="Content-Security-Policy"
-          content="
-            default-src 'none';
-            script-src ${inline ? "'sha256-" + inline.sha256 + "'" : scriptUrl} 'unsafe-eval';
-            style-src 'unsafe-inline';
-            img-src data: blob:;
-            font-src blob:;
-            media-src blob:;
-            connect-src data: blob:;
-            object-src 'none';
-            base-uri 'none';
-            form-action 'none';
-          "
-        />
-
-        <style>
-          * {
-            box-sizing: border-box;
-          }
-
-          html, body, #root {
-            margin: 0;
-            padding: 0;
-            width: 100%;
-            height: 100%;
-            overflow: hidden;
-          }
-
-          body {
-            font-family: system-ui, sans-serif;
-          }
-          ${inheritTheme ? ":where(html) { background-color: var(--wisnip-runtime-surface, transparent); color: var(--wp-text); color-scheme: var(--wisnip-runtime-scheme); }" : ""}
-          ${studioSelection ? "[data-wisnip-visual-selected] > :not([data-wisnip-visual-id]) { outline: 2px solid #4f9cf9 !important; outline-offset: -2px; }" : ""}
-          body[data-wisnip-public-interactions] [data-library-id] {
-            cursor: pointer;
-            text-decoration-line: underline;
-            text-decoration-style: dotted;
-            text-underline-offset: 0.2em;
-          }
-        </style>
-      </head>
-
-      <body${publicInteractions ? ' data-wisnip-public-interactions="true"' : ""}${fitWidth ? ' data-wisnip-fit-width="true"' : ""}${studioSelection ? ' data-wisnip-studio-selection="true"' : ""}>
-        <div id="root"></div>
-        ${inline ? "<script>" + inline.source + "</script>" : `<script src="${scriptUrl}"></script>`}
-      </body>
-    </html>
-  `;
-}
-
 type VisualPreviewProps = {
+  host?: FlowHost;
   runtime: ProductionRuntime;
 
   resources?: PreparedResources;
@@ -135,6 +76,7 @@ type VisualPreviewProps = {
 export function VisualPreview(props: VisualPreviewProps) {
   const { runtime, resources, resolveAssetUrl, onMetrics, onReady, onFrameRendered, fixedQuality, inlineRuntime, onResourceMessage, suspendRendering, publicInteractions, cachePublicAssets, sharedAssetCache, fitWidth, inheritTheme } = props;
 
+  const mount = useRef<HTMLDivElement>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
 
   const wrapperRef = useRef<HTMLDivElement>(null);
@@ -924,14 +866,21 @@ export function VisualPreview(props: VisualPreviewProps) {
     // start-up and asset preparation, so it starts now and overlaps them.
     if (!canRender.current) shadersReady(runtime.getSnapshot());
 
-    setDocument(createSandboxDocument(window.location.origin, inlineRuntime, publicInteractions, fitWidth, studioSelection, inheritTheme));
+    if (!props.host) setDocument(createSandboxDocument(window.location.origin, inlineRuntime, publicInteractions, fitWidth, studioSelection, inheritTheme));
 
     setSandboxVersion((version) => version + 1);
 
     startTimeout("Visual Runtime failed to initialize.", 10000);
 
+    const lease = props.host && mount.current ? props.host.attach(mount.current, width, height) : undefined;
+    if (lease) {
+      iframeRef.current = lease.frame;
+      if (lease.ready) handleMessage(lease.ready);
+    }
+
     return () => {
       cancelled = true;
+      if (lease) { iframeRef.current = null; lease.release(); }
 
       clearTimeoutTimer();
       window.clearTimeout(pacingTimer);
@@ -969,7 +918,7 @@ export function VisualPreview(props: VisualPreviewProps) {
       readyRef.current = false;
       runtime.setVisualReady(false);
     };
-  }, [runtime, production, compilation, resources, resolveAssetUrl, fixedQuality, inlineRuntime, publicInteractions, cachePublicAssets, sharedAssetCache, fitWidth, height, studioSelection, inheritTheme, tier]);
+  }, [props.host, runtime, production, compilation, resources, resolveAssetUrl, fixedQuality, inlineRuntime, publicInteractions, cachePublicAssets, sharedAssetCache, fitWidth, height, studioSelection, inheritTheme, tier]);
 
   return (
     <div
@@ -979,16 +928,17 @@ export function VisualPreview(props: VisualPreviewProps) {
         : "relative flex h-full w-full items-center justify-center overflow-hidden") + (inheritTheme ? "" : " bg-black")}
       style={fitWidth ? { aspectRatio: width + " / " + (expandedHeight ?? height) } : undefined}
     >
-      {sandboxDocument && (
+      {(props.host || sandboxDocument) && (
         <div
           style={{
             width: width * scale,
             height: (fitWidth ? expandedHeight ?? height : height) * scale,
             position: fitWidth ? "absolute" : "relative",
             flexShrink: 0,
+            backgroundColor: props.host ? "black" : undefined,
           }}
         >
-          <iframe
+          {props.host ? <div ref={mount} style={{ width, height, transform: `scale(${scale})`, transformOrigin: "top left" }}/> : <iframe
             key={sandboxVersion}
             ref={iframeRef}
             title="Wisnip production preview"
@@ -1005,7 +955,7 @@ export function VisualPreview(props: VisualPreviewProps) {
               transform: `scale(${scale})`,
               transformOrigin: "top left",
             }}
-          />
+          />}
         </div>
       )}
 

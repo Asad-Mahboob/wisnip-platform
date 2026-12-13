@@ -62,6 +62,10 @@ export async function loadFlow(request: Request, prepareOpening = false, context
   const url = new URL(request.url);
   const filter = filters(url);
   let firstId = uuid.safeParse(url.searchParams.get("entry")).data;
+  // The taxonomy is independent of slug resolution and viewer discovery.
+  const taxonomyRequest = session && prepareOpening ? loadTaxonomy(session.supabase) : Promise.resolve([]);
+  // A missing slug or invalid cursor can terminate the loader before the join.
+  void taxonomyRequest.catch(() => {});
   if (slug !== undefined) {
     if (!session) throw new Response(null, { status: 404 });
     const resolved = await resolveSlug(session.supabase, "flow", slug);
@@ -88,7 +92,7 @@ export async function loadFlow(request: Request, prepareOpening = false, context
     cookie => cookie.trim() === "wisnip-flow-local=1");
   // Visitors with local discovery history get a personalised feed from the
   // client. A pinned Flow (a shared or indexed URL) is always server-rendered.
-  if (needsLocal && !firstId) return data({ ...empty, needsLocal: true, taxonomy: (await loadTaxonomy(supabase)).map(forClient) }, { headers });
+  if (needsLocal && !firstId) return data({ ...empty, needsLocal: true, taxonomy: (await taxonomyRequest).map(forClient) }, { headers });
   const feed = viewer.then(async user => {
     if (local && local.owner !== (user?.id ?? null)) throw new Response("Feed account changed", { status: 409, headers });
     const [result, pinned] = await Promise.all([
@@ -125,7 +129,7 @@ export async function loadFlow(request: Request, prepareOpening = false, context
     const start = firstId === first?.id && time > 0 && time <= 86400 ? time : 0;
     return { entries: entries.map(forClient), cursor, reactions, opening, start, pinned: pinnedFlow, described };
   });
-  const [content, taxonomy] = await Promise.all([feed, prepareOpening ? loadTaxonomy(supabase) : []]);
+  const [content, taxonomy] = await Promise.all([feed, taxonomyRequest]);
   if (firstId && prepareOpening && !content.pinned) throw new Response(null, { status: 404, headers });
   const { pinned, described, ...rest } = content;
   let seo = feedSeo;

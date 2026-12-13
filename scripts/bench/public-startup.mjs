@@ -3,7 +3,7 @@
 // - cold: fresh browser context, navigation to first rendered and first
 //   advancing frame of the opening Flow;
 // - warm: reload in the same context;
-// - prepared: scroll the next (already mounted, inactive) Flow into view and
+// - prepared: scroll the next Flow into view and
 //   time its first advancing frame.
 // Frames count only when the sandbox acknowledges a visible, drawn frame.
 //
@@ -62,10 +62,10 @@ for (const kind of kinds) {
       });
       await page.goto(server.origin + "/flow?entry=" + flows[0].id);
       const cold = await measure(flows[0].id, 0);
-      // Prepared: the next Flow is mounted and has drawn while inactive.
+      // Prepared: give idle definition prefetch a chance, without rendering a neighbour.
       const nextId = await page.evaluate(id => { const cards = [...document.querySelectorAll("[data-flow-player]")];
         return cards[cards.findIndex(card => card.dataset.flowPlayer === id) + 1]?.dataset.flowPlayer; }, flows[0].id);
-      await page.waitForFunction(id => window.acks.some(a => a.id === id), nextId);
+
       await page.waitForTimeout(1500);
       const since = await page.evaluate(id => { const t = performance.now(); document.querySelector(`[data-flow-player="${id}"]`).scrollIntoView({ block: "center", behavior: "instant" }); return t; }, nextId);
       // A prepared Flow that never advances within 30 s is reported as null.

@@ -27,11 +27,11 @@ const browser = await chromium.launch({ executablePath: process.env.WISNIP_EXPOR
 try {
   const page = await browser.newPage({ viewport: { width: 1300, height: 2400 } });
   await page.goto(server.origin + "/flow?entry=" + flows[0].id);
-  await page.waitForFunction(() => document.querySelectorAll("[data-flow-player] iframe").length >= 2, null, { timeout: 30000 });
+  await page.waitForFunction(() => document.querySelectorAll("[data-flow-player] iframe").length === 1, null, { timeout: 30000 });
   await page.waitForTimeout(4000);
   const sample = async () => {
     const result = {};
-    for (const card of await page.locator("[data-flow-player]").all()) {
+    for (const card of await page.locator("[data-flow-player]:has(iframe)").all()) {
       const id = (await card.getAttribute("data-flow-player")).slice(0, 4);
       const active = await card.evaluate(element => !element.querySelector(".wp-flow-player-slot")?.inert);
       const handle = await card.locator("iframe").elementHandle().catch(() => null);
