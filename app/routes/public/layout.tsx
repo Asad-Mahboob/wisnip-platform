@@ -1,3 +1,4 @@
+import { clustersEnabled } from "../../public/features";
 import logo from "../../public/wisnip-logo.webp";
 import interLatin from "@fontsource-variable/inter/files/inter-latin-wght-normal.woff2?url";
 import { PublicPageSkeleton, Skeleton, useDelayedFlag } from "../../public/skeleton";
@@ -22,7 +23,6 @@ import {
   LogOut,
   X,
   MessagesSquare,
-  Search,
   Settings,
   Waves,
 } from "lucide-react";
@@ -192,13 +192,13 @@ export function usePlatform() {
   return useContext(Context)!;
 }
 
-const sections = [
+const sections = ([
   ["/", "Home", House],
   ["/flow", "Flow", Waves],
   ["/journeys", "Journeys", Clapperboard],
   ["/clusters", "Clusters", MessagesSquare],
   ["/library", "Library", LibraryBig],
-] as const;
+] as const).filter(([url]) => clustersEnabled || url !== "/clusters");
 
 export function Modal({
   title,
@@ -403,13 +403,6 @@ const SiteHeader = memo(function SiteHeader({ user, onNavigate, openOverlay }: {
           ))}
         </nav>
         <div className="wp-account">
-          <Link
-            to="/library?search=1"
-            {...routeIntent("/library")}
-            aria-label="Search"
-          >
-            <Search size={21} strokeWidth={1.75} />
-          </Link>
           {user && <NotificationBell />}
           {user ? (
             <details className="wp-account-menu">

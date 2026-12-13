@@ -1,3 +1,4 @@
+import { clustersEnabled } from "../../public/features";
 import { Skeleton } from "../../public/skeleton";
 import { data, Link, useSearchParams } from "react-router";
 import { lazy, Suspense, useState } from "react";
@@ -104,7 +105,7 @@ export default function Journey({ loaderData }: Route.ComponentProps) {
       <div className="wp-hero-copy"><span className="wp-kicker">Wisnip Journeys</span><h1>{journey.metadata.title}</h1>
         <p>{journey.metadata.description}</p>
         <div className="wp-journey-cta">{playbackKey && <button className="wp-primary" onClick={watch}>{start > 0 ? "Resume watching" : "Watch now"}</button>}
-          <Social id={journey.id} reactions={reactions} url={base} discussion={"/clusters?content=" + journey.id}/></div>
+          <Social id={journey.id} reactions={reactions} url={base} discussion={clustersEnabled ? "/clusters?content=" + journey.id : undefined}/></div>
       </div>
     </div>
     {items.length > 1 && <section className="wp-journeys-shelf"><h2>Episodes</h2><nav aria-label="Episodes" className="wp-journey-episodes">{items.map((item, index) => <Link to={base + "?episode=" + item.id + "#watch"}
@@ -123,7 +124,7 @@ export default function Journey({ loaderData }: Route.ComponentProps) {
       <summary>Read as text{transcript.episode && items.length > 1 ? " · " + transcript.episode : ""}</summary>
       <div className="wp-flow-notes-body"><TextBlocks blocks={transcript.notes} level={2}/></div>
     </details>}
-    {episode && <section className="wp-journey-discussion"><h2>Discuss {episode.metadata.title}</h2>
+    {clustersEnabled && episode && <section className="wp-journey-discussion"><h2>Discuss {episode.metadata.title}</h2>
       <Composer key={episode.id} content={episode.id} timestamp/>
       <Link to={"/clusters?content=" + episode.id}>View episode discussions</Link></section>}
     {related.length > 0 && <section className="wp-journeys-shelf"><h2>Related Flows</h2><Cards entries={related}/></section>}

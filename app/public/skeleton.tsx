@@ -1,3 +1,4 @@
+import { clustersEnabled } from "./features";
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { ArrowLeft, ChevronLeft, Search } from "lucide-react";
 import { informationPages } from "./information";
@@ -44,12 +45,14 @@ export function Skeleton({ variant, label }: {
 }) {
   return <div className={`wp-skeleton wp-skeleton-${variant}`} role="status">
     <span className="sr-only">{label}</span>
+    {/* The same rows and sizes as a loaded Flow (meta row, stage, caption), so nothing moves when it arrives. */}
     {variant === "flow-card" && <div aria-hidden="true">
+      <div className="wp-flow-meta wp-skeleton-meta"><i/><i/></div>
       <div className="wp-flow-stage"><div className="wp-flow-pages">
         <div className="wp-skeleton-summary"/>
         <div className="wp-flow-right-page wp-skeleton-exploration"/>
       </div></div>
-      <div className="wp-skeleton-caption"><div className="wp-skeleton-identity"><i/><span><i/><i/></span></div></div>
+      <div className="wp-flow-caption wp-skeleton-caption"><i/><span><i/><i/><i/></span></div>
     </div>}
     {variant === "text" && <div aria-hidden="true"><i/><i/><i/><i/></div>}
   </div>;
@@ -264,7 +267,7 @@ export function PublicPageSkeleton({ pathname, search }: { pathname: string; sea
           <div className="wp-profile-copy"><h1><Line width="7em"/></h1><p className="wp-profile-handle"><Line width="6em"/></p></div>
         </header>
         <section className="wp-learning"><div><h2>Learning activity</h2><p><Line width="14em"/></p></div></section>
-        <div className="wp-segmented">{["History", "Saved", "Cluster activity"].map(item =>
+        <div className="wp-segmented">{["History", "Saved", ...clustersEnabled ? ["Cluster activity"] : []].map(item =>
           <button type="button" tabIndex={-1} key={item} aria-pressed={item === "History"}>{item}</button>)}</div>
         <section className="wp-profile-content"><FlowEntryPlaceholders count={2}/></section>
       </section>;

@@ -15,10 +15,12 @@ import { seoMeta, type Seo } from "../../public/seo";
 import { Composer, Empty, Filters, Heading } from "../../public/ui";
 import { ClusterPost, type Discussion } from "../../public/cluster-post";
 import type { Route } from "./+types/clusters";
+import { requireClusters } from "../../public/features";
 import { PublicErrorPage } from "../../public/error-page";
 import { indexableDiscussion } from "../../public/cluster-seo.server";
 
 export async function loader({ request, params, context }: Route.LoaderArgs) {
+  requireClusters();
   const session = await publicSession(request, context);
   const url = new URL(request.url);
   const filter = filters(url);

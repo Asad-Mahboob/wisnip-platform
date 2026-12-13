@@ -4,7 +4,7 @@ import { Skeleton } from "../../public/skeleton";
 import { emptyHints, type DiscoveryHints } from "../../public/flow-history.browser";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Link, useLocation, useNavigation } from "react-router";
-import { ChevronDown, ChevronUp, Compass } from "lucide-react";
+import { ChevronUp, Compass, SlidersHorizontal } from "lucide-react";
 import type { Route } from "./+types/flow";
 import { loadFlow, type FlowAbout } from "../../public/flow.server";
 import type { Publication } from "../../catalogue/published.server";
@@ -23,13 +23,6 @@ const Player = lazy(loadPlayer);
 // as soon as the Flow route module loads, in parallel with the route's data,
 // instead of after the feed has rendered.
 if (typeof window !== "undefined") void loadPlayer().catch(() => {});
-
-/** Summary frame ratios already learned in this document, so a revisited Flow keeps its shape. */
-const summaryFormats = new Map<string, number>();
-
-function frameRatio(width: number, height: number) {
-  return Math.round(Math.min(2.5, Math.max(0.4, width / height)) * 1e4) / 1e4;
-}
 
 function subjectFor(topic?: Publication) {
   return topic && "subject" in topic.metadata ? topic.metadata.subject : null;
@@ -142,16 +135,6 @@ function Feed({ loaderData }: Route.ComponentProps) {
 
   const anchorIndex = entries.findIndex(entry => entry.id === (active ?? lastFocused));
   const [settled, setSettled] = useState<string>();
-  const [ratios, setRatios] = useState<Record<string, number>>(() => {
-    if (initial.format) summaryFormats.set(initial.format.key, frameRatio(initial.format.width, initial.format.height));
-    return Object.fromEntries(summaryFormats);
-  });
-  const recordFormat = useCallback((key: string, width: number, height: number) => {
-    if (!(width > 0 && height > 0)) return;
-    const ratio = frameRatio(width, height);
-    summaryFormats.set(key, ratio);
-    setRatios(current => current[key] === ratio ? current : { ...current, [key]: ratio });
-  }, []);
   const markSettled = useCallback((id: string, ready: boolean) => {
     setSettled(previous => ready ? id : previous === id ? undefined : previous);
   }, []);
@@ -272,7 +255,7 @@ function Feed({ loaderData }: Route.ComponentProps) {
     if (filterAt) { setFilterAt(null); return; }
     const bounds = wrap.current?.getBoundingClientRect();
     const button = anchor.getBoundingClientRect();
-    if (bounds) setFilterAt({ anchor, x: button.left - bounds.left, y: button.bottom - bounds.top + 6 });
+    if (bounds) setFilterAt({ anchor, x: button.right - bounds.left, y: button.bottom - bounds.top + 6 });
   }
   // The selector is non-modal: it closes on Escape (returning focus), on a press outside it, and when the active Flow changes.
   useEffect(() => {
@@ -297,13 +280,12 @@ function Feed({ loaderData }: Route.ComponentProps) {
   useEffect(() => { setFilterAt(null); }, [active]);
 
   function filterButton(enabled = true) {
+    const label = filterLabel + (shownTopic ? ", " + shownTopic.metadata.title : "");
     return <button type="button" className="wp-flow-filter" aria-haspopup="dialog" aria-expanded={enabled && !!filterAt}
+      data-filtered={shownSubject || shownTopic ? "" : undefined} title={"Filter Flows · " + label}
       tabIndex={enabled ? undefined : -1} onClick={event => toggleFilter(event.currentTarget)}
-      aria-label={"Choose subject and topic. Showing " + filterLabel + (shownTopic ? ", " + shownTopic.metadata.title : "")}>
-      <SubjectAvatar subject={shownSubject} all={!shownSubject}/>
-      <span>{filterLabel}</span>
-      {shownTopic && <small>{shownTopic.metadata.title}</small>}
-      <ChevronDown size={14} strokeWidth={2} aria-hidden="true"/>
+      aria-label={"Choose subject and topic. Showing " + label}>
+      <SlidersHorizontal size={18} strokeWidth={1.75} aria-hidden="true"/>
     </button>;
   }
 
@@ -349,7 +331,11 @@ function Feed({ loaderData }: Route.ComponentProps) {
       {!first && failed && <button onClick={loadNext}>Retry loading Flows</button>}
       {first && !entries.length && (
         <div className="wp-flow-empty">
-          {filterButton()}
+          <div className="wp-flow-meta">
+            <span className="wp-flow-identity"><SubjectAvatar subject={shownSubject} all={!shownSubject}/>
+              <strong>{filterLabel}</strong>{shownTopic && <small>{shownTopic.metadata.title}</small>}</span>
+            {filterButton()}
+          </div>
           <Empty>No Flows are available for these filters.</Empty>
         </div>
       )}
@@ -369,14 +355,23 @@ function Feed({ loaderData }: Route.ComponentProps) {
             const isActive = active === entry.id;
             const mounted = index === anchorIndex;
             const explorationReady = settled === entry.id || !summary?.revisionId;
-            const format = summary?.revisionId ? ratios[entry.id + ":" + summary.revisionId] : undefined;
             const subjectLabel = subject?.metadata.title ?? "Uncategorized";
             return (
-              <article data-flow-row={entry.id} className="wp-flow-row" key={entry.id}
-                style={format ? { "--wp-flow-ar": format } as CSSProperties : undefined}>
+              <article data-flow-row={entry.id} className="wp-flow-row" key={entry.id}>
+                <header className="wp-flow-meta">
+                  {subject ? (
+                    <Link className="wp-flow-identity" to={filterUrl(subject.id)} tabIndex={isActive ? undefined : -1}>
+                      <SubjectAvatar subject={subject} />
+                      <strong>{subjectLabel}</strong>{topic && <small>{topic.metadata.title}</small>}
+                    </Link>
+                  ) : (
+                    <span className="wp-flow-identity"><SubjectAvatar subject={subject} />
+                      <strong>{subjectLabel}</strong>{topic && <small>{topic.metadata.title}</small>}</span>
+                  )}
+                  {filterButton(isActive)}
+                </header>
                 <div className="wp-flow-stage"><div className="wp-flow-pages">
                   <div className="wp-flow-frame" data-flow-player={entry.id}>
-                    {filterButton(isActive)}
                     {!summary?.revisionId && <p className="wp-player-status">Playback is unavailable.</p>}
                     {mounted && summary?.revisionId && (
                       <div className="wp-flow-player-slot" inert={!isActive}>
@@ -393,7 +388,6 @@ function Feed({ loaderData }: Route.ComponentProps) {
                           start={!leftOpening && entry === entries[0] ? first?.start ?? 0 : 0}
                           mode="flow"
                           onPreparedChange={ready => markSettled(entry.id, ready)}
-                          onFormat={(width, height) => recordFormat(entry.id + ":" + summary.revisionId, width, height)}
                           active={isActive && !changingFeed && !exploring && desktopExploring !== entry.id}
                         />
                       </Suspense>
@@ -417,25 +411,12 @@ function Feed({ loaderData }: Route.ComponentProps) {
                   </div>
                 </div></div>
                 <footer className="wp-flow-caption">
-                  <div className="wp-flow-byline">
-                    <SubjectAvatar subject={subject} />
-                    <div className="wp-flow-heading">
-                      <h2><Link className="wp-flow-title-link" to={"/flow/" + entry.slug}>{entry.metadata.title}</Link></h2>
-                      {subject ? (
-                        <Link className="wp-flow-identity" to={filterUrl(subject.id)}>
-                          <strong>{subjectLabel}</strong>{topic && <small>{topic.metadata.title}</small>}
-                        </Link>
-                      ) : (
-                        <span className="wp-flow-identity"><strong>{subjectLabel}</strong>{topic && <small>{topic.metadata.title}</small>}</span>
-                      )}
-                    </div>
-                  </div>
+                  <h2 className="wp-flow-title"><Link className="wp-flow-title-link" to={"/flow/" + entry.slug}>{entry.metadata.title}</Link></h2>
                   <div className="wp-flow-actions">
                     <Social
                       id={entry.id}
                       reactions={reactions}
                       url={"/flow/" + entry.slug}
-                      discussion={"/clusters?content=" + entry.id}
                     />
                     {associatedExploration && (
                       <button

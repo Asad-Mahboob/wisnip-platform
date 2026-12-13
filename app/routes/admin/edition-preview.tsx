@@ -1,3 +1,4 @@
+import { clustersEnabled } from "../../public/features";
 import { useState } from "react";
 import { data, Link } from "react-router";
 import { requireAdmin } from "../../lib/admin.server";
@@ -12,7 +13,8 @@ export async function loader({ request, context }: Route.LoaderArgs) {
   if (!edition) throw new Response(null, { status: 404, headers });
   return data({ id, title: edition.draft.title as string }, { headers });
 }
-const pages = [["/", "Home"], ["/flow", "Flow"], ["/journeys", "Journeys"], ["/clusters", "Clusters"], ["/library", "Library"], ["/sign-in", "Sign in"]];
+const pages = [["/", "Home"], ["/flow", "Flow"], ["/journeys", "Journeys"], ["/clusters", "Clusters"], ["/library", "Library"], ["/sign-in", "Sign in"]]
+  .filter(([path]) => clustersEnabled || path !== "/clusters");
 
 export default function EditionPreview({ loaderData }: Route.ComponentProps) {
   const [page, setPage] = useState("/");

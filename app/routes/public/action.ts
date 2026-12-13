@@ -7,6 +7,7 @@ import { data, redirect } from "react-router";
 import { z } from "zod";
 import { requireVisitor, uuid } from "../../public/data.server";
 import type { Route } from "./+types/action";
+import { clustersEnabled } from "../../public/features";
 
 const text = (max: number) => z.string().trim().max(max);
 const nullableId = z.preprocess((value) => value || null, uuid.nullable());
@@ -62,6 +63,8 @@ export async function action({ request }: Route.ActionArgs) {
     );
   }
   const value = (key: string) => form.get(key) ?? "";
+  if (!clustersEnabled && (value("intent") === "post" || value("intent") === "delete-post"))
+    return data({ error: "Discussions are not available." }, { status: 404, headers });
   const flag = (key: string) => value(key) === "on";
   try {
     switch (value("intent")) {

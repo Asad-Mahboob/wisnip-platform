@@ -1,3 +1,4 @@
+import { clustersEnabled } from "../../public/features";
 import { useEffect, useState } from "react";
 import { data, Link, useFetcher } from "react-router";
 import { Bookmark, History, MessagesSquare, Pencil, Settings, Upload } from "lucide-react";
@@ -108,8 +109,10 @@ function EditProfile({ profile, name, image, close, onSaved }: {
   </Modal>;
 }
 
-const tabs = [["history", "History", History], ["saved", "Saved", Bookmark], ["cluster", "Cluster activity", MessagesSquare]] as const;
-const savedTabs = [["flow", "Flows"], ["journey", "Journeys"], ["discussions", "Discussions"]] as const;
+const tabs = ([["history", "History", History], ["saved", "Saved", Bookmark], ["cluster", "Cluster activity", MessagesSquare]] as const)
+  .filter(([id]) => clustersEnabled || id !== "cluster");
+const savedTabs = ([["flow", "Flows"], ["journey", "Journeys"], ["discussions", "Discussions"]] as const)
+  .filter(([id]) => clustersEnabled || id !== "discussions");
 
 function ProfileTabs<T extends string>({ label, group, items, selected, select }: {
   label: string; group: string;

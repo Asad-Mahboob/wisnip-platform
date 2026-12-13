@@ -2,6 +2,7 @@ import { publicRequest } from "../../public/data.server";
 import { catalogueIndex } from "../../public/catalogue-index.server";
 import { siteOrigin } from "../../public/seo.server";
 import { informationPages } from "../../public/information";
+import { clustersEnabled } from "../../public/features";
 import { clusterSitemapPaths } from "../../public/cluster-seo.server";
 
 const escape = (value: string) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -18,7 +19,7 @@ export async function loader({ request }: { request: Request }) {
   if (!session) return new Response(null, { status: 503 });
   const origin = siteOrigin(request);
   const urls: { path: string; lastmod?: string | null }[] = [
-    { path: "/" }, { path: "/flow" }, { path: "/journeys" }, { path: "/library" }, { path: "/clusters" },
+    { path: "/" }, { path: "/flow" }, { path: "/journeys" }, { path: "/library" }, ...clustersEnabled ? [{ path: "/clusters" }] : [],
     ...informationPages.map(({ path }) => ({ path })),
   ];
   const { entries } = await catalogueIndex(session.supabase);
@@ -31,7 +32,7 @@ export async function loader({ request }: { request: Request }) {
     if ((entry.kind === "subject" || entry.kind === "topic") && !populated.has(entry.id)) continue;
     urls.push({ path: prefix[entry.kind] + entry.slug, lastmod: entry.publishedAt });
   }
-  try {
+  if (clustersEnabled) try {
     const discussions = await clusterSitemapPaths(session.supabase, 50_000 - urls.length);
     urls.push(...discussions.map(path => ({ path })));
   } catch (error) {

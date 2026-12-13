@@ -1,8 +1,10 @@
 import { publicSession, uuid } from "../../public/data.server";
 import { clusterImages } from "../../public/cluster-media";
 import type { Route } from "./+types/cluster-image";
+import { requireClusters } from "../../public/features";
 
 export async function loader({ request, params }: Route.LoaderArgs) {
+  requireClusters();
   const session = await publicSession(request);
   if (!session || !uuid.safeParse(params.id).success) throw new Response(null, { status: 404 });
   const { supabase, headers } = session;

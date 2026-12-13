@@ -108,6 +108,9 @@ The layout probe (`flow-published.mjs after --verify-layout`) passes at 320, 360
 
 ## Refinements: subject selector, subtitles, buffering
 
+> The overlay selector button and the pinned-Flow ratio below were superseded by the
+> next section (subject row above the visual; fixed panel shapes).
+
 - **Subject selector.**
   - The fixed subject strip is gone, so its height now goes to the stage.
   - Each Flow's visual carries one translucent button at the top left, showing the selected subject's artistic avatar and name, and the topic when one is set. It is a flat fill rather than a backdrop blur, so the composited visual under it is not re-filtered every frame.
@@ -138,3 +141,25 @@ Screenshots in [`reels/`](reels/):
 - `selector-*`: the selector button, and the panel open
 - `subtitles-*`: the fixture at 390 and 1366
 - `buffering-393.png`: the buffering indicator
+
+## Final layout: subject row, fixed panels, Clusters off
+
+- **Row structure.** Each Flow is, top to bottom:
+  - a compact subject row: the Flow's artistic subject avatar, subject and topic (linking to that subject's filter), with an icon-only filter button at the right end that opens the same subject and topic selector, aligned to the button's right edge. An accent dot on the button marks an active filter;
+  - the visual;
+  - the caption: the title at 1.19 rem/700 (1.125 rem on phones), then the like, save and share actions, Explore on phones, Transcript when present, and the chevron.
+- **Fixed shapes.** Desktop is always two equal, flush 4:5 panels, whatever the production's authored dimensions; the production contain-fits inside the Summary panel on the stage colour. On phones the frame fills the space between the subject row and the caption and the production contain-fits inside it, so nothing is cropped or stretched. The frame depends only on the viewport, so the ratio tracking (`--wp-flow-ar`, the loader's `format`, `onFormat` in the route) is removed.
+- **Identical space in every state.** Row parts are sized from fixed tokens (`--wp-flow-gap`, `--wp-flow-meta`, `--wp-flow-caption`, `--wp-flow-chevron`), and the list skeleton renders the same subject row, stage and caption. Measured at 393×852, 1366×840 and 320×568, the subject row, stage, frame and caption rectangles are identical to the pixel while the player is loading, while a filtered feed is loading, and once rendered. Buffering only overlays the frame.
+- **Gap.** A 0.5 rem gap separates the header from the Flow (padding on the Flow section, outside the scroller); the player has no padding.
+- **Chevron.** It now follows the caption inside the row instead of being positioned at the row's bottom edge, so it is always wholly in view.
+- **Navigation.** The search button is gone from the mobile header and desktop navbar (Library keeps its own search). The mobile bar's four items share its width equally.
+- **Clusters disabled.** `app/public/features.ts` holds `clustersEnabled = false`. While it is false:
+  - Clusters is absent from the desktop and mobile navigation, the About page's experiences, the sitemap, the profile tabs (Cluster activity, saved Discussions) and the admin Edition preview;
+  - the discussion action is gone from Flow and Journey social actions, as is the Journey episode discussion section;
+  - `/clusters`, `/clusters/:id`, its `.data` requests and `/cluster-image/:id` answer 404, and the `post` and `delete-post` actions are refused;
+  - notifications that point at a Cluster thread show as no longer available instead of linking to a 404.
+  The routes, components, actions and data are unchanged, so setting the flag to true restores the feature.
+
+Interleaved mobile Lighthouse against `35e437b`, 6 runs each (medians; this machine was noisy, with per-run TBT ranging 224–1449 ms, so read this as "no regression" rather than a gain): score 79.5 → 88, TBT 1008 → 464 ms, main-thread work 4.39 → 3.72 s, LCP 1.37 s in both, CLS 0 in both.
+
+Screenshots in [`reels/`](reels/): `row-393-*`, `row-1366-*` (both themes), `row-*-filter.png` (selector open), `skeleton-393-dark.png` (filtered feed loading) and `skeleton-1366-light.png` (player loading).

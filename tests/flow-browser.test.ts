@@ -297,16 +297,18 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
           const frame = summaries.first();
           const nav = desktop ? page.locator(".wp-nav-inner") : page.getByRole("navigation", { name: "Mobile primary" });
           expect(await nav.evaluate(el => parseFloat(getComputedStyle(el).borderTopLeftRadius))).toBeGreaterThan(30);
-          // The Summary frame takes the production's own shape (this fixture is 16:9, not the 4:5 default)
-          // and the sandbox fills it exactly: nothing is cropped, stretched or letterboxed inside the frame.
+          // Desktop panels are 4:5 whatever the production's dimensions; on a phone the frame fills the space
+          // between the subject row and the caption. This 16:9 fixture contain-fits inside the frame either
+          // way: it spans the frame's width at its own shape, centred, never cropped or stretched.
+          const summaryBox = (await frame.boundingBox())!;
+          if (desktop) expect(summaryBox.width / summaryBox.height).toBeCloseTo(0.8, 2);
           await expect.poll(async () => {
-            const box = (await frame.boundingBox())!;
+            const box = (await frame.locator("iframe").boundingBox())!;
             return box.width / box.height;
           }).toBeCloseTo(16 / 9, 2);
-          const summaryBox = (await frame.boundingBox())!;
           const sandboxBox = (await frame.locator("iframe").boundingBox())!;
           expect(sandboxBox.width).toBeCloseTo(summaryBox.width, 0);
-          expect(sandboxBox.height).toBeCloseTo(summaryBox.height, 0);
+          expect(sandboxBox.y + sandboxBox.height / 2).toBeCloseTo(summaryBox.y + summaryBox.height / 2, 0);
           // One Flow fills the scroll root edge to edge, and the Summary (with Exploration beside it on
           // desktop) reaches the edge of its stage in at least one dimension.
           const listBox = (await page.locator(".wp-flow-list").boundingBox())!;
@@ -578,12 +580,20 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
         expect(cueStyle.fontWeight).toBe("700");
         expect(parseFloat(cueStyle.fontSize)).toBeGreaterThanOrEqual(16);
 
-        // The subject selector replaces the fixed strip: one overlay on the visual, a compact non-modal panel.
+        // A compact subject row sits directly above the visual, with an icon-only filter at its right end
+        // opening a compact non-modal selector; the title sits below the visual.
         expect(await captionsPage.locator(".wp-flow-discovery").count()).toBe(0);
-        const filter = frame.getByRole("button", { name: /^Choose subject and topic/ });
+        const row = captionsPage.locator(".wp-flow-row").first();
+        const meta = (await row.locator(".wp-flow-meta").boundingBox())!;
+        expect(meta.y + meta.height).toBeCloseTo(frameBox.y, 0);
+        expect(await row.locator(".wp-flow-meta .wp-flow-identity").textContent()).toContain("Science");
+        const filter = row.getByRole("button", { name: /^Choose subject and topic/ });
         const filterBox = (await filter.boundingBox())!;
-        expect(filterBox.y).toBeGreaterThanOrEqual(frameBox.y);
-        expect(filterBox.y + filterBox.height).toBeLessThan(frameBox.y + frameBox.height / 3);
+        expect(filterBox.x + filterBox.width).toBeGreaterThan(meta.x + meta.width - 16);
+        expect((await filter.textContent())?.trim()).toBe("");
+        const title = (await row.locator(".wp-flow-caption h2").boundingBox())!;
+        expect(title.y).toBeGreaterThanOrEqual(frameBox.y + frameBox.height);
+        expect(await row.getByRole("link", { name: "Discuss" }).count()).toBe(0);
         await filter.click();
         const selector = captionsPage.getByRole("dialog", { name: "Choose subject and topic" });
         await selector.getByRole("link", { name: "Science" }).waitFor();
@@ -594,7 +604,7 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
         await filter.click();
         await selector.getByRole("navigation", { name: "Filter by topic" }).getByRole("link", { name: "Motion" }).click();
         await captionsPage.waitForURL(/[?&]topic=/);
-        await expect.poll(() => captionsPage.locator(".wp-flow-row .wp-flow-filter").first().textContent())
+        await expect.poll(() => captionsPage.locator(".wp-flow-row .wp-flow-filter").first().getAttribute("aria-label"))
           .toContain("Motion");
       } finally {
         await captionsPage.close();

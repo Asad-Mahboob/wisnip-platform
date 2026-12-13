@@ -1,3 +1,4 @@
+import { clustersEnabled } from "./features";
 import { z } from "zod";
 import type { PublicDb } from "./data.server";
 import type { NotificationItem, NotificationPage } from "./notifications";
@@ -20,6 +21,7 @@ const row = z.object({
 
 /** Only site-relative destinations leave the server; anything else is treated as unavailable. */
 function safeHref(href: string | null) {
+  if (!clustersEnabled && href && /^\/clusters(?:[/?#]|$)/.test(href)) return null;
   return href && /^\/(?![/\\])/.test(href) ? href : null;
 }
 

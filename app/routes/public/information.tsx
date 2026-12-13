@@ -1,3 +1,4 @@
+import { clustersEnabled } from "../../public/features";
 import { Link } from "react-router";
 import { contactEmail, informationPages, InstagramLink } from "../../public/information";
 import { PublicErrorPage } from "../../public/error-page";
@@ -15,12 +16,12 @@ export function loader({ request }: Route.LoaderArgs) {
 export const meta: Route.MetaFunction = ({ data }) => seoMeta(data?.seo);
 export const ErrorBoundary = PublicErrorPage;
 
-const experiences = [
+const experiences = ([
   ["/flow", "Flow", "Explore a concept at your own pace through visual explanations and interactive examples."],
   ["/journeys", "Journeys", "Follow an idea across episodes or films that connect concepts through a story."],
   ["/clusters", "Clusters", "Ask questions and share observations with other learners around a topic, Flow or Journey."],
   ["/library", "Library", "Look up a term or concept and follow related entries when a new question comes up."],
-] as const;
+] as const).filter(([url]) => clustersEnabled || url !== "/clusters");
 
 const enquiries = [
   ["General enquiries", "Questions about Wisnip or where to start."],

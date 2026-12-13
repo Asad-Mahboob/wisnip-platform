@@ -45,7 +45,7 @@ try {
   // ---- Discover real routes from rendered links ----------------------------------------------
   const discovery = await browser.newPage();
   const links = new Set();
-  for (const path of ["/", "/journeys", "/library", "/clusters"]) {
+  for (const path of ["/", "/journeys", "/library"]) {
     await discovery.goto(origin + path, { waitUntil: "domcontentloaded" });
     await discovery.waitForLoadState("networkidle", { timeout: 15000 }).catch(() => {});
     for (const href of await discovery.$$eval("a[href^='/']", items => items.map(item => item.getAttribute("href"))))
@@ -55,7 +55,9 @@ try {
   const first = pattern => [...links].find(href => pattern.test(href));
   const routes = {
     home: "/", flow: "/flow", flowEntry: first(/^\/flow\/[a-z0-9-]+$/), journeys: "/journeys",
-    journey: first(/^\/journeys\/[a-z0-9-]+$/), clusters: "/clusters", thread: first(/^\/clusters\/[0-9a-f-]{36}$/),
+    journey: first(/^\/journeys\/[a-z0-9-]+$/),
+    // Clusters is audited only while the public navigation links to it.
+    clusters: links.has("/clusters") ? "/clusters" : undefined, thread: first(/^\/clusters\/[0-9a-f-]{36}$/),
     library: "/library", libraryEntry: first(/^\/library\/[a-z0-9-]+$/), search: "/library?search=1",
     subject: first(/^\/subjects\/[a-z0-9-]+$/), topic: first(/^\/topics\/[a-z0-9-]+$/),
     about: "/about", contact: "/contact", privacy: "/privacy", terms: "/terms", signIn: "/sign-in",
