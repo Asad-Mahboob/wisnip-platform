@@ -285,7 +285,12 @@ function Feed({ loaderData }: Route.ComponentProps) {
   // The selector is non-modal: it closes on Escape (returning focus), on a press outside it, and when the active Flow changes.
   useEffect(() => {
     if (!filterAt) return;
-    filterPanel.current?.querySelector<HTMLElement>('[aria-current="true"]')?.focus({ preventScroll: true });
+    const selected = filterPanel.current?.querySelector<HTMLElement>('[aria-current="true"]');
+    selected?.focus({ preventScroll: true });
+    // Bring the selected subject into its row without scrolling anything else (the feed must not move).
+    const row = selected?.parentElement;
+    if (selected && row?.classList.contains("wp-flow-filter-subjects") && row.scrollWidth > row.clientWidth)
+      row.scrollLeft = selected.offsetLeft - (row.clientWidth - selected.offsetWidth) / 2;
     function press(event: PointerEvent) {
       const target = event.target as Node;
       if (!filterPanel.current?.contains(target) && !filterAt?.anchor.contains(target)) setFilterAt(null);
@@ -319,6 +324,8 @@ function Feed({ loaderData }: Route.ComponentProps) {
       <h1 className="sr-only">{(pinned && entries.find(entry => entry.id === pinned)?.metadata.title) || "Flow"}</h1>
       {filterAt && <div ref={filterPanel} className="wp-flow-filter-panel" role="dialog" aria-label="Choose subject and topic"
         style={{ "--wp-filter-x": filterAt.x + "px", "--wp-filter-y": filterAt.y + "px" } as CSSProperties}>
+        <div className="wp-flow-filter-section">
+        <p className="wp-flow-filter-label" aria-hidden="true">Subject</p>
         <nav className="wp-flow-filter-subjects" aria-label="Filter by subject">
           <Link to={filterUrl()} className="wp-subject-option" preventScrollReset
             aria-current={pendingSubject == null ? "true" : undefined} onClick={() => setFilterAt(null)}>
@@ -333,21 +340,25 @@ function Feed({ loaderData }: Route.ComponentProps) {
             </Link>
           ))}
         </nav>
+        </div>
         {availableTopics.length > 0 && (
+          <div className="wp-flow-filter-section">
+          <p className="wp-flow-filter-label" aria-hidden="true">{shownSubject ? shownSubject.metadata.title + " topics" : "Topics"}</p>
           <nav className="wp-flow-filter-topics" aria-label="Filter by topic">
             <Link to={filterUrl(selectedSubject)} preventScrollReset aria-current={!filter.topic ? "true" : undefined}
               onClick={() => setFilterAt(null)}>
               <SubjectAvatar all />
-              All topics
+              <span>All topics</span>
             </Link>
             {availableTopics.map(topic => (
               <Link key={topic.id} to={filterUrl(selectedSubject, topic.id)} preventScrollReset
                 aria-current={filter.topic === topic.id ? "true" : undefined} onClick={() => setFilterAt(null)}>
                 <SubjectAvatar subject={topic} />
-                {topic.metadata.title}
+                <span>{topic.metadata.title}</span>
               </Link>
             ))}
           </nav>
+          </div>
         )}
       </div>}
       {changingFeed && <div className="wp-flow-list"><Skeleton variant="flow-card" label="Loading filtered Flows"/></div>}

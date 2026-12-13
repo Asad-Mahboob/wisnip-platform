@@ -157,7 +157,8 @@ const phoneZones: readonly OverlayZone[] = [
   // Only while paused: the audio control above a 64 px play button centred on the surface.
   { label: "Paused", left: "calc(50% - 32px)", top: "calc(50% - 90px)", width: 64, height: 122 },
 ];
-const desktopSafeArea: SafeArea = { top: 60, right: 0, bottom: 62, left: 0 };
+/** Desktop panels from 1024 px wide, where the actions pill shares the Summary's caption row (62 px below that). */
+const desktopSafeArea: SafeArea = { top: 60, right: 0, bottom: 72, left: 0 };
 const desktopZones: readonly OverlayZone[] = [
   { label: "Subtitles", left: 16, right: 16, bottom: 76, height: 64 },
 ];
@@ -188,7 +189,7 @@ export const flowAuthoringRules =
   "Fill the whole stage with the background (size it by max(width, height)); frame the subject with a camera that " +
   "fits its region inside the safe area (inset by safeArea.top/right/bottom/left, in stage units), never by stretching. " +
   "Keep titles, labels and diagrams inside the safe area, which is measured live: the platform overlays subject and " +
-  "filter at the top and the title, Explore, navigation and seekbar at the bottom. On phones a column of action buttons " +
+  "filter at the top and the title, Explore, navigation and seekbar at the bottom (on desktop the title, actions and audio). On phones a column of action buttons " +
   "also stands at the right edge just above the bottom inset (about 70 CSS px wide and 230 CSS px tall, i.e. " +
   "70 / displayScale stage units), and subtitles occupy about 64 CSS px directly above the bottom inset: keep essential " +
   "marks out of both. While paused, phones draw an audio control and a 64 CSS px play button at the centre. " +

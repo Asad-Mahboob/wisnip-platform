@@ -483,6 +483,13 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
           expect(new Set(await titles.allTextContents()).size).toBe(36);
           expect(offsets).toEqual([0, 12, 24]);
           expect(await page.locator(".wp-flow-player-slot").count()).toBeLessThanOrEqual(1);
+          // From 1024 px the actions share the Summary's caption row, leaving the Exploration unobscured.
+          if (desktop) {
+            const firstRow = page.locator(".wp-flow-row").first();
+            const pill = (await firstRow.locator(".wp-flow-actions").boundingBox())!;
+            const summary = (await firstRow.locator(".wp-flow-frame").boundingBox())!;
+            expect(pill.x + pill.width).toBeLessThanOrEqual(summary.x + summary.width);
+          }
           // Only the active Flow's selector button is in the tab order.
           await page.locator(".wp-flow-filter:not([tabindex])").click();
           await page.getByRole("dialog", { name: "Choose subject and topic" })
@@ -669,6 +676,11 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
         const selector = captionsPage.getByRole("dialog", { name: "Choose subject and topic" });
         await selector.getByRole("link", { name: "Science" }).waitFor();
         expect(await selector.getByRole("navigation", { name: "Filter by subject" }).getByRole("link").count()).toBe(2);
+        // Subjects sit in one row (scrolling sideways when needed); opening the panel moves nothing beneath it.
+        const subjectRows = new Set(await selector.getByRole("navigation", { name: "Filter by subject" }).getByRole("link")
+          .evaluateAll(links => links.map(link => Math.round(link.getBoundingClientRect().top))));
+        expect(subjectRows.size).toBe(1);
+        expect(await row.boundingBox()).toEqual(await row.boundingBox());
         await captionsPage.keyboard.press("Escape");
         await expect.poll(() => selector.count()).toBe(0);
         expect(await filter.evaluate(el => el === document.activeElement)).toBe(true);

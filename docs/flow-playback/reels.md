@@ -527,3 +527,48 @@ Screenshots in [`immersive/`](immersive/):
 - `safe-area-inset-393.png`: an emulated home-indicator inset;
 - `bright-contrast-393.png`: paused discs at ≥ 4.2:1 over pure white;
 - refreshed phone, desktop and skeleton captures.
+
+## Filter and desktop refinement
+
+**Filter (phone and desktop).**
+
+- One opaque floating surface in the Flow overlay tone, the same in both
+  themes. There is no blur, and the panel is opaque because even 2%
+  translucency ghosted the action discs beneath it.
+- The avatar and chip colour variables are pinned to the overlay palette, so
+  avatars no longer turn cream in light theme.
+- Small "Subject" and "<Subject> topics" labels head the two sections; they are
+  hidden from assistive technology because the `nav` labels already name them.
+- **Subjects:** All, Physics, Mathematics, Chemistry and Biology sit in one row,
+  which scrolls sideways (touch, trackpad, wheel, keyboard) when it does not
+  fit.
+  - All five fit at 393 px; at 320 px the row scrolls.
+  - The selected subject is scrolled into view inside its row only, never
+    moving the feed.
+  - Selected state: an accent ring around the avatar and the name in full
+    white.
+- **Topics:** 36 px chips, with the selected chip filled in the navigation
+  pill's accent.
+- **Height:** follows the contents and scrolls inside the panel. On phones it
+  spans the frame between the subject row and the caption.
+- **Desktop:** the popover is 480 px wide, with 52 px avatars, anchored to the
+  filter control.
+- **Unchanged:** filtering, URL synchronisation, Escape returning focus to the
+  filter, and outside-press closing. Opening the panel shifts nothing and does
+  not touch playback.
+
+**Desktop.**
+
+- From 1024 px, the actions pill joins the Summary's caption row (title,
+  actions, audio on one centre line). It sits inside the Summary's reserved
+  bottom inset, so only the filter control floats over the interactive
+  Exploration. The transcript also opens over the Summary.
+- Between 760 and 1023 px the Summary is too narrow, so the pill stays at the
+  Exploration's bottom right.
+- The desktop bottom safe area is now 72 px at ≥ 1024 px (62 px below that).
+  The spec, Studio presets, AI rules and skill (1.4.0) carry it.
+- A neutral 1 px hairline separates the two equal panels.
+- The Exploration's scrollbar thumb is drawn in the surface's text colour, so
+  it reads on light and dark Explorations.
+
+Screenshots: `immersive/filter-*.png`, `immersive/desktop-1024-dark.png`.

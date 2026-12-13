@@ -16,9 +16,9 @@ version. Every number here was measured in the running Flow with
 | **Atmosphere** | Backgrounds bleed to the full stage, which runs to ≈ 850 × 1720 on phones and 1610 × 906 at 16:9. |
 | **Supported aspect** | 0.45–1.8. Flow surfaces measure 0.48–0.63 on phones and exactly 0.80 on tablets and desktops. Outside the range the stage stops reshaping and letterboxes. |
 | **Safe area, phone** | top **56** · bottom **152** CSS px (about 121 / 330 units at 393 px), the same at every phone size, plus the device's own bottom inset where it has one |
-| **Safe area, desktop** | top **60** · bottom **62** CSS px (about 107 / 111 units at 1366 × 840) |
+| **Safe area, desktop** | top **60** · bottom **72** CSS px from 1024 px wide (about 107 / 129 units at 1366 × 840), where the actions pill shares the Summary's caption row; **62** on narrower two-panel screens (760–1023 px), where it floats on the Exploration |
 | **Partial zones, phone** | Actions column: 44 px wide, 14 px from the right, 218 px tall, 8 px above the bottom inset. Subtitles: up to 64 px, 8 px above the bottom inset, 70 px clear of the right edge. While paused only: the audio control above a 64 px play button at the centre (64 × 122 px). |
-| **Partial zones, desktop** | Subtitles: up to 64 px, 76 px above the panel's bottom. The actions sit over the Exploration, not the Summary. |
+| **Partial zones, desktop** | Subtitles: up to 64 px, 76 px above the panel's bottom. From 1024 px the actions are in the Summary's bottom inset, so nothing but the filter control floats over the Exploration. |
 | **Minimum text** | 12 CSS px, which is `12 / viewport.displayScale` stage units (about 26 units on a phone, 21 on a laptop) |
 | **Render buffer** | `stage × displayScale × min(DPR, 2) × quality.renderScale`. Clamp each stage unit to 0.5–1.5 device px and cap the total at 2.8 MP (1500 × 1875 at 4:5). |
 
@@ -38,15 +38,16 @@ minus the full-width overlays (the safe area). Stage units assume the 1080 ×
 | 412×915 phone | 412×852 | 0.48 | 412×644 | 840×1738 | 0.490 | 114 / 310 | 840×1314 | 24 | 824×1704 (1.40 MP) |
 | 430×932 phone | 430×869 | 0.49 | 430×661 | 850×1718 | 0.506 | 111 / 301 | 850×1306 | 24 | 860×1738 (1.49 MP) |
 | 768×1024 tablet | 384×480 | 0.80 | 384×358 | 1080×1350 | 0.356 | 169 / 174 | 1080×1007 | 34 | 768×960 (0.74 MP) |
-| 1280×720 laptop | 507×634 | 0.80 | 507×512 | 1080×1350 | 0.469 | 128 / 132 | 1080×1091 | 26 | 1014×1268 (1.29 MP) |
-| 1366×768 laptop | 546×682 | 0.80 | 546×560 | 1080×1350 | 0.505 | 119 / 123 | 1080×1109 | 24 | 1091×1364 (1.49 MP) |
-| 1366×840 laptop | 603×754 | 0.80 | 603×632 | 1080×1350 | 0.558 | 107 / 111 | 1080×1132 | 21 | 1206×1508 (1.82 MP) |
-| 1440×900 desktop | 651×814 | 0.80 | 651×692 | 1080×1350 | 0.603 | 100 / 103 | 1080×1148 | 20 | 1302×1628 (2.12 MP) |
-| 1920×1080 desktop | 795×994 | 0.80 | 795×872 | 1080×1350 | 0.736 | 82 / 84 | 1080×1185 | 16 | 1500×1875 (2.81 MP, capped) |
-| 2560×1440 desktop | 1083×1354 | 0.80 | 1083×1232 | 1080×1350 | 1.003 | 60 / 62 | 1080×1229 | 12 | 1500×1875 (2.81 MP, capped) |
+| 1024×768 laptop | 512×640 | 0.80 | 512×508 | 1080×1350 | 0.474 | 127 / 152 | 1080×1071 | 25 | 1024×1280 (1.31 MP) |
+| 1280×720 laptop | 507×634 | 0.80 | 507×502 | 1080×1350 | 0.469 | 128 / 153 | 1080×1069 | 26 | 1014×1268 (1.29 MP) |
+| 1366×768 laptop | 546×682 | 0.80 | 546×550 | 1080×1350 | 0.505 | 119 / 143 | 1080×1088 | 24 | 1091×1364 (1.49 MP) |
+| 1366×840 laptop | 603×754 | 0.80 | 603×622 | 1080×1350 | 0.558 | 107 / 129 | 1080×1114 | 21 | 1206×1508 (1.82 MP) |
+| 1440×900 desktop | 651×814 | 0.80 | 651×682 | 1080×1350 | 0.603 | 100 / 119 | 1080×1131 | 20 | 1302×1628 (2.12 MP) |
+| 1920×1080 desktop | 795×994 | 0.80 | 795×862 | 1080×1350 | 0.736 | 82 / 98 | 1080×1170 | 16 | 1500×1875 (2.81 MP, capped) |
+| 2560×1440 desktop | 1083×1354 | 0.80 | 1083×1222 | 1080×1350 | 1.003 | 60 / 72 | 1080×1218 | 12 | 1500×1875 (2.81 MP, capped) |
 
 In stage units, the clear region is between 893 tall (the smallest phone) and
-1229 tall (the largest desktop), and 840–1080 wide. That near-constancy is the
+1218 tall (the largest desktop), and 840–1080 wide. That near-constancy is the
 reason for the area-preserving stage: one composition, one type scale.
 
 **Why the safe area is primary, and why the fallback core is offset.** Phone
@@ -83,11 +84,12 @@ They are identical in CSS px at every phone size.
 
 | Layer | Where |
 |---|---|
-| Metadata | top 60 px (subject at the left of the Summary; filter at the far right of the Exploration) |
-| Title, audio | bottom 62 px of the Summary |
+| Metadata | top 60 px (subject at the left of the Summary; filter at the far right of the Exploration, the only control over it from 1024 px) |
+| Caption row, ≥ 1024 px | bottom 72 px of the Summary: title on the left, then the actions pill (like, save, share, transcript), then the audio control, on one centre line 48–50 px above the bottom |
+| Caption row, 760–1023 px | bottom 62 px of the Summary (title, audio); the actions pill floats at the Exploration's bottom right |
 | Seekbar | 20 px at the Summary's bottom edge |
 | Subtitles | 76–140 px from the bottom |
-| Actions | a pill at the bottom right of the Exploration panel, not over the Summary |
+| Transcript | opens above the actions, over the Summary from 1024 px |
 
 ## Do existing productions already respond to real dimensions?
 
