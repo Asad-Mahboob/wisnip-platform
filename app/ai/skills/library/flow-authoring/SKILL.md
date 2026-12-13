@@ -3,7 +3,7 @@ name: flow-authoring
 description: "Authoring a complete Wisnip Flow end to end: research and verification, objectives, creative development, a cinematic Summary, a complementary Exploration that deepens rather than repeats, the essential Library entries (reused before created), Library links in subtitles and scenes, metadata, catalogue relationships and verification, ending in an unpublished draft for human review. Use for any request to create a Flow, a complete Flow, or a Summary/Exploration pair."
 compatibility: Wisnip catalogue (flow drafts with summary/exploration production links) and Unified Studio
 metadata:
-  version: "1.2.0"
+  version: "1.3.0"
   stages: "requirements,objectives,creative,flow,library,finalize"
   triggers: "flow,complete flow,summary,exploration,lesson,unit,topic,subject,library links,catalogue"
   depends: "wisnip-product-knowledge,library-authoring"
@@ -25,8 +25,9 @@ A Flow Summary is authored once and adapts; never make separate phone and deskto
 - **Read `props.viewport`:** `width, height, aspect, orientation, safeArea {top, right, bottom, left}` (stage units), `displayScale` (CSS px per stage unit, ≈ 0.46 on phones, 0.56 on desktop).
 - **Full bleed:** backgrounds, skies, fields, grain and vignettes cover the whole stage (size them by `max(width, height)`).
 - **Camera, not stretch:** define the subject region on the reference canvas and fit it inside the safe area with a uniform scale; anchor edge elements (a sun, a horizon, a margin label) to stage edges.
-- **Safe area:** `viewport.safeArea` (measured live) covers the full-width overlays: subject and filter at the top (56 CSS px on phones, 60 on desktop ≈ 107–121 stage units) and, at the bottom, the caption row (title, audio, Explore), seekbar and navigation pill (150 CSS px on phones ≈ 325 units; 62 on desktop ≈ 111 units). Titles, labels, scale bars and diagrams go inside it.
-- **Partial overlays (phones):** like, save, share and transcript stand in a 44 px column 14 px from the right edge, rising ≈ 230 CSS px above the bottom inset; subtitles take ≈ 64 CSS px directly above the bottom inset, left of that column. Divide CSS px by `displayScale` for stage units. Keep essential marks (labels, readouts, the focal point) out of both; atmosphere may pass beneath.
+- **Safe area:** `viewport.safeArea` (measured live) covers the full-width overlays: subject and filter at the top (56 CSS px on phones, 60 on desktop ≈ 107–121 stage units) and, at the bottom, the caption row (title, Explore), navigation pill and seekbar (152 CSS px on phones ≈ 330 units; 62 on desktop ≈ 111 units). Titles, labels, scale bars and diagrams go inside it; anchor them to the safe area, never to fixed positions.
+- **Fallback core:** code that cannot read the safe area keeps essentials inside 840 × 800 units centred 100 units above the stage centre, the only fixed box clear on every screen (phones are clear for 893–1314 units of height, and their clear region sits above centre).
+- **Partial overlays (phones):** like, save, share and transcript stand in a 44 px column 14 px from the right edge, rising ≈ 230 CSS px above the bottom inset; subtitles take ≈ 64 CSS px directly above the bottom inset, left of that column. While paused, an audio control and a 64 px play button sit at the centre: avoid small text exactly there. Divide CSS px by `displayScale` for stage units. Keep essential marks (labels, readouts, the focal point) out of both; atmosphere may pass beneath.
 - **Text:** size from the camera scale with a floor of 12 CSS px (`12 / displayScale`). One reading size works on both phone and desktop because the reference canvas maps to ≈ 0.46–0.56 CSS px per unit on both.
 - **Composition:** recompose by orientation where it helps: stack side-by-side diagrams on tall stages, spread them on wide ones; extend waves, starfields and timelines to the stage width instead of leaving bands.
 - **Resolution:** size the canvas buffer to `stage × displayScale × devicePixelRatio (≤ 2) × quality.renderScale`, capped near 2.8 MP; it re-renders on resize.

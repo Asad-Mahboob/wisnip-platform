@@ -1856,7 +1856,9 @@
 }
 @media (max-width: 759px) {
   .wp-platform {
-    --wp-mobile-nav-offset: calc(env(safe-area-inset-bottom) + 0.625rem);
+    /* Clears the Flow seekbar's 28 px touch target beneath the pill; kept on
+       every page so the pill never moves between destinations. */
+    --wp-mobile-nav-offset: calc(env(safe-area-inset-bottom) + 1.875rem);
     padding-bottom: calc(var(--wp-mobile-nav-offset) + 3.875rem);
   }
   .wp-platform .wp-bottom {
@@ -4930,11 +4932,12 @@ html:has(.wp-flow-list) {
 }
 
 /* Phones: the Summary fills the row and the floating navigation sits on it.
-   Bottom up: navigation pill, seekbar, then one caption row (title left,
+   Bottom up: the seekbar along the bottom edge (above the system gesture
+   inset), the navigation pill, then one caption row (title left, a compact
    Explore right). Like, save, share and transcript stand in a column at the
-   right edge above Explore, with the audio control at its top. Every position
-   derives from fixed tokens, so nothing moves with title length or between
-   Flows. */
+   right edge above Explore. The audio control appears above a central play
+   button while paused. Every position derives from fixed tokens, so nothing
+   moves with title length or between Flows. */
 @media (max-width: 759px) {
   .wp-platform:has(.wp-flow-list) {
     padding-bottom: 0;
@@ -4942,13 +4945,16 @@ html:has(.wp-flow-list) {
   .wp-wrap.wp-flow {
     --wp-flow-edge: 0.875rem;
     --wp-flow-meta: 3.5rem;
-    --wp-flow-base: calc(var(--wp-mobile-nav-offset) + var(--wp-nav-height) + 0.5rem);
+    --wp-flow-base: calc(var(--wp-mobile-nav-offset) + var(--wp-nav-height) + 0.625rem);
+    /* The seekbar's touch target; it draws a 3 px line along its bottom. */
+    --wp-flow-seek: 1.75rem;
     /* The caption row reserves two title lines. */
     --wp-flow-row: 3.5rem;
     --wp-flow-action: 2.75rem;
     --wp-flow-action-gap: 0.875rem;
-    --wp-flow-explore: 6.5rem;
-    --wp-flow-column: calc(var(--wp-flow-base) + var(--wp-flow-seek) + var(--wp-flow-row) + 0.75rem);
+    --wp-flow-explore: 5.75rem;
+    --wp-flow-explore-height: 2.25rem;
+    --wp-flow-column: calc(var(--wp-flow-base) + var(--wp-flow-row) + 0.75rem);
   }
   .wp-wrap.wp-flow .wp-flow-row,
   .wp-wrap.wp-flow .wp-skeleton-flow-card {
@@ -4963,17 +4969,14 @@ html:has(.wp-flow-list) {
     grid-template-columns: minmax(0, 1fr);
   }
   .wp-wrap.wp-flow .wp-flow-pages > .wp-flow-caption {
-    bottom: calc(var(--wp-flow-base) + var(--wp-flow-seek));
+    bottom: var(--wp-flow-base);
     display: grid;
-    /* Title | audio control (drawn by the player) | Explore. */
-    grid-template-columns: minmax(0, 1fr) var(--wp-flow-action) auto;
-    column-gap: 0.5rem;
+    /* Title | Explore: the title takes every pixel Explore does not. */
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 0.75rem;
     align-items: end;
     min-height: calc(var(--wp-flow-row) + 0.25rem);
     padding: 0 var(--wp-flow-edge) 0.25rem;
-  }
-  .wp-wrap.wp-flow .wp-flow-row:not([data-explore]) .wp-flow-pages > .wp-flow-caption {
-    grid-template-columns: minmax(0, 1fr) var(--wp-flow-action);
   }
   /* Up to two balanced lines; desktop titles stay on one. */
   .wp-wrap.wp-flow .wp-flow-caption h2 {
@@ -5044,34 +5047,104 @@ html:has(.wp-flow-list) {
     width: calc(100vw - 2 * var(--wp-flow-edge) - var(--wp-flow-action) - 0.5rem);
     max-height: min(52cqh, 26rem);
   }
+  /* Compact: a 36 px pill whose touch target extends to 44 px. */
   .wp-platform .wp-flow .wp-flow-explore {
-    grid-column: 3;
+    position: relative;
+    grid-column: 2;
     align-self: end;
     flex: none;
-    gap: 0.375rem;
+    gap: 0.3125rem;
     width: var(--wp-flow-explore);
-    min-height: var(--wp-flow-action);
+    height: var(--wp-flow-explore-height);
+    min-height: 0;
+    /* Centred on the title's last 28 px line. */
+    margin-bottom: calc((1.75rem - var(--wp-flow-explore-height)) / 2);
     justify-content: center;
-    padding-inline: 0.9rem 1rem;
+    padding-inline: 0.625rem 0.75rem;
     border: 0;
     border-radius: 999px;
     background: var(--wp-primary);
     color: var(--wp-on-primary, #fff);
-    font-size: 0.875rem;
+    font-size: 0.8125rem;
     font-weight: 650;
     text-shadow: none;
-    box-shadow: 0 2px 12px rgb(0 0 0 / 25%);
+    box-shadow: 0 2px 10px rgb(0 0 0 / 22%);
   }
+  .wp-platform .wp-flow .wp-flow-explore svg {
+    width: 15px;
+    height: 15px;
+  }
+  .wp-platform .wp-flow .wp-flow-explore::after {
+    content: "";
+    position: absolute;
+    inset: calc((var(--wp-flow-explore-height) - 2.75rem) / 2) 0;
+  }
+  /* The seekbar runs edge to edge along the bottom of the content viewport,
+     above the system gesture inset; its touch target reaches up to the pill. */
+  .wp-wrap.wp-flow .wp-player-flow .wp-seek {
+    bottom: env(safe-area-inset-bottom);
+    height: var(--wp-flow-seek);
+  }
+  /* The caption-row audio control is desktop's; phones show it while paused. */
+  .wp-wrap.wp-flow .wp-player-flow .wp-flow-audio {
+    display: none;
+  }
+  /* The accessible Play/Pause button, when focused from a keyboard, appears
+     where the paused overlay draws it. */
   .wp-wrap.wp-flow .wp-player-flow .wp-player-buttons {
-    right: calc(var(--wp-flow-edge) + var(--wp-flow-explore) + 0.5rem);
-    bottom: calc(var(--wp-flow-base) + var(--wp-flow-seek) + 0.25rem);
+    inset: 50% auto auto 50%;
   }
-  .wp-wrap.wp-flow .wp-flow-row:not([data-explore]) .wp-player-flow .wp-player-buttons {
-    right: var(--wp-flow-edge);
+  .wp-platform .wp-flow .wp-player-flow .wp-flow-play:focus-visible {
+    right: auto;
+    width: 4rem;
+    height: 4rem;
+    transform: translate(-50%, -50%);
+    border-radius: 50%;
   }
-  .wp-platform .wp-flow .wp-player-flow .wp-player-buttons button:last-child {
+  .wp-flow-paused {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.875rem;
+    /* Lifts the play button by the audio control's height, so it stays centred. */
+    padding-bottom: calc(var(--wp-flow-action) + 0.875rem);
+    pointer-events: none;
+    animation: wp-flow-paused-in 0.16s ease-out;
+  }
+  .wp-platform .wp-flow-paused button {
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 1px solid rgb(255 255 255 / 13%);
+    border-radius: 50%;
+    background: rgb(10 11 16 / 52%);
+    color: #fff;
+    box-shadow: 0 1px 10px rgb(0 0 0 / 20%);
+    pointer-events: auto;
+    transition: transform 0.12s ease, background-color 0.15s ease;
+  }
+  .wp-platform .wp-flow-paused button:active {
+    transform: scale(0.94);
+  }
+  .wp-platform .wp-flow-paused-audio {
     width: var(--wp-flow-action);
     height: var(--wp-flow-action);
+  }
+  .wp-platform .wp-flow-paused-play {
+    width: 4rem;
+    height: 4rem;
+  }
+  .wp-flow-paused-play svg {
+    margin-left: 0.1875rem;
+    fill: currentColor;
+  }
+  /* The paused overlay already shows the state; skip the brief pause flash. */
+  .wp-player-flow .wp-flow-paused ~ .wp-play-indicator {
+    display: none;
   }
   .wp-wrap.wp-flow .wp-player-flow .wp-subtitle {
     left: var(--wp-flow-edge);
@@ -5082,8 +5155,8 @@ html:has(.wp-flow-list) {
     background:
       linear-gradient(rgb(4 5 9 / 62%), rgb(4 5 9 / 56%) 2.75rem, rgb(4 5 9 / 24%) 4.75rem, rgb(4 5 9 / 0%))
         top / 100% 7rem no-repeat,
-      linear-gradient(to top, rgb(4 5 9 / 64%), rgb(4 5 9 / 56%) calc(var(--wp-flow-base) + var(--wp-flow-seek) + var(--wp-flow-row)), rgb(4 5 9 / 0%))
-        bottom / 100% calc(var(--wp-flow-base) + var(--wp-flow-seek) + var(--wp-flow-row) + 3.5rem) no-repeat;
+      linear-gradient(to top, rgb(4 5 9 / 64%), rgb(4 5 9 / 56%) calc(var(--wp-flow-base) + var(--wp-flow-row)), rgb(4 5 9 / 0%))
+        bottom / 100% calc(var(--wp-flow-base) + var(--wp-flow-row) + 3.5rem) no-repeat;
   }
   .wp-wrap.wp-flow .wp-skeleton-caption > i {
     grid-column: 1;
@@ -5103,10 +5176,12 @@ html:has(.wp-flow-list) {
     height: var(--wp-flow-action);
   }
   .wp-wrap.wp-flow .wp-skeleton-caption > b {
-    grid-column: 3;
+    grid-column: 2;
     align-self: end;
     width: var(--wp-flow-explore);
-    height: var(--wp-flow-action);
+    height: var(--wp-flow-explore-height);
+    /* Centred on the title's last 28 px line. */
+    margin-bottom: calc((1.75rem - var(--wp-flow-explore-height)) / 2);
     border-radius: 999px;
     background: rgb(255 255 255 / 10%);
     animation: wp-skeleton-pulse 1.6s ease-in-out infinite;
@@ -5114,12 +5189,19 @@ html:has(.wp-flow-list) {
 }
 @media (max-width: 350px) {
   .wp-wrap.wp-flow { --wp-flow-edge: 0.625rem; --wp-flow-action: 2.625rem; --wp-flow-action-gap: 0.75rem; }
-  .wp-wrap.wp-flow { --wp-flow-explore: 6rem; }
+  .wp-wrap.wp-flow { --wp-flow-explore: 5.5rem; }
 }
 @media (min-width: 760px) {
-  .wp-wrap.wp-flow .wp-skeleton-caption > b {
+  .wp-wrap.wp-flow .wp-skeleton-caption > b,
+  .wp-flow-paused {
     display: none;
   }
+}
+@keyframes wp-flow-paused-in {
+  from { opacity: 0; transform: scale(0.96); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wp-flow-paused { animation: none; }
 }
 
 /* ---- Flow: subject and topic selector ------------------------------------ */

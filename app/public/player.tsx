@@ -608,6 +608,9 @@ export default function Player({ host, runtimeSource, entry, revision, active, p
     const timer = setTimeout(() => setStallVisible(true), 450);
     return () => clearTimeout(timer);
   }, [stalled]);
+  const audioLabel = muted ? "Enable audio" : audioFailed ? "Retry audio" : activationPending ? "Activate audio" : "Mute audio";
+  const flowPaused = mode === "flow" && ready && active && !background && !error && !interactiveExploration &&
+    !playing && !(waiting && shouldPlay);
   return <div ref={surface} className={`wp-player wp-player-${mode}${fitExploration ? " wp-player-fit-exploration" : ""}${inheritTheme ? " wp-player-inherited-theme" : ""}`} onPointerMove={showControls}
     style={mode === "exploration" && !fitExploration && productionData ? { aspectRatio: productionData.settings.width + " / " + productionData.settings.height } : undefined}>
     {runtime && prepared && VisualPreview && <div className={videoActive || !reveal ? "relative invisible h-full" : "relative h-full"}>
@@ -632,6 +635,15 @@ export default function Player({ host, runtimeSource, entry, revision, active, p
     </div></div>}
     {runtime && ready && !background && !error && snapshot?.interaction && <InteractionOverlay runtime={runtime} view={snapshot.interaction}
       onContinue={() => { if (!muted) unlock(true); showControls(); }} onActivity={showControls}/>}
+    {/* Phones, while paused: the audio control above a central play button. Toggling audio here
+        never resumes playback. The play glyph repeats the accessible Play button below, so it is
+        hidden from assistive technology. Desktop keeps its audio control in the caption row. */}
+    {mode === "flow" && flowPaused && <div className="wp-flow-paused">
+      <button type="button" className="wp-flow-paused-audio" aria-label={audioLabel} onClick={audio}>
+        {muted ? <VolumeX size={20}/> : <Volume2 size={20}/>}</button>
+      <button type="button" className="wp-flow-paused-play" aria-hidden="true" tabIndex={-1} onClick={toggle}>
+        <Play size={26}/></button>
+    </div>}
     {indicator && <div className="wp-play-indicator" aria-hidden="true">{indicator === "play" ? <Play/> : <Pause/>}</div>}
     {(!settled || !reveal) && !error && !background &&
       <Skeleton variant={mode === "exploration" && !prepared ? "exploration" : "flow"} label="Loading playback"/>}
@@ -655,7 +667,7 @@ export default function Player({ host, runtimeSource, entry, revision, active, p
         <button className={mode === "flow" ? "wp-flow-play" : undefined} aria-label={playing || (waiting && shouldPlay) ? "Pause" : "Play"} onClick={toggle} disabled={!ready}>{playing || (waiting && shouldPlay) ? <Pause size={18}/> : <Play size={18}/>}</button>
         {mode === "journey" && clock && <span>{Math.floor(clock.time / 60)}:{String(Math.floor(clock.time % 60)).padStart(2, "0")}</span>}
         <div className="wp-player-spacer"/>
-        <button aria-label={muted ? "Enable audio" : audioFailed ? "Retry audio" : activationPending ? "Activate audio" : "Mute audio"} onClick={audio}>{muted ? <VolumeX size={18}/> : <Volume2 size={18}/>}</button>
+        <button className={mode === "flow" ? "wp-flow-audio" : undefined} aria-label={audioLabel} onClick={audio}>{muted ? <VolumeX size={18}/> : <Volume2 size={18}/>}</button>
         {mode === "journey" && <>
           <input className="wp-volume" type="range" min="0" max="1" step="0.05" aria-label="Volume" value={volume} onChange={event => setVolume(Number(event.target.value))}/>
           {tracks.size === 1 && <button type="button" aria-label="Subtitles" aria-pressed={captionLanguage !== "off"}

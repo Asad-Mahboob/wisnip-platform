@@ -338,30 +338,57 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
           await expect.poll(() => pause.count()).toBe(1);
           await playbackGesture(center.x, center.y);
           await expect.poll(() => play.count()).toBe(1);
-          await frame.locator(".wp-play-indicator").waitFor();
+          // Desktop flashes the pause glyph; phones hold a paused overlay: the audio control centred above
+          // a central play button.
+          await frame.locator(desktop ? ".wp-play-indicator" : ".wp-flow-paused").waitFor();
+          if (!desktop) {
+            const overlayAudio = (await frame.locator(".wp-flow-paused").getByRole("button", { name: /audio/ }).boundingBox())!;
+            const overlayPlay = (await frame.locator(".wp-flow-paused-play").boundingBox())!;
+            expect(overlayAudio.x + overlayAudio.width / 2).toBeCloseTo(overlayPlay.x + overlayPlay.width / 2, 0);
+            expect(overlayAudio.y + overlayAudio.height).toBeLessThan(overlayPlay.y);
+            expect(overlayPlay.y + overlayPlay.height / 2).toBeCloseTo(center.y, 0);
+            expect(Math.min(overlayAudio.width, overlayAudio.height)).toBeGreaterThanOrEqual(42);
+          }
           const seekBox = (await slider.boundingBox())!;
           expect(seekBox.x).toBeCloseTo(summaryBox.x);
           expect(seekBox.width).toBeCloseTo(summaryBox.width);
-          // The seekbar runs along the visual's bottom edge on desktop; on a phone, where the visual runs
-          // under the floating navigation pill, it sits just above the pill.
-          if (desktop) expect(seekBox.y + seekBox.height).toBeCloseTo(summaryBox.y + summaryBox.height);
-          else {
+          // The seekbar runs along the visual's bottom edge: on desktop the panel's, on a phone the content
+          // viewport's, beneath the floating navigation pill.
+          expect(seekBox.y + seekBox.height).toBeCloseTo(summaryBox.y + summaryBox.height);
+          if (!desktop) {
             const navBox = (await page.locator(".wp-bottom").boundingBox())!;
-            expect(seekBox.y + seekBox.height).toBeLessThanOrEqual(navBox.y + 1);
-            expect(navBox.y - (seekBox.y + seekBox.height)).toBeLessThan(12);
+            expect(navBox.y + navBox.height).toBeLessThanOrEqual(seekBox.y + 1);
+            expect(seekBox.y - (navBox.y + navBox.height)).toBeLessThan(8);
+            // A 3 px line along the bottom of a larger, invisible touch target.
+            expect(await slider.evaluate(el => getComputedStyle(el).backgroundSize)).toContain("3px");
           }
-          expect(seekBox.height).toBeGreaterThanOrEqual(20);
+          expect(seekBox.height).toBeGreaterThanOrEqual(desktop ? 20 : 28);
           await playbackGesture(seekBox.x + seekBox.width / 2, seekBox.y + seekBox.height / 2);
           const duration = Number(await slider.getAttribute("max"));
           await expect.poll(async () => Math.abs(Number(await slider.inputValue()) - duration / 2)).toBeLessThan(0.1);
           expect(await play.count()).toBe(1);
           await playbackGesture(center.x, center.y);
           await expect.poll(() => pause.count()).toBe(1);
+          // Phones offer audio only while paused, and toggling it there never resumes playback.
+          if (!desktop) {
+            expect(await frame.locator(".wp-flow-paused").count()).toBe(0);
+            expect(await frame.getByRole("button", { name: /audio/ }).count()).toBe(0);
+            await playbackGesture(center.x, center.y);
+            await expect.poll(() => play.count()).toBe(1);
+          }
+          const pausedAt = await slider.inputValue();
           const audio = frame.getByRole("button", { name: /Mute audio|Activate audio/ });
           if (await audio.getAttribute("aria-label") === "Activate audio") await audio.click();
           await frame.getByRole("button", { name: "Mute audio" }).click();
           await frame.getByRole("button", { name: "Enable audio" }).waitFor();
           expect(await page.evaluate(() => localStorage.getItem("wisnip-muted"))).toBe("true");
+          if (!desktop) {
+            await page.waitForTimeout(400);
+            expect(await play.count()).toBe(1);
+            expect(await slider.inputValue()).toBe(pausedAt);
+            await playbackGesture(center.x, center.y);
+            await expect.poll(() => pause.count()).toBe(1);
+          }
           const motion = summaries.first().frameLocator("iframe").getByRole("button", { name: "Motion term" });
           await motion.press("Enter");
           await page.getByRole("heading", { name: "Motion definition" }).waitFor({ timeout: 7000 });
@@ -576,12 +603,11 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
         await slider.fill("5");
         await subtitle.getByText("Motion is a change in position.").waitFor();
         const multiline = (await subtitle.boundingBox())!;
-        const audio = frame.getByRole("button", { name: /Mute audio|Activate audio|Enable audio/ });
-        const audioBox = (await audio.boundingBox())!;
         const frameBox = (await frame.boundingBox())!;
         expect(multiline.height).toBeGreaterThan(single.height);
-        // Subtitles never overlap the audio control (it sits beside the overlaid title, below them).
-        expect(multiline.x + multiline.width <= audioBox.x || multiline.y + multiline.height <= audioBox.y).toBe(true);
+        // Subtitles clear the actions column on the right.
+        const column = (await captionsPage.locator(".wp-flow-row").first().locator(".wp-flow-actions").boundingBox())!;
+        expect(multiline.x + multiline.width).toBeLessThanOrEqual(column.x);
         expect(multiline.x).toBeGreaterThanOrEqual(frameBox.x);
         // Subtitles sit above the seekbar's hit area, at no less than the platform's 16 px floor on a phone.
         const seekBox = (await slider.boundingBox())!;
@@ -609,7 +635,8 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
         expect(title.y).toBeGreaterThan(frameBox.y + frameBox.height / 2);
         expect(title.y + title.height).toBeLessThanOrEqual(frameBox.y + frameBox.height);
         // Phones: like, save and share stand in a column at the right edge above the caption row;
-        // Explore is right-aligned in that row, beside the audio control, with the title on the left.
+        // Explore is right-aligned in that row, compact but with a 44 px touch target; the title takes the
+        // rest of the row.
         const actions = (await row.locator(".wp-flow-actions").boundingBox())!;
         const caption = (await row.locator(".wp-flow-caption").boundingBox())!;
         expect(actions.height).toBeGreaterThan(actions.width * 2);
@@ -623,14 +650,20 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
         const explore = (await row.getByRole("button", { name: "Explore" }).boundingBox())!;
         expect(frameBox.x + frameBox.width - (explore.x + explore.width)).toBeLessThan(20);
         expect(explore.y).toBeGreaterThanOrEqual(caption.y - 1);
-        expect(title.x + title.width).toBeLessThanOrEqual(audioBox.x);
-        expect(audioBox.x + audioBox.width).toBeLessThanOrEqual(explore.x);
+        expect(explore.height).toBeLessThan(40);
+        expect(await row.locator(".wp-flow-explore").evaluate(el => {
+          const after = getComputedStyle(el, "::after");
+          return el.getBoundingClientRect().height - 2 * parseFloat(after.top);
+        })).toBeGreaterThanOrEqual(44);
+        expect(title.x + title.width).toBeLessThanOrEqual(explore.x);
+        expect(explore.x - (title.x + title.width)).toBeLessThanOrEqual(16);
         expect(await row.getByRole("button", { name: "Next Flow" }).count()).toBe(0);
         // The navigation pill floats over the production: the visual runs to the viewport's bottom.
         const nav = (await captionsPage.locator(".wp-bottom").boundingBox())!;
         expect(frameBox.y + frameBox.height).toBeCloseTo(captionsPage.viewportSize()!.height, 0);
         expect(nav.y + nav.height).toBeLessThan(frameBox.y + frameBox.height);
         expect(nav.y).toBeGreaterThan(caption.y + caption.height);
+        expect(nav.y + nav.height).toBeLessThanOrEqual(seekBox.y + 1);
         expect(await row.getByRole("link", { name: "Discuss" }).count()).toBe(0);
         await filter.click();
         const selector = captionsPage.getByRole("dialog", { name: "Choose subject and topic" });

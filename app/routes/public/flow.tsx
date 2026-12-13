@@ -383,7 +383,7 @@ function Feed({ loaderData }: Route.ComponentProps) {
             const subjectLabel = subject?.metadata.title ?? "Uncategorized";
             return (
               <article data-flow-row={entry.id} className="wp-flow-row" key={entry.id}
-                // Phones place the audio control beside Explore; without one it takes Explore's place.
+                // Marks a row with an Exploration (styling hook; the Explore button is phones-only).
                 data-explore={associatedExploration ? "" : undefined}>
                 <div className="wp-flow-stage"><div className="wp-flow-pages">
                   <div className="wp-flow-frame" data-flow-player={entry.id}>

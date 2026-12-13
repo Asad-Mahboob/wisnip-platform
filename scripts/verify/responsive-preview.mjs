@@ -111,8 +111,10 @@ try {
               input.dispatchEvent(new Event("change", { bubbles: true }));
             }, seconds).catch(() => {});
           }
+          // PAUSE=1 captures the paused state (on phones: the audio control above the play button).
+          if (process.env.PAUSE) await page.locator(".wp-flow-frame .wp-flow-play").first().evaluate(button => button.click()).catch(() => {});
           await page.waitForTimeout(1500);
-          const name = `${index}-${width}x${height}-${scheme}.png`;
+          const name = `${index}-${width}x${height}-${scheme}${process.env.PAUSE ? "-paused" : ""}.png`;
           await page.screenshot({ path: out + "/" + name });
           const geometry = await page.evaluate(() => {
             const box = selector => { const b = document.querySelector(selector)?.getBoundingClientRect(); return b && [b.x, b.y, b.width, b.height].map(Math.round); };

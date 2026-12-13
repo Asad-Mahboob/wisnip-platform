@@ -411,3 +411,119 @@ Screenshots in [`immersive/`](immersive/):
 - `flag-only-*` (originals with only the responsive flag);
 - `nav-*` (states and mid-transition);
 - skeletons.
+
+## Final phone refinements: paused audio, compact Explore, seekbar at the edge
+
+**Phones** (desktop is unchanged):
+
+- **Audio while paused.** The audio control has left the caption row. While a
+  Flow is paused, a 44 px audio control appears directly above a 64 px central
+  play button, both centred on the frame, and the brief pause flash is skipped
+  because the overlay already shows the state.
+  - Toggling audio there never resumes playback: it only resumes the audio
+    context and flips the mute preference. The browser test pauses, mutes, and
+    checks that the state and position hold.
+  - The play glyph repeats the accessible Play/Pause button. That button stays
+    in the tab order and draws its focus ring in the same place.
+  - The overlay appears with a 160 ms fade, or none under reduced motion.
+    There is no continuous animation and no blur.
+- **Compact Explore.** Explore is now a 92 × 36 px pill (88 px at ≤ 350 px),
+  down from 104 × 44.
+  - An invisible extension keeps its touch target at 44 px.
+  - It is centred on the title's last line.
+  - The title keeps its typography (20 px, up to two balanced lines) and now
+    takes all the remaining width: 261 px at 393 wide, up from 209.
+- **Seekbar at the bottom edge.**
+  - It runs edge to edge along the bottom of the content viewport, beneath the
+    pill: a 3 px line along the bottom of a 28 px touch target.
+  - It sits above `env(safe-area-inset-bottom)`, so it never falls in the home
+    indicator's gesture area. With an emulated 34 px inset (an iPhone home
+    indicator), the seekbar, pill and caption all rise by 34 px, and the
+    production still fills to the screen's edge (`immersive/safe-area-inset-393.png`).
+- **The pill sits 20 px higher** (30 px above the bottom, plus the device
+  inset), clearing the seekbar's touch target. It keeps the same height on
+  every page.
+
+Layers measured from the bottom of the frame (identical at 320–430 px):
+
+| Layer | Span from the bottom |
+|---|---|
+| Seekbar | 0–28 |
+| Navigation pill | 30–82 |
+| Caption row | 92–152 |
+| Actions column | 160–378 |
+
+The bottom safe area sent to productions is therefore 152 px, up from 150.
+
+**Standards.** `authoring.md`, the Studio presets and zones (now including a
+"Paused" zone), `flowAuthoringRules` and the `flow-authoring` skill (1.3.0)
+carry the final positions.
+
+The specification corrected one inconsistency. It recommended a centred
+840 × 1000 core, but the smallest phone has only 893 units of clear height,
+and that clear space sits above centre.
+
+- **Primary rule:** compose to `props.viewport.safeArea`, which is measured
+  live.
+- **Fallback core:** 840 × 800 units, centred 100 units above the stage centre.
+  This is the largest box clear on every surface (`flowCoreComposition`,
+  asserted in `tests/viewport.test.ts`).
+
+### The 24.68 s LCP: a development-server failure, not latency
+
+That figure comes from the Vite development server (`npm run dev`), not the
+production build.
+
+React Router supplies Vite's dependency scanner with entry files only when
+`future.unstable_optimizeDeps` is set. Without it, the scanner logged "Scan
+completed in 0.96 ms: no dependencies found". Whenever the pre-bundle cache is
+empty or invalidated (first run, a lockfile or config change), this sequence
+follows:
+
+1. The first page request discovers `lucide-react`, `zod`, `@supabase/ssr`,
+   `cookie` and others mid-load.
+2. Vite re-bundles them and force-reloads the page.
+3. The reloaded page combines the old React chunk (`v=425abf54`) with the new
+   `react-dom` (`v=b86c40d0`).
+4. Rendering fails with "Invalid hook call" /
+   `Cannot read properties of null (reading 'useContext')` in `root.tsx`.
+5. The largest paint is the error page's stack-trace `<pre>`.
+
+`react-router.config.ts` now sets `unstable_optimizeDeps: true`, which affects
+development only. The scanner now crawls the routes up front and finds every
+dependency, so nothing is reloaded.
+
+Lighthouse mobile against `react-router dev`, on the same machine, interleaved:
+
+| Development server `/flow` | Lab LCP | Observed LCP | LCP element |
+|---|---|---|---|
+| Before, empty dependency cache (2 runs) | 44.1 s, 43.5 s | 15.2 s, 9.3 s (25.7 s in a separate run) | error page `<pre>` |
+| Before, warm cache | 4.5 s | 3.4 s | title |
+| After, empty dependency cache (2 runs) | 4.7 s, 4.5 s | 1.8 s, 2.3 s | title |
+| After, warm cache (2 runs) | 4.7 s, 4.5 s | 2.3 s, 2.1 s | title |
+
+The remaining 4.5 s lab figure is inherent to an unbundled development server:
+about 130 module requests and 7.5 MB, including 1.4 MB of unbundled
+`lucide-react`. Measure performance on `npm run build && npm start`.
+
+**Production build** (applied Slow 4G + 4× CPU at 393 × 852, interleaved
+against the previous commit `eefe9c2`):
+
+| Production build | Before | After |
+|---|---|---|
+| Warm server, 9 runs, `/flow` (median LCP) | 1.63 s | 1.54 s |
+| Warm server, 9 runs, `/flow/nature-of-matter` (median LCP) | 1.53 s | 1.51 s |
+| Cold server (restarted per load), 5 runs, `/flow` (median LCP) | 3.02 s | 2.95 s |
+
+- CLS is 0 in every run.
+- The LCP element is the Flow title throughout.
+- Both builds range 1.36–1.72 s warm, tracking TTFB from the shared Supabase
+  project; cold runs add 1.4–2.2 s of first-request TTFB.
+- This round changed layout only, so nothing moved beyond noise.
+
+Screenshots in [`immersive/`](immersive/):
+
+- `*-paused.png`: the phone paused overlay, and desktop paused unchanged;
+- `safe-area-inset-393.png`: an emulated home-indicator inset;
+- `bright-contrast-393.png`: paused discs at ≥ 4.2:1 over pure white;
+- refreshed phone, desktop and skeleton captures.

@@ -113,10 +113,21 @@ export function viewportKey(viewport: VisualViewport) {
  */
 export const flowReferenceCanvas = { width: 1080, height: 1350 } as const;
 
-/** A platform overlay that covers only part of an edge (CSS px, anchored to the surface's edges). */
+/**
+ * Fallback for code that ignores props.viewport.safeArea: the largest box, in stage units around a
+ * point `offsetY` above the stage centre, that is clear of overlays on every supported surface
+ * (phones down to 320 × 568, tablets, desktop panels). Measured clear space ranges from 962 × 893
+ * (smallest phone) to 1080 × 1184 (1920 × 1080 desktop); prefer the measured safe area.
+ */
+export const flowCoreComposition = { width: 840, height: 800, offsetY: -100 } as const;
+
+/**
+ * A platform overlay that covers only part of the surface: CSS px anchored to its edges, or a
+ * CSS length such as calc(50% - 32px) for overlays centred on it.
+ */
 export type OverlayZone = {
   label: string;
-  top?: number; right?: number; bottom?: number; left?: number;
+  top?: number | string; right?: number | string; bottom?: number | string; left?: number | string;
   width?: number; height?: number;
 };
 
@@ -132,13 +143,19 @@ export type ViewportPreset = {
   zones?: readonly OverlayZone[];
 };
 
-/** Phone overlays (measured at 320-430 px wide; identical in CSS px at every size). */
-const phoneSafeArea: SafeArea = { top: 56, right: 0, bottom: 150, left: 0 };
+/**
+ * Phone overlays (measured at 320-430 px wide; identical in CSS px at every size). Bottom up:
+ * seekbar 0-28 (a 3 px line at the edge), navigation pill 30-82, caption row 92-152 (title,
+ * compact Explore); env(safe-area-inset-bottom) adds to all of them on devices that have one.
+ */
+const phoneSafeArea: SafeArea = { top: 56, right: 0, bottom: 152, left: 0 };
 const phoneZones: readonly OverlayZone[] = [
   // Like, save, share (+ transcript): a 44 px column, 14 px from the right edge, above the caption row.
-  { label: "Actions", right: 14, bottom: 162, width: 44, height: 218 },
+  { label: "Actions", right: 14, bottom: 160, width: 44, height: 218 },
   // Up to two subtitle lines above the caption, clear of the actions column.
-  { label: "Subtitles", left: 14, right: 70, bottom: 158, height: 64 },
+  { label: "Subtitles", left: 14, right: 70, bottom: 160, height: 64 },
+  // Only while paused: the audio control above a 64 px play button centred on the surface.
+  { label: "Paused", left: "calc(50% - 32px)", top: "calc(50% - 90px)", width: 64, height: 122 },
 ];
 const desktopSafeArea: SafeArea = { top: 60, right: 0, bottom: 62, left: 0 };
 const desktopZones: readonly OverlayZone[] = [
@@ -147,8 +164,8 @@ const desktopZones: readonly OverlayZone[] = [
 
 /**
  * Surfaces measured in the running Flow (scripts/verify/responsive-preview.mjs).
- * The phone bottom reserves the caption row (two title lines, audio, Explore), the
- * seekbar and the navigation pill; desktop sizes are the Summary panel.
+ * The phone bottom reserves the caption row (two title lines, Explore), the navigation
+ * pill and the seekbar beneath it; desktop sizes are the Summary panel.
  */
 export const viewportPresets: readonly ViewportPreset[] = [
   { id: "authored", label: "Authored canvas" },
@@ -170,10 +187,13 @@ export const flowAuthoringRules =
   "whose size follows the screen (about 852×1710 on phones, 1080×1350 on desktop panels, 1610×906 in 16:9). " +
   "Fill the whole stage with the background (size it by max(width, height)); frame the subject with a camera that " +
   "fits its region inside the safe area (inset by safeArea.top/right/bottom/left, in stage units), never by stretching. " +
-  "Keep titles, labels and diagrams inside the safe area: the platform overlays subject and filter at the top and the " +
-  "title, audio, Explore, seekbar and navigation at the bottom. On phones a column of action buttons also stands at the " +
-  "right edge just above the bottom inset (about 70 CSS px wide and 230 CSS px tall, i.e. 70 / displayScale stage units), " +
-  "and subtitles occupy about 64 CSS px directly above the bottom inset: keep essential marks out of both. " +
+  "Keep titles, labels and diagrams inside the safe area, which is measured live: the platform overlays subject and " +
+  "filter at the top and the title, Explore, navigation and seekbar at the bottom. On phones a column of action buttons " +
+  "also stands at the right edge just above the bottom inset (about 70 CSS px wide and 230 CSS px tall, i.e. " +
+  "70 / displayScale stage units), and subtitles occupy about 64 CSS px directly above the bottom inset: keep essential " +
+  "marks out of both. While paused, phones draw an audio control and a 64 CSS px play button at the centre. " +
+  "If code cannot read the safe area, keep essentials inside 840×800 stage units centred 100 units above the stage " +
+  "centre, which is clear on every supported screen. " +
   "Size text from the camera scale with a floor of 12 CSS px (12 / displayScale stage units). Recompose for orientation " +
   "where it helps (stack side-by-side diagrams on tall stages). Without props.viewport (older players), draw the " +
   "reference canvas with no insets.";

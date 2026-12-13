@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createProduction } from "../app/production/create";
 import { validateProduction } from "../app/production/validation";
 import { buildRenderRequest } from "../app/runtime/visual/frame-builder";
-import { authoredViewport, flowAspectRange, stageSize, stageViewport, viewportPresets } from "../app/runtime/visual/viewport";
+import { authoredViewport, flowAspectRange, flowCoreComposition, stageSize, stageViewport, viewportPresets } from "../app/runtime/visual/viewport";
 
 const flow = () => {
   const production = createProduction("Responsive", { width: 1080, height: 1350 });
@@ -64,6 +64,22 @@ describe("responsive viewport", () => {
     const extreme = flow();
     extreme.settings.responsive = { minAspect: 0.01, maxAspect: 1 };
     expect(validateProduction(extreme).success).toBe(false);
+  });
+
+  it("keeps the fallback core composition clear of overlays on every Flow surface", () => {
+    const production = flow();
+    // Presets plus the smallest and squarest phones measured in docs/flow-playback/authoring.md.
+    const surfaces = [...viewportPresets.filter(preset => preset.safeArea && preset.id.startsWith("phone") || preset.id.startsWith("desktop")),
+      { width: 360, height: 577, safeArea: viewportPresets.find(preset => preset.id === "phone")!.safeArea }];
+    for (const surface of surfaces) {
+      const box = { width: surface.width!, height: surface.height! };
+      const stage = stageSize(production.settings, box);
+      const { safeArea } = stageViewport(production.settings, stage, box, surface.safeArea);
+      const centre = stage.height / 2 + flowCoreComposition.offsetY;
+      expect(stage.width).toBeGreaterThanOrEqual(flowCoreComposition.width);
+      expect(centre - flowCoreComposition.height / 2).toBeGreaterThanOrEqual(safeArea.top);
+      expect(centre + flowCoreComposition.height / 2).toBeLessThanOrEqual(stage.height - safeArea.bottom);
+    }
   });
 
   it("offers measured presets whose safe areas fit their surfaces", () => {
