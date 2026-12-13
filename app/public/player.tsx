@@ -17,18 +17,16 @@ import { prepareSceneWindow } from "./scene-window";
 import { playbackResources } from "./playback-resources";
 import { playbackDiagnostic, playbackError } from "./playback-diagnostics";
 import { InteractionOverlay } from "./interaction-overlay";
-
-/** Interactive Timeline sessions (state, completed checkpoints, branches) persist per viewer, entry and revision. */
-function savedInteraction(key: string, value?: string | null) {
-  try {
-    if (value === null) localStorage.removeItem(key);
-    else if (value !== undefined) localStorage.setItem(key, value);
-    else return localStorage.getItem(key);
-  } catch {
-    // Storage may be unavailable (privacy settings) or full; the session then lasts for this page only.
-  }
-  return null;
-}
+import {
+  playbackInteractionKey,
+  playbackManualKey,
+  playbackPositionKey,
+  readJson,
+  readSessionValue,
+  removeLocalValue,
+  writeJson,
+  writeSessionValue,
+} from "./playback-session";
 
 const loadVisualPreview = () => import("../runtime/visual/visual-preview");
 // Fetch the visual runtime module with the player instead of after the
@@ -47,15 +45,6 @@ function sharedPlaybackContext() {
   return audioContext;
 }
 
-function savedPosition(key: string, value?: string) {
-  try {
-    if (value !== undefined) sessionStorage.setItem(key, value);
-    else return sessionStorage.getItem(key);
-  } catch {
-    // Browser privacy settings can disable session storage.
-  }
-  return null;
-}
 const publicAudioAssets = new AudioBufferCache(32 * 1024 * 1024);
 let rejectedHistoryViewer: string | undefined;
 
@@ -105,17 +94,18 @@ export default function Player({ entry, revision, active, playbackEnabled = true
   const recordedLevel = useRef(0);
   const historyAt = useRef<{ time: number; position: number; completed: boolean }>(undefined);
   const flowOwner = mode === "flow" || mode === "exploration" ? (user?.id ?? "guest") + "-" : "";
-  const positionKey = `wisnip-position-${flowOwner}${entry}-${revision}`;
-  const interactionKey = `wisnip-interaction-${user?.id ?? "guest"}-${entry}-${revision}`;
+  const positionKey = playbackPositionKey(flowOwner, entry, revision);
+  const manualKey = playbackManualKey(flowOwner, entry, revision);
+  const interactionKey = playbackInteractionKey(user?.id ?? "guest", entry, revision);
   const position = useRef(start);
   const openingSnapshot = useRef(opening);
   openingSnapshot.current = opening;
   useEffect(() => {
     if (mode === "flow") {
-      const saved = savedPosition(positionKey + "-manual");
+      const saved = readSessionValue(manualKey);
       setManual(saved === null ? null : saved === "true");
     }
-  }, [mode, positionKey]);
+  }, [mode, manualKey]);
   const playing = snapshot?.clock.status === "playing";
   const background = mode === "background";
   const interactiveExploration = mode === "exploration" && productionData?.settings.mode === "interactive";
@@ -164,7 +154,7 @@ export default function Player({ entry, revision, active, playbackEnabled = true
     let lifecycle: (() => void) | undefined;
     let interactionSaving: (() => void) | undefined;
     // A reload or tab close never runs the cleanup below: keep the position for resuming then too.
-    const keepPosition = () => { if (instance && !inLibrary) savedPosition(positionKey, String(position.current)); };
+    const keepPosition = () => { if (instance && !inLibrary) writeSessionValue(positionKey, String(position.current)); };
     window.addEventListener("pagehide", keepPosition);
     setError(""); setAudioError(false); setAudioContextState(undefined); setSnapshot(null); setSceneBuffering(false); setBuffering(false); setFirstFrame(false); setPrepared(false); setReady(false); setVideoActive(false); setRuntime(null); setProductionData(null);
     acknowledgedFrame.current = undefined;
@@ -270,15 +260,15 @@ export default function Player({ entry, revision, active, playbackEnabled = true
       // A resumed Interactive Timeline restores its state before the position, so completed checkpoints and
       // chosen branches are kept; without a matching session the seek is clamped to the first open checkpoint.
       if (r.interaction && !background && !inLibrary) {
-        const stored = savedInteraction(interactionKey);
+        const stored = readJson<unknown>(interactionKey);
         if (stored) {
-          try { if (!r.restoreInteraction(JSON.parse(stored))) savedInteraction(interactionKey, null); }
-          catch { savedInteraction(interactionKey, null); }
+          try { if (!r.restoreInteraction(stored)) removeLocalValue(interactionKey); }
+          catch { removeLocalValue(interactionKey); }
         }
         const interaction = r.interaction;
-        interactionSaving = interaction.subscribe(() => savedInteraction(interactionKey, JSON.stringify(interaction.serialize())));
+        interactionSaving = interaction.subscribe(() => writeJson(interactionKey, interaction.serialize()));
       }
-      const saved = start || (inLibrary ? 0 : Number(savedPosition(positionKey) || position.current));
+      const saved = start || (inLibrary ? 0 : Number(readSessionValue(positionKey) || position.current));
       r.seek(Number.isFinite(saved) ? saved : 0);
       if (loader) {
         const time = r.clock.getSnapshot().time;
@@ -306,7 +296,7 @@ export default function Player({ entry, revision, active, playbackEnabled = true
       window.removeEventListener("pagehide", keepPosition);
       sceneWindow.current = undefined;
       resourceLoader.current = undefined;
-      if (instance && !inLibrary) savedPosition(positionKey, String(position.current));
+      if (instance && !inLibrary) writeSessionValue(positionKey, String(position.current));
       instance?.dispose();
     };
   }, [entry, revision, attempt, language, background, background && motion, positionKey, interactionKey, start, preview, fitExploration, mode, inLibrary]);
@@ -507,7 +497,7 @@ export default function Player({ entry, revision, active, playbackEnabled = true
     } else { runtime.pause(); persistHistory(runtime.getSnapshot(), true); }
     setManual(next);
     playIntentCallback.current?.(next);
-    if (mode === "flow") savedPosition(positionKey + "-manual", String(next));
+    if (mode === "flow") writeSessionValue(manualKey, String(next));
     setIndicator(next ? "play" : "pause");
     clearTimeout(indicatorTimer.current);
     indicatorTimer.current = setTimeout(() => setIndicator(""), 600);
