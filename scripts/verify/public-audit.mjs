@@ -129,7 +129,7 @@ try {
             const offenders = [...document.querySelectorAll("body *")].filter(element => {
               const rect = element.getBoundingClientRect();
               return rect.width > 0 && (rect.right > doc.clientWidth + 1 || rect.left < -1)
-                && getComputedStyle(element).position !== "fixed" && !element.closest("[data-overflow-ok], .wp-flow-subjects, .wp-shelf-track, .wp-row-scroll");
+                && getComputedStyle(element).position !== "fixed" && !element.closest("[data-overflow-ok], .wp-shelf-track, .wp-row-scroll");
             }).slice(0, 5).map(element => element.tagName.toLowerCase() + "." + [...element.classList].join("."));
             return { overflow: doc.scrollWidth - doc.clientWidth, offenders };
           });

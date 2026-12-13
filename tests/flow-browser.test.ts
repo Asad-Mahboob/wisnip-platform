@@ -444,8 +444,10 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
           expect(new Set(await titles.allTextContents()).size).toBe(36);
           expect(offsets).toEqual([0, 12, 24]);
           expect(await page.locator(".wp-flow-player-slot").count()).toBeLessThanOrEqual(1);
-          await page.getByText("Topics", { exact: true }).click();
-          await page.getByRole("link", { name: "Motion", exact: true }).click();
+          // Only the active Flow's selector button is in the tab order.
+          await page.locator(".wp-flow-filter:not([tabindex])").click();
+          await page.getByRole("dialog", { name: "Choose subject and topic" })
+            .getByRole("link", { name: "Motion", exact: true }).click();
           await expect.poll(() => titles.count(), { timeout: 15_000 }).toBe(12);
 
           await page.goto(url + "/library");
@@ -567,8 +569,33 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
         const frameBox = (await frame.boundingBox())!;
         expect(multiline.height).toBeGreaterThan(single.height);
         expect(multiline.x + multiline.width).toBeLessThanOrEqual(audioBox.x);
-        expect(frameBox.y + frameBox.height - multiline.y - multiline.height).toBeCloseTo(6.4, 0);
-        expect(await subtitle.locator(":scope > span").evaluate(el => getComputedStyle(el).fontWeight)).toBe("700");
+        expect(multiline.x).toBeGreaterThanOrEqual(frameBox.x);
+        // Subtitles sit above the seekbar's hit area, at no less than the platform's 16 px floor on a phone.
+        const seekBox = (await slider.boundingBox())!;
+        expect(multiline.y + multiline.height).toBeLessThanOrEqual(seekBox.y);
+        expect(seekBox.y + seekBox.height).toBeCloseTo(frameBox.y + frameBox.height, 0);
+        const cueStyle = await subtitle.locator(":scope > span").evaluate(el => getComputedStyle(el));
+        expect(cueStyle.fontWeight).toBe("700");
+        expect(parseFloat(cueStyle.fontSize)).toBeGreaterThanOrEqual(16);
+
+        // The subject selector replaces the fixed strip: one overlay on the visual, a compact non-modal panel.
+        expect(await captionsPage.locator(".wp-flow-discovery").count()).toBe(0);
+        const filter = frame.getByRole("button", { name: /^Choose subject and topic/ });
+        const filterBox = (await filter.boundingBox())!;
+        expect(filterBox.y).toBeGreaterThanOrEqual(frameBox.y);
+        expect(filterBox.y + filterBox.height).toBeLessThan(frameBox.y + frameBox.height / 3);
+        await filter.click();
+        const selector = captionsPage.getByRole("dialog", { name: "Choose subject and topic" });
+        await selector.getByRole("link", { name: "Science" }).waitFor();
+        expect(await selector.getByRole("navigation", { name: "Filter by subject" }).getByRole("link").count()).toBe(2);
+        await captionsPage.keyboard.press("Escape");
+        await expect.poll(() => selector.count()).toBe(0);
+        expect(await filter.evaluate(el => el === document.activeElement)).toBe(true);
+        await filter.click();
+        await selector.getByRole("navigation", { name: "Filter by topic" }).getByRole("link", { name: "Motion" }).click();
+        await captionsPage.waitForURL(/[?&]topic=/);
+        await expect.poll(() => captionsPage.locator(".wp-flow-row .wp-flow-filter").first().textContent())
+          .toContain("Motion");
       } finally {
         await captionsPage.close();
       }

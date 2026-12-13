@@ -4,7 +4,7 @@ import { Skeleton } from "../../public/skeleton";
 import { emptyHints, type DiscoveryHints } from "../../public/flow-history.browser";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Link, useLocation, useNavigation } from "react-router";
-import { ChevronUp, Compass } from "lucide-react";
+import { ChevronDown, ChevronUp, Compass } from "lucide-react";
 import type { Route } from "./+types/flow";
 import { loadFlow, type FlowAbout } from "../../public/flow.server";
 import type { Publication } from "../../catalogue/published.server";
@@ -26,6 +26,10 @@ if (typeof window !== "undefined") void loadPlayer().catch(() => {});
 
 /** Summary frame ratios already learned in this document, so a revisited Flow keeps its shape. */
 const summaryFormats = new Map<string, number>();
+
+function frameRatio(width: number, height: number) {
+  return Math.round(Math.min(2.5, Math.max(0.4, width / height)) * 1e4) / 1e4;
+}
 
 function subjectFor(topic?: Publication) {
   return topic && "subject" in topic.metadata ? topic.metadata.subject : null;
@@ -62,7 +66,9 @@ function Feed({ loaderData }: Route.ComponentProps) {
   const sentinel = useRef<HTMLDivElement>(null);
   const location = useLocation();
   const navigation = useNavigation();
-  const topicMenu = useRef<HTMLDetailsElement>(null);
+  const [filterAt, setFilterAt] = useState<{ anchor: HTMLElement; x: number; y: number } | null>(null);
+  const filterPanel = useRef<HTMLDivElement>(null);
+  const wrap = useRef<HTMLElement>(null);
   const next = pages.at(-1);
   const first = pages[0];
   const entries = pages.flatMap(page => page.entries);
@@ -136,10 +142,13 @@ function Feed({ loaderData }: Route.ComponentProps) {
 
   const anchorIndex = entries.findIndex(entry => entry.id === (active ?? lastFocused));
   const [settled, setSettled] = useState<string>();
-  const [ratios, setRatios] = useState<Record<string, number>>(() => Object.fromEntries(summaryFormats));
+  const [ratios, setRatios] = useState<Record<string, number>>(() => {
+    if (initial.format) summaryFormats.set(initial.format.key, frameRatio(initial.format.width, initial.format.height));
+    return Object.fromEntries(summaryFormats);
+  });
   const recordFormat = useCallback((key: string, width: number, height: number) => {
     if (!(width > 0 && height > 0)) return;
-    const ratio = Math.round(Math.min(2.5, Math.max(0.4, width / height)) * 1e4) / 1e4;
+    const ratio = frameRatio(width, height);
     summaryFormats.set(key, ratio);
     setRatios(current => current[key] === ratio ? current : { ...current, [key]: ratio });
   }, []);
@@ -255,108 +264,94 @@ function Feed({ loaderData }: Route.ComponentProps) {
   const pendingSubject = pending
     ? pending.get("subject") ?? subjectFor(topics.find(topic => topic.id === pending.get("topic")))
     : selectedSubject;
-  const carousel = useRef<HTMLDivElement>(null);
+  const shownSubject = pendingSubject ? taxonomyById.get(pendingSubject) : undefined;
+  const shownTopic = pending ? topics.find(topic => topic.id === pending.get("topic")) : currentTopic;
+  const filterLabel = shownSubject?.metadata.title ?? "All subjects";
+
+  function toggleFilter(anchor: HTMLElement) {
+    if (filterAt) { setFilterAt(null); return; }
+    const bounds = wrap.current?.getBoundingClientRect();
+    const button = anchor.getBoundingClientRect();
+    if (bounds) setFilterAt({ anchor, x: button.left - bounds.left, y: button.bottom - bounds.top + 6 });
+  }
+  // The selector is non-modal: it closes on Escape (returning focus), on a press outside it, and when the active Flow changes.
   useEffect(() => {
-    const strip = carousel.current;
-    if (!strip) return;
-    function wheel(event: WheelEvent) {
-      if (!strip || event.ctrlKey || event.shiftKey || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
-      const atStart = strip.scrollLeft <= 0;
-      const atEnd = strip.scrollLeft + strip.clientWidth >= strip.scrollWidth - 1;
-      if ((event.deltaY < 0 && atStart) || (event.deltaY > 0 && atEnd)) return;
-      event.preventDefault();
-      strip.scrollLeft += event.deltaY * (event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : 1);
+    if (!filterAt) return;
+    filterPanel.current?.querySelector<HTMLElement>('[aria-current="true"]')?.focus({ preventScroll: true });
+    function press(event: PointerEvent) {
+      const target = event.target as Node;
+      if (!filterPanel.current?.contains(target) && !filterAt?.anchor.contains(target)) setFilterAt(null);
     }
-    strip.addEventListener("wheel", wheel, { passive: false });
-    return () => strip.removeEventListener("wheel", wheel);
-  }, []);
-  useEffect(() => {
-    const strip = carousel.current;
-    const selected = strip?.querySelector<HTMLElement>('[aria-current="true"]');
-    if (!strip || !selected) return;
-    const bounds = strip.getBoundingClientRect();
-    const item = selected.getBoundingClientRect();
-    if (item.left < bounds.left) strip.scrollLeft += item.left - bounds.left - 4;
-    if (item.right > bounds.right) strip.scrollLeft += item.right - bounds.right + 4;
-  }, [pendingSubject]);
+    function key(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      setFilterAt(null);
+      filterAt?.anchor.focus();
+    }
+    document.addEventListener("pointerdown", press, true);
+    document.addEventListener("keydown", key);
+    return () => {
+      document.removeEventListener("pointerdown", press, true);
+      document.removeEventListener("keydown", key);
+    };
+  }, [filterAt]);
+  useEffect(() => { setFilterAt(null); }, [active]);
+
+  function filterButton(enabled = true) {
+    return <button type="button" className="wp-flow-filter" aria-haspopup="dialog" aria-expanded={enabled && !!filterAt}
+      tabIndex={enabled ? undefined : -1} onClick={event => toggleFilter(event.currentTarget)}
+      aria-label={"Choose subject and topic. Showing " + filterLabel + (shownTopic ? ", " + shownTopic.metadata.title : "")}>
+      <SubjectAvatar subject={shownSubject} all={!shownSubject}/>
+      <span>{filterLabel}</span>
+      {shownTopic && <small>{shownTopic.metadata.title}</small>}
+      <ChevronDown size={14} strokeWidth={2} aria-hidden="true"/>
+    </button>;
+  }
 
   return (
-    <section className="wp-wrap wp-flow" aria-label="Flow">
+    <section ref={wrap} className="wp-wrap wp-flow" aria-label="Flow">
       <h1 className="sr-only">{(pinned && entries.find(entry => entry.id === pinned)?.metadata.title) || "Flow"}</h1>
-      <header className="wp-flow-discovery">
-        <nav
-          className="wp-flow-subjects wp-flow-scrollbar"
-          aria-label="Filter by subject"
-          ref={carousel}
-        >
-          <Link
-            to={filterUrl()}
-            className="wp-subject-option"
-            preventScrollReset
-            aria-current={pendingSubject == null ? "true" : undefined}
-          >
+      {filterAt && <div ref={filterPanel} className="wp-flow-filter-panel" role="dialog" aria-label="Choose subject and topic"
+        style={{ "--wp-filter-x": filterAt.x + "px", "--wp-filter-y": filterAt.y + "px" } as CSSProperties}>
+        <nav className="wp-flow-filter-subjects" aria-label="Filter by subject">
+          <Link to={filterUrl()} className="wp-subject-option" preventScrollReset
+            aria-current={pendingSubject == null ? "true" : undefined} onClick={() => setFilterAt(null)}>
             <SubjectAvatar all />
             <span>All</span>
           </Link>
-          {subjects.map((subject) => (
-            <Link
-              key={subject.id}
-              className="wp-subject-option"
-              to={filterUrl(subject.id)}
-              preventScrollReset
-              aria-current={pendingSubject === subject.id ? "true" : undefined}
-            >
+          {subjects.map(subject => (
+            <Link key={subject.id} className="wp-subject-option" to={filterUrl(subject.id)} preventScrollReset
+              aria-current={pendingSubject === subject.id ? "true" : undefined} onClick={() => setFilterAt(null)}>
               <SubjectAvatar subject={subject} />
               <span>{subject.metadata.title}</span>
             </Link>
           ))}
         </nav>
         {availableTopics.length > 0 && (
-          <details className="wp-flow-topics" ref={topicMenu}>
-            <summary className="wp-subject-option" data-selected={currentTopic ? "" : undefined}
-              aria-label={currentTopic ? "Topics: " + currentTopic.metadata.title : undefined}>
-              <SubjectAvatar subject={currentTopic} />
-              <span>{currentTopic?.metadata.title ?? "Topics"}</span>
-            </summary>
-            <nav
-              className="wp-flow-topic-list wp-flow-scrollbar"
-              aria-label="Filter by topic"
-            >
-              <Link
-                to={filterUrl(selectedSubject)}
-                aria-current={!filter.topic ? "true" : undefined}
-                preventScrollReset
-                onClick={() => {
-                  if (topicMenu.current) topicMenu.current.open = false;
-                }}
-              >
-                <SubjectAvatar all />
-                All topics
+          <nav className="wp-flow-filter-topics" aria-label="Filter by topic">
+            <Link to={filterUrl(selectedSubject)} preventScrollReset aria-current={!filter.topic ? "true" : undefined}
+              onClick={() => setFilterAt(null)}>
+              <SubjectAvatar all />
+              All topics
+            </Link>
+            {availableTopics.map(topic => (
+              <Link key={topic.id} to={filterUrl(selectedSubject, topic.id)} preventScrollReset
+                aria-current={filter.topic === topic.id ? "true" : undefined} onClick={() => setFilterAt(null)}>
+                <SubjectAvatar subject={topic} />
+                {topic.metadata.title}
               </Link>
-              {availableTopics.map((topic) => (
-                <Link
-                  key={topic.id}
-                  to={filterUrl(selectedSubject, topic.id)}
-                  preventScrollReset
-                  aria-current={filter.topic === topic.id ? "true" : undefined}
-                  onClick={() => {
-                    if (topicMenu.current) topicMenu.current.open = false;
-                  }}
-                >
-                  <SubjectAvatar subject={topic} />
-                  {topic.metadata.title}
-                </Link>
-              ))}
-            </nav>
-          </details>
+            ))}
+          </nav>
         )}
-      </header>
+      </div>}
       {changingFeed && <div className="wp-flow-list"><Skeleton variant="flow-card" label="Loading filtered Flows"/></div>}
       <div hidden={changingFeed}>
       {!first && !failed && <Skeleton variant="flow-card" label="Loading Flows"/>}
       {!first && failed && <button onClick={loadNext}>Retry loading Flows</button>}
       {first && !entries.length && (
-        <Empty>No Flows are available for these filters.</Empty>
+        <div className="wp-flow-empty">
+          {filterButton()}
+          <Empty>No Flows are available for these filters.</Empty>
+        </div>
       )}
       {entries.length > 0 && (
         <div ref={list} className="wp-flow-list">
@@ -381,6 +376,7 @@ function Feed({ loaderData }: Route.ComponentProps) {
                 style={format ? { "--wp-flow-ar": format } as CSSProperties : undefined}>
                 <div className="wp-flow-stage"><div className="wp-flow-pages">
                   <div className="wp-flow-frame" data-flow-player={entry.id}>
+                    {filterButton(isActive)}
                     {!summary?.revisionId && <p className="wp-player-status">Playback is unavailable.</p>}
                     {mounted && summary?.revisionId && (
                       <div className="wp-flow-player-slot" inert={!isActive}>

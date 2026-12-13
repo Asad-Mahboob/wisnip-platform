@@ -1,9 +1,9 @@
 import type { FlowHost } from "./flow-host";
 import { samplePlayback, viewingLevel, type PlaybackSample } from "./flow-history";
 import { Skeleton } from "./skeleton";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Captions, Maximize, Pause, Play, Volume2, VolumeX } from "lucide-react";
-import type { Production } from "../production";
+import type { JsonObject, Production } from "../production";
 import { ProductionRuntime, type RuntimeSnapshot } from "../runtime/production-runtime";
 import { AudioBufferCache } from "../runtime/audio/buffer-cache";
 import type { AssetUrlResolver, Resource } from "../resources";
@@ -53,6 +53,15 @@ function sharedPlaybackContext() {
 
 const publicAudioAssets = new AudioBufferCache(32 * 1024 * 1024);
 let rejectedHistoryViewer: string | undefined;
+
+/**
+ * Authored subtitle styling, with a platform floor on size: authored sizes are relative to the
+ * production, so on a phone they could shrink below comfortable reading size.
+ */
+function readableSubtitle(style: JsonObject): CSSProperties {
+  const authored = subtitleStyle(style);
+  return { ...authored, fontSize: `max(var(--wp-subtitle-min, 1rem), ${authored.fontSize})` };
+}
 
 export default function Player({ host, runtimeSource, entry, revision, active, playbackEnabled = true, mode, opening, start = 0, onPlayingChange, onPlayIntent, onPreparedChange, onFormat, reveal = true, fitExploration = false, onLibrary, inheritTheme }: {
   host?: FlowHost;
@@ -581,6 +590,21 @@ export default function Player({ host, runtimeSource, entry, revision, active, p
     return <>{parts}{subtitleCue.text.slice(end)}</>;
   }, [subtitleCue, openLibrary]);
   const clock = snapshot?.clock;
+  // While a Journey scene buffers, the prerendered video holds its last frame, paused, instead of being
+  // dropped (which revealed a stale or blank coded canvas). The clock is paused then, so sync is unchanged.
+  const heldSnapshot = useRef<RuntimeSnapshot | null>(null);
+  if (!sceneBuffering) heldSnapshot.current = snapshot;
+  const held = heldSnapshot.current;
+  const videoSnapshot = useMemo(() => !sceneBuffering ? snapshot : held && { ...held, clock: { ...held.clock, status: "paused" as const } },
+    [sceneBuffering, snapshot, held]);
+  // Brief stalls (seeks, scene look-ahead) resolve without an indicator, so it never flickers.
+  const stalled = settled && reveal && active && (!ready || waiting) && !audioUnavailable && !error && !background;
+  const [stallVisible, setStallVisible] = useState(false);
+  useEffect(() => {
+    if (!stalled) { setStallVisible(false); return; }
+    const timer = setTimeout(() => setStallVisible(true), 450);
+    return () => clearTimeout(timer);
+  }, [stalled]);
   return <div ref={surface} className={`wp-player wp-player-${mode}${fitExploration ? " wp-player-fit-exploration" : ""}${inheritTheme ? " wp-player-inherited-theme" : ""}`} onPointerMove={showControls}
     style={mode === "exploration" && !fitExploration && productionData ? { aspectRatio: productionData.settings.width + " / " + productionData.settings.height } : undefined}>
     {runtime && prepared && VisualPreview && <div className={videoActive || !reveal ? "relative invisible h-full" : "relative h-full"}>
@@ -592,23 +616,24 @@ export default function Player({ host, runtimeSource, entry, revision, active, p
     {runtime && productionData && !fitExploration && snapshot?.scene?.scene.prerender?.mode === "video" &&
       <div className={reveal ? undefined : "invisible"}>
         <Suspense fallback={null}>
-          <PrerenderedVideo production={productionData} runtime={runtime} snapshot={sceneBuffering ? null : snapshot}
+          <PrerenderedVideo production={productionData} runtime={runtime} snapshot={videoSnapshot}
             onActive={setVideoActive} onBuffering={value => playbackDiagnostic(value ? "video-fallback" : "video-recovered", { mode, entry })}
             fetchRevision={fetchRevision} resolveAsset={signedAsset}/>
         </Suspense>
       </div>}
     {videoActive && !background && !interactiveExploration && <div className="absolute inset-0" onClick={toggle}/>}
-    {subtitle && <div className="wp-subtitle" style={mode !== "flow" && typeof subtitleTrack?.style?.bottom === "number"
+    {subtitle && <div className="wp-subtitle-layer"><div className="wp-subtitle" style={mode !== "flow" && typeof subtitleTrack?.style?.bottom === "number"
       ? { bottom: Math.max(0, Math.min(90, subtitleTrack.style.bottom)) + "%" } : undefined}>
-      <span style={subtitleStyle(subtitleTrack?.style ?? {})}>{subtitleContent}</span>
-    </div>}
+      <span style={readableSubtitle(subtitleTrack?.style ?? {})}>{subtitleContent}</span>
+    </div></div>}
     {runtime && ready && !background && !error && snapshot?.interaction && <InteractionOverlay runtime={runtime} view={snapshot.interaction}
       onContinue={() => { if (!muted) unlock(true); showControls(); }} onActivity={showControls}/>}
     {indicator && <div className="wp-play-indicator" aria-hidden="true">{indicator === "play" ? <Play/> : <Pause/>}</div>}
     {(!settled || !reveal) && !error && !background &&
       <Skeleton variant={mode === "exploration" && !prepared ? "exploration" : "flow"} label="Loading playback"/>}
-    {settled && reveal && active && (!ready || waiting) && !audioUnavailable && !error && !background &&
-      <div className="wp-player-buffering" role="status">Buffering playback…</div>}
+    {stalled && stallVisible && <div className="wp-player-buffering" role="status">
+      <span className="wp-buffering-ring" aria-hidden="true"/><span className="sr-only">Buffering</span>
+    </div>}
     {audioUnavailable && !error && !background &&
       <div className="wp-player-status" role="alert">Audio is unavailable. <button onClick={audio}>Retry audio</button>
         <button onClick={() => setMuted(true)}>Continue muted</button></div>}

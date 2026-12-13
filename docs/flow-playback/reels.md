@@ -105,3 +105,36 @@ The layout probe (`flow-published.mjs after --verify-layout`) passes at 320, 360
   - The Summary fills the stage in at least one dimension.
   - On desktop, Exploration is flush against the Summary.
   - Existing gestures, the chevron and isolation checks still pass.
+
+## Refinements: subject selector, subtitles, buffering
+
+- **Subject selector.**
+  - The fixed subject strip is gone, so its height now goes to the stage.
+  - Each Flow's visual carries one translucent button at the top left, showing the selected subject's artistic avatar and name, and the topic when one is set. It is a flat fill rather than a backdrop blur, so the composited visual under it is not re-filtered every frame.
+  - The button opens a compact, non-modal panel beside it. The panel holds the same subject avatars, and below them the topics for the current subject, using the same filter URLs and pending state as before.
+  - The panel closes on Escape (returning focus to the button), on a press outside it, on choosing a filter, or when the active Flow changes.
+  - Only the active Flow's button is in the tab order. When a filter matches no Flows, the button appears above the empty-state message.
+- **Subtitles.**
+  - Authored styling is kept, with a platform floor applied as `max(var(--wp-subtitle-min), authored size)`. The floor is 1 rem (16 px) below 760 px and 1.125 rem (18 px) above.
+  - Cues render in a layer that is the player's size container, so authored `cqh` sizes resolve against the player.
+  - In Flow, cues sit above the seekbar's hit area and are inset clear of the audio control. On frames narrower than 22 rem, they lift above that control instead.
+  - Library references in cues stay interactive.
+- **Buffering.**
+  - The text message is replaced by a 2.5 rem accent arc on a small translucent disc. The arc rotates with a transform animation, so it stays on the compositor.
+  - The arc appears only after a stall has lasted 450 ms, so short stalls show nothing. In a slow-audio probe, the 150–170 ms stalls drew nothing and the 3–4 s stalls showed the arc.
+  - The visual is not dimmed and nothing moves.
+  - While a Journey scene buffers, the prerendered video keeps its last frame, paused, instead of being dropped, which used to reveal a stale coded canvas.
+- **First-paint ratio for pinned Flows.** The loader already awaits a pinned Flow's definition for its transcript, so it now also returns the frame ratio, and `/flow/<slug>` paints at the right shape. Desktop CLS fell from 0.064 to 0 now that "Nature Of Matter" is published square.
+
+Interleaved Lighthouse against `d6251a0`:
+
+| Run | Score | TBT | CLS |
+| --- | --- | --- | --- |
+| Mobile, 6 runs | 86.5 → 87 | 532 → 492 ms | 0.028 → 0 |
+| Desktop, 3 runs | 99 → 99 | — | 0.064 → 0 |
+
+Screenshots in [`reels/`](reels/):
+
+- `selector-*`: the selector button, and the panel open
+- `subtitles-*`: the fixture at 390 and 1366
+- `buffering-393.png`: the buffering indicator

@@ -39,7 +39,7 @@ function Block({ className = "", style }: { className?: string; style?: CSSPrope
 }
 
 export function Skeleton({ variant, label }: {
-  variant: "text" | "flow" | "video" | "flow-card" | "subject-carousel" | "exploration";
+  variant: "text" | "flow" | "video" | "flow-card" | "exploration";
   label: string;
 }) {
   return <div className={`wp-skeleton wp-skeleton-${variant}`} role="status">
@@ -50,9 +50,6 @@ export function Skeleton({ variant, label }: {
         <div className="wp-flow-right-page wp-skeleton-exploration"/>
       </div></div>
       <div className="wp-skeleton-caption"><div className="wp-skeleton-identity"><i/><span><i/><i/></span></div></div>
-    </div>}
-    {variant === "subject-carousel" && <div className="wp-skeleton-subject-strip" aria-hidden="true">
-      {[0, 1, 2, 3, 4, 5].map(item => <span key={item}><i/><i/></span>)}
     </div>}
     {variant === "text" && <div aria-hidden="true"><i/><i/><i/><i/></div>}
   </div>;
@@ -165,7 +162,6 @@ export function PublicPageSkeleton({ pathname, search }: { pathname: string; sea
       break;
     case "flow":
       return <section className="wp-wrap wp-flow" aria-label="Loading Flow">
-        <header className="wp-flow-discovery"><Skeleton variant="subject-carousel" label="Loading subjects"/></header>
         <div className="wp-flow-list"><Skeleton variant="flow-card" label="Loading Summary and Exploration"/></div>
       </section>;
     case "journeys": {

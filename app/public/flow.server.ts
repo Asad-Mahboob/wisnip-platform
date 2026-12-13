@@ -83,7 +83,8 @@ export async function loadFlow(request: Request, prepareOpening = false, context
     robots: filtered || url.searchParams.has("after") ? "noindex, follow" : undefined };
   const empty = { entries: [] as Publication[], taxonomy: [] as Publication[],
     reactions: [] as Awaited<ReturnType<typeof interactions>>, cursor: null as DiscoveryCursor | null,
-    needsLocal: false, localHints: false, filter, opening: null as OpeningFlow | null, start: 0, about: null as FlowAbout | null,
+    needsLocal: false, localHints: false, filter, opening: null as OpeningFlow | null,
+    format: null as { key: string; width: number; height: number } | null, start: 0, about: null as FlowAbout | null,
     seo: feedSeo, pinned: firstId ?? null };
   if (!session) return data(empty);
   const { supabase, viewer, headers } = session;
@@ -125,9 +126,14 @@ export async function loadFlow(request: Request, prepareOpening = false, context
       user ? interactions(supabase, entries.map(entry => entry.id)) : [],
       pinnedFlow ? aboutFlow(supabase, pinnedFlow, summary) : null,
     ]);
+    // A pinned Flow's definition is already awaited for its transcript, so its frame ratio is known before
+    // the first paint and the row does not shift from the default ratio.
+    const settings = pinnedFlow && summary ? (await summary)?.production.settings : undefined;
+    const format = settings && revision && settings.width > 0 && settings.height > 0
+      ? { key: first.id + ":" + revision, width: settings.width, height: settings.height } : null;
     const time = Number(url.searchParams.get("t"));
     const start = firstId === first?.id && time > 0 && time <= 86400 ? time : 0;
-    return { entries: entries.map(forClient), cursor, reactions, opening, start, pinned: pinnedFlow, described };
+    return { entries: entries.map(forClient), cursor, reactions, opening, start, pinned: pinnedFlow, described, format };
   });
   const [content, taxonomy] = await Promise.all([feed, taxonomyRequest]);
   if (firstId && prepareOpening && !content.pinned) throw new Response(null, { status: 404, headers });
