@@ -443,7 +443,9 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
           await page.keyboard.press("PageUp");
           await expect.poll(() => summaries.first().locator("iframe").count(), { timeout: 8000 }).toBe(1);
           await expect.poll(async () => Number(await slider.inputValue()), { timeout: 8000 }).toBeGreaterThan(duration / 2 - .2);
-          await page.getByRole("button", { name: "Next Flow" }).first().click();
+          // There is no next-Flow button any more: the keyboard (and swipe and wheel, above) advance.
+          expect(await page.getByRole("button", { name: "Next Flow" }).count()).toBe(0);
+          await page.keyboard.press("ArrowDown");
           await expect.poll(() => summaries.nth(1).locator("iframe").count(), { timeout: 8000 }).toBe(1);
 
           await summaries.nth(11).scrollIntoViewIfNeeded();
@@ -606,9 +608,29 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
         const title = (await row.locator(".wp-flow-caption h2").boundingBox())!;
         expect(title.y).toBeGreaterThan(frameBox.y + frameBox.height / 2);
         expect(title.y + title.height).toBeLessThanOrEqual(frameBox.y + frameBox.height);
+        // Phones: like, save and share stand in a column at the right edge above the caption row;
+        // Explore is right-aligned in that row, beside the audio control, with the title on the left.
         const actions = (await row.locator(".wp-flow-actions").boundingBox())!;
-        expect(actions.y).toBeGreaterThanOrEqual(title.y + title.height - 1);
-        expect(await row.getByRole("button", { name: "Next Flow" }).count()).toBe(1);
+        const caption = (await row.locator(".wp-flow-caption").boundingBox())!;
+        expect(actions.height).toBeGreaterThan(actions.width * 2);
+        expect(actions.y + actions.height).toBeLessThanOrEqual(caption.y);
+        expect(frameBox.x + frameBox.width - (actions.x + actions.width)).toBeLessThan(20);
+        for (const name of ["Like", "Save", "Share"]) {
+          const box = (await row.getByRole("button", { name, exact: true }).boundingBox())!;
+          expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+          expect(box.x).toBeCloseTo(actions.x, 0);
+        }
+        const explore = (await row.getByRole("button", { name: "Explore" }).boundingBox())!;
+        expect(frameBox.x + frameBox.width - (explore.x + explore.width)).toBeLessThan(20);
+        expect(explore.y).toBeGreaterThanOrEqual(caption.y - 1);
+        expect(title.x + title.width).toBeLessThanOrEqual(audioBox.x);
+        expect(audioBox.x + audioBox.width).toBeLessThanOrEqual(explore.x);
+        expect(await row.getByRole("button", { name: "Next Flow" }).count()).toBe(0);
+        // The navigation pill floats over the production: the visual runs to the viewport's bottom.
+        const nav = (await captionsPage.locator(".wp-bottom").boundingBox())!;
+        expect(frameBox.y + frameBox.height).toBeCloseTo(captionsPage.viewportSize()!.height, 0);
+        expect(nav.y + nav.height).toBeLessThan(frameBox.y + frameBox.height);
+        expect(nav.y).toBeGreaterThan(caption.y + caption.height);
         expect(await row.getByRole("link", { name: "Discuss" }).count()).toBe(0);
         await filter.click();
         const selector = captionsPage.getByRole("dialog", { name: "Choose subject and topic" });

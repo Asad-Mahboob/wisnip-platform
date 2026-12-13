@@ -51,7 +51,7 @@ export function Skeleton({ variant, label }: {
         <div className="wp-skeleton-summary"/>
         <div className="wp-flow-right-page wp-skeleton-exploration"/>
         <div className="wp-flow-meta wp-skeleton-meta"><i/><i/></div>
-        <div className="wp-flow-caption wp-skeleton-caption"><i/><span><i/><i/><i/></span></div>
+        <div className="wp-flow-caption wp-skeleton-caption"><i/><span><i/><i/><i/></span><b/></div>
       </div></div>
     </div>}
     {variant === "text" && <div aria-hidden="true"><i/><i/><i/><i/></div>}

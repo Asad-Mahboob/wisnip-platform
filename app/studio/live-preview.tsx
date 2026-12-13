@@ -529,6 +529,11 @@ function PresetSurface({ preset, guides, className, children }: {
       {guides && safe && <>
         <div className={band + " top-0 border-b"} style={{ height: safe.top }} aria-hidden="true" />
         <div className={band + " bottom-0 border-t"} style={{ height: safe.bottom }} aria-hidden="true" />
+        {preset.zones?.map(({ label, ...rect }) => <div key={label} aria-hidden="true" title={label}
+          className="pointer-events-none absolute border border-dashed border-[#8fd1ff] bg-[rgb(143_209_255/12%)]"
+          style={rect}>
+          <span className="absolute left-1 top-0.5 text-[10px] leading-none text-[#cfeaff]">{label}</span>
+        </div>)}
       </>}
     </div>
   </div>;

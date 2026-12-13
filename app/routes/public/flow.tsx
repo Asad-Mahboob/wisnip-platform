@@ -4,7 +4,7 @@ import { Skeleton } from "../../public/skeleton";
 import { emptyHints, type DiscoveryHints } from "../../public/flow-history.browser";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Link, useLocation, useNavigation } from "react-router";
-import { ChevronDown, Compass, ScrollText, SlidersHorizontal } from "lucide-react";
+import { Compass, ScrollText, SlidersHorizontal } from "lucide-react";
 import type { Route } from "./+types/flow";
 import { loadFlow, type FlowAbout } from "../../public/flow.server";
 import type { Publication } from "../../catalogue/published.server";
@@ -194,14 +194,12 @@ function Feed({ loaderData }: Route.ComponentProps) {
       const frame = row?.querySelector(".wp-flow-frame")?.getBoundingClientRect();
       const meta = row?.querySelector(".wp-flow-meta")?.getBoundingClientRect();
       const caption = row?.querySelector(".wp-flow-caption")?.getBoundingClientRect();
-      const title = row?.querySelector(".wp-flow-caption h2");
-      if (!frame || !meta || !caption || !title || !frame.height) return;
-      // Reserve the tallest caption (two title lines on phones), whichever Flow is measured.
-      const line = parseFloat(getComputedStyle(title).lineHeight) || 0;
-      const lines = line ? Math.round(title.getBoundingClientRect().height / line) : 1;
-      const spare = desktop ? 0 : Math.max(0, 2 - lines) * line;
+      if (!frame || !meta || !caption || !frame.height) return;
+      // The caption reserves its tallest state (two title lines on phones), so these insets are
+      // the same for every Flow. The phone actions column is documented, not inset: it covers
+      // only the right edge above the caption (docs/flow-playback/authoring.md).
       const next = { top: Math.max(0, Math.round(meta.bottom - frame.top)), right: 0,
-        bottom: Math.max(0, Math.round(frame.bottom - caption.top + spare)), left: 0 };
+        bottom: Math.max(0, Math.round(frame.bottom - caption.top)), left: 0 };
       setSafeArea(previous => previous && previous.top === next.top && previous.bottom === next.bottom ? previous : next);
     };
     measure();
@@ -384,7 +382,9 @@ function Feed({ loaderData }: Route.ComponentProps) {
             const explorationReady = settled === entry.id || !summary?.revisionId;
             const subjectLabel = subject?.metadata.title ?? "Uncategorized";
             return (
-              <article data-flow-row={entry.id} className="wp-flow-row" key={entry.id}>
+              <article data-flow-row={entry.id} className="wp-flow-row" key={entry.id}
+                // Phones place the audio control beside Explore; without one it takes Explore's place.
+                data-explore={associatedExploration ? "" : undefined}>
                 <div className="wp-flow-stage"><div className="wp-flow-pages">
                   <div className="wp-flow-frame" data-flow-player={entry.id}>
                     {!summary?.revisionId && <p className="wp-player-status">Playback is unavailable.</p>}
@@ -449,18 +449,16 @@ function Feed({ loaderData }: Route.ComponentProps) {
                         url={"/flow/" + entry.slug}
                       />
                       {about?.id === entry.id && <FlowNotes about={about}/>}
-                      {index < entries.length - 1 && <button className="wp-flow-advance" aria-label="Next Flow"
-                        onClick={event => { event.currentTarget.blur(); advance(1); }}><ChevronDown size={18} strokeWidth={1.75}/></button>}
-                      {associatedExploration && (
-                        <button
-                          className="wp-mobile wp-flow-explore"
-                          onClick={() => openExploration(entry)}
-                        >
-                          <Compass size={17} strokeWidth={1.75} />
-                          Explore
-                        </button>
-                      )}
                     </div>
+                    {associatedExploration && (
+                      <button
+                        className="wp-mobile wp-flow-explore"
+                        onClick={() => openExploration(entry)}
+                      >
+                        <Compass size={17} strokeWidth={1.75} />
+                        Explore
+                      </button>
+                    )}
                   </footer>
                 </div></div>
                 {!desktop && (isExploring || mounted && lastExploration === entry.id) && (

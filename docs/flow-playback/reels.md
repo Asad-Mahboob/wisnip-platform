@@ -305,3 +305,109 @@ Screenshots in [`immersive/`](immersive/):
 - the unmodified fixed-ratio original, letterboxed and not stretched;
 - the pure-white contrast fixture;
 - skeletons.
+
+## Final refinements: actions column, floating navigation, no chevron
+
+**Phones.**
+
+- Like, save and share (plus transcript where present) stand in a quiet
+  column of 44 px discs at the right edge, rising from just above the caption.
+  Each disc carries its own 52 % dark fill, so its icon keeps at least 4.2:1
+  over a pure-white production with no extra scrim on the picture. Counts sit
+  beneath their buttons.
+- The caption is one row: the title on the left (up to two balanced lines,
+  clamped), then the audio control, then Explore right-aligned as the only
+  filled control. That is the order of importance read left to right.
+- Moving audio into the caption row keeps the column at three or four discs.
+  An early version stacked audio on top, and the five-disc column climbed
+  halfway up the picture.
+- The navigation pill is now simply an overlay on the production. The visual
+  runs to the bottom of the viewport, no band is reserved beneath the pill, and
+  the seekbar is a hairline 8 px above it.
+  - The pill is a translucent disc of the stage's tone (64 %), with no
+    backdrop blur, which would cost a full-screen filter on every frame.
+  - The active destination's slot widens from 44 to 108 px over 360 ms on a
+    soft ease-out, and its name fades in 100 ms later. Leaving, the name fades
+    first.
+  - The pill keeps one size (256 × 52) and position on every page, nothing
+    animates continuously, and reduced motion turns the transitions off. Every
+    name stays in the accessibility tree, with `aria-current` on the active
+    item.
+- Every position derives from fixed tokens (`--wp-flow-row`,
+  `--wp-flow-action`, `--wp-flow-explore`), so nothing moves with title length
+  or between Flows. The caption measures 60 px at 320–430 px wide, and the
+  feed skeleton draws the same caption, column and Explore to the pixel.
+
+**Desktop** is unchanged: two flush 4:5 panels, with the actions as a pill at
+the bottom of the Exploration.
+
+**Swipe arrow removed** on both phone and desktop. Navigation is by swipe
+(scroll snapping), wheel, and ArrowUp/ArrowDown and PageUp/PageDown, as before.
+The browser test now advances with the keyboard.
+
+**Sizing standard.** `authoring.md` is rewritten as the official
+specification. It covers the reference canvas, content dimensions at 13
+measured viewports, the supported aspect range, every overlay zone (metadata,
+caption, audio, Explore, seekbar, navigation, actions column, subtitles) and
+render buffers. It also records the result of testing whether existing code
+already responds to real viewport dimensions; the short answer is that the
+dimensions arrive but only viewport-aware code uses them well.
+
+- Studio presets use the new phone inset (150 px) and draw the actions-column
+  and subtitle zones.
+- The AI rules and the `flow-authoring` skill describe both zones.
+- No engine change was needed for this round.
+
+**LCP: the 5.66 s, measured.** Interleaved first loads at 393 × 852 under
+*applied* Slow 4G (150 ms RTT, 1.6 Mbps) and 4× CPU, the conditions DevTools
+uses. Median LCP:
+
+| Condition | Route | `cb223d8` | Now |
+|---|---|---|---|
+| Warm server, 7 runs | `/flow` | 1.74 s | **1.31 s** |
+| Warm server, 7 runs | `/flow/nature-of-matter` | 1.68 s | **1.39 s** |
+| Lighthouse simulated mobile, 5 runs | `/flow` | 1.38 s | **1.02 s** (same in every run) |
+| Cold server, 4 runs | `/flow` | 2.68 s | 2.98 s |
+
+The cold-server row is dominated by TTFB, which ranged 1.2–6.6 s across runs.
+LCP lands 1.1–1.5 s after the first byte in every run.
+
+**Client side.** The HTML head listed a logo preload, 26 module preloads and
+a font preload *before* the three render-blocking stylesheets. On the local
+HTTP/1.1 server (six connections) the stylesheets queued behind scripts, and
+on any network they shared bandwidth with them, so `platform.css` finished at
+2.07 s and first paint waited for it.
+
+- `app/root.tsx` now issues high-priority stylesheet preloads from the route
+  manifest during render, ahead of the module preloads.
+- The page's JavaScript is unchanged (+1.7 KB).
+- Main-thread work dropped from 3.87 to 3.63 s.
+- TBT swings 300–1180 ms run to run in both builds, so its medians are noise.
+- CLS is 0.
+
+I also tested dropping the font preload. FCP improves (1.36 s), but the late
+font swap re-paints the title as a later LCP (3.40 s), so the preload stays.
+
+**Server side: the remaining seconds.** A cold server's first Flow request
+issues four parallel Supabase RPCs (`public_catalogue` ×2,
+`public_platform_status`, `wisnip_discover_flows`). Each takes 0.77–1.38 s,
+against 0.07–0.29 s once warm: connection setup plus the database's cold
+path. Then `public_production` runs sequentially for 0.2–0.4 s. Occasional
+cold database responses stretch TTFB to 6.6 s, which is where 5–7 s local LCPs
+come from. A warm server or kept-alive connections remove it. Warming at boot
+alone would not help: the HTTP client drops idle connections after about 4 s.
+This is a hosting decision and is documented, not changed.
+
+**Next opportunity (not taken).** The Flow page inlines the first production's
+snapshot in its loader data: 351 KB raw, ≈ 45 KB compressed of a 49 KB
+document. It is not on the LCP path (the title paints before the script tail
+arrives), but it costs ≈ 250 ms of transfer on Slow 4G before hydration.
+
+Screenshots in [`immersive/`](immersive/):
+
+- responsive drafts at 320, 393, 412, 1366 and 1920;
+- the fixed original;
+- the white contrast fixture;
+- `flag-only-*` (originals with only the responsive flag);
+- `nav-*` (states and mid-transition);
+- skeletons.

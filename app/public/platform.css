@@ -4731,7 +4731,7 @@ html:has(.wp-flow-list) {
 .wp-wrap.wp-flow .wp-flow-actions .wp-social {
   gap: 0;
 }
-.wp-platform .wp-flow .wp-flow-actions :is(.wp-social :is(a, button), .wp-flow-advance, .wp-flow-notes > summary) {
+.wp-platform .wp-flow .wp-flow-actions :is(.wp-social :is(a, button), .wp-flow-notes > summary) {
   display: grid;
   place-items: center;
   width: 2.5rem;
@@ -4746,7 +4746,7 @@ html:has(.wp-flow-list) {
   list-style: none;
   cursor: pointer;
 }
-.wp-platform .wp-flow .wp-flow-actions :is(.wp-social :is(a, button), .wp-flow-advance, .wp-flow-notes > summary):hover {
+.wp-platform .wp-flow .wp-flow-actions :is(.wp-social :is(a, button), .wp-flow-notes > summary):hover {
   background: rgb(255 255 255 / 10%);
 }
 .wp-wrap.wp-flow .wp-flow-notes > summary::-webkit-details-marker {
@@ -4771,9 +4771,6 @@ html:has(.wp-flow-list) {
   background: rgb(10 11 16 / 86%);
   font-size: 0.8125rem;
   white-space: nowrap;
-}
-.wp-wrap.wp-flow .wp-flow-advance svg {
-  opacity: 0.85;
 }
 .wp-wrap.wp-flow .wp-flow-notes {
   position: static;
@@ -4932,8 +4929,12 @@ html:has(.wp-flow-list) {
   }
 }
 
-/* Phones: the Summary fills the row and runs beneath the floating navigation;
-   the caption stacks the title over the actions, above the seekbar. */
+/* Phones: the Summary fills the row and the floating navigation sits on it.
+   Bottom up: navigation pill, seekbar, then one caption row (title left,
+   Explore right). Like, save, share and transcript stand in a column at the
+   right edge above Explore, with the audio control at its top. Every position
+   derives from fixed tokens, so nothing moves with title length or between
+   Flows. */
 @media (max-width: 759px) {
   .wp-platform:has(.wp-flow-list) {
     padding-bottom: 0;
@@ -4941,7 +4942,13 @@ html:has(.wp-flow-list) {
   .wp-wrap.wp-flow {
     --wp-flow-edge: 0.875rem;
     --wp-flow-meta: 3.5rem;
-    --wp-flow-base: calc(var(--wp-mobile-nav-offset) + var(--wp-nav-height) + 0.375rem);
+    --wp-flow-base: calc(var(--wp-mobile-nav-offset) + var(--wp-nav-height) + 0.5rem);
+    /* The caption row reserves two title lines. */
+    --wp-flow-row: 3.5rem;
+    --wp-flow-action: 2.75rem;
+    --wp-flow-action-gap: 0.875rem;
+    --wp-flow-explore: 6.5rem;
+    --wp-flow-column: calc(var(--wp-flow-base) + var(--wp-flow-seek) + var(--wp-flow-row) + 0.75rem);
   }
   .wp-wrap.wp-flow .wp-flow-row,
   .wp-wrap.wp-flow .wp-skeleton-flow-card {
@@ -4955,41 +4962,96 @@ html:has(.wp-flow-list) {
   .wp-wrap.wp-flow .wp-flow-pages {
     grid-template-columns: minmax(0, 1fr);
   }
-  .wp-wrap.wp-flow .wp-flow-caption {
-    grid-template-columns: minmax(0, 1fr);
-    row-gap: 0.5rem;
-    padding-bottom: calc(var(--wp-flow-seek) + 0.125rem);
+  .wp-wrap.wp-flow .wp-flow-pages > .wp-flow-caption {
+    bottom: calc(var(--wp-flow-base) + var(--wp-flow-seek));
+    display: grid;
+    /* Title | audio control (drawn by the player) | Explore. */
+    grid-template-columns: minmax(0, 1fr) var(--wp-flow-action) auto;
+    column-gap: 0.5rem;
+    align-items: end;
+    min-height: calc(var(--wp-flow-row) + 0.25rem);
+    padding: 0 var(--wp-flow-edge) 0.25rem;
   }
-  /* Phones allow two balanced lines; desktop titles stay on one. */
+  .wp-wrap.wp-flow .wp-flow-row:not([data-explore]) .wp-flow-pages > .wp-flow-caption {
+    grid-template-columns: minmax(0, 1fr) var(--wp-flow-action);
+  }
+  /* Up to two balanced lines; desktop titles stay on one. */
   .wp-wrap.wp-flow .wp-flow-caption h2 {
-    display: -webkit-box;
+    grid-column: 1;
     margin: 0;
+    padding: 0;
     font-size: 1.25rem;
     white-space: normal;
     text-wrap: balance;
+  }
+  /* The clamp lives on the link: a grid item's own -webkit-box is blockified. */
+  .wp-wrap.wp-flow .wp-flow-caption .wp-flow-title-link {
+    display: -webkit-box;
+    overflow: hidden;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
   }
   .wp-wrap.wp-flow .wp-flow-actions {
-    justify-self: stretch;
+    position: absolute;
+    right: var(--wp-flow-edge);
+    bottom: calc(var(--wp-flow-row) + 0.75rem);
+    flex-direction: column;
+    gap: var(--wp-flow-action-gap);
+    height: auto;
     padding: 0;
     border: 0;
     background: none;
     box-shadow: none;
   }
   .wp-wrap.wp-flow .wp-flow-actions .wp-social {
-    margin-inline-start: -0.5rem;
+    flex-direction: column;
+    gap: var(--wp-flow-action-gap);
   }
-  .wp-wrap.wp-flow .wp-flow-advance {
-    margin-inline: auto;
+  .wp-platform .wp-flow .wp-flow-actions :is(.wp-social :is(a, button), .wp-flow-notes > summary) {
+    position: relative;
+    width: var(--wp-flow-action);
+    height: var(--wp-flow-action);
+    border: 1px solid rgb(255 255 255 / 13%);
+    /* 52 %: white icons keep >= 4:1 even over a white production. */
+    background: rgb(10 11 16 / 52%);
+    box-shadow: 0 1px 8px rgb(0 0 0 / 16%);
+    transition: transform 0.12s ease, background-color 0.15s ease;
   }
-  .wp-wrap.wp-flow .wp-flow-actions > :last-child:not(.wp-flow-explore) {
-    margin-inline-end: auto;
+  .wp-platform .wp-flow .wp-flow-actions :is(.wp-social :is(a, button), .wp-flow-notes > summary):hover {
+    background: rgb(10 11 16 / 66%);
+  }
+  .wp-platform .wp-flow .wp-flow-actions :is(.wp-social :is(a, button), .wp-flow-notes > summary):active {
+    transform: scale(0.94);
+  }
+  /* A count sits under its button, inside the column's gap. */
+  .wp-wrap.wp-flow .wp-flow-actions .wp-social button > span {
+    position: absolute;
+    top: calc(100% + 0.0625rem);
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 0.6875rem;
+    font-weight: 600;
+    line-height: 0.8125rem;
+    text-shadow: 0 1px 3px rgb(0 0 0 / 70%);
+  }
+  .wp-wrap.wp-flow .wp-social :is([role="status"], [role="alert"]) {
+    right: calc(100% + 0.5rem);
+    bottom: 0;
+  }
+  .wp-wrap.wp-flow .wp-flow-notes[open] > .wp-flow-notes-body {
+    right: calc(100% + 0.5rem);
+    bottom: 0;
+    width: calc(100vw - 2 * var(--wp-flow-edge) - var(--wp-flow-action) - 0.5rem);
+    max-height: min(52cqh, 26rem);
   }
   .wp-platform .wp-flow .wp-flow-explore {
+    grid-column: 3;
+    align-self: end;
     flex: none;
     gap: 0.375rem;
-    min-height: 2.5rem;
+    width: var(--wp-flow-explore);
+    min-height: var(--wp-flow-action);
+    justify-content: center;
     padding-inline: 0.9rem 1rem;
     border: 0;
     border-radius: 999px;
@@ -5001,31 +5063,63 @@ html:has(.wp-flow-list) {
     box-shadow: 0 2px 12px rgb(0 0 0 / 25%);
   }
   .wp-wrap.wp-flow .wp-player-flow .wp-player-buttons {
-    bottom: calc(var(--wp-flow-base) + var(--wp-flow-seek) + 0.125rem + var(--wp-flow-actions) + 0.5rem - 0.5rem);
+    right: calc(var(--wp-flow-edge) + var(--wp-flow-explore) + 0.5rem);
+    bottom: calc(var(--wp-flow-base) + var(--wp-flow-seek) + 0.25rem);
+  }
+  .wp-wrap.wp-flow .wp-flow-row:not([data-explore]) .wp-player-flow .wp-player-buttons {
+    right: var(--wp-flow-edge);
+  }
+  .wp-platform .wp-flow .wp-player-flow .wp-player-buttons button:last-child {
+    width: var(--wp-flow-action);
+    height: var(--wp-flow-action);
   }
   .wp-wrap.wp-flow .wp-player-flow .wp-subtitle {
-    bottom: calc(var(--wp-flow-base) + var(--wp-flow-seek) + var(--wp-flow-actions) + 2 * var(--wp-flow-title) + 1.5rem);
+    left: var(--wp-flow-edge);
+    right: calc(var(--wp-flow-edge) + var(--wp-flow-action) + 0.75rem);
+    bottom: calc(var(--wp-flow-column) - 0.25rem);
   }
-  .wp-wrap.wp-flow .wp-skeleton-caption {
-    grid-template-columns: minmax(0, 1fr);
+  .wp-flow-scrim {
+    background:
+      linear-gradient(rgb(4 5 9 / 62%), rgb(4 5 9 / 56%) 2.75rem, rgb(4 5 9 / 24%) 4.75rem, rgb(4 5 9 / 0%))
+        top / 100% 7rem no-repeat,
+      linear-gradient(to top, rgb(4 5 9 / 64%), rgb(4 5 9 / 56%) calc(var(--wp-flow-base) + var(--wp-flow-seek) + var(--wp-flow-row)), rgb(4 5 9 / 0%))
+        bottom / 100% calc(var(--wp-flow-base) + var(--wp-flow-seek) + var(--wp-flow-row) + 3.5rem) no-repeat;
   }
   .wp-wrap.wp-flow .wp-skeleton-caption > i {
+    grid-column: 1;
+    align-self: end;
     margin: 0;
   }
   .wp-wrap.wp-flow .wp-skeleton-caption > span {
-    justify-self: stretch;
+    position: absolute;
+    right: var(--wp-flow-edge);
+    bottom: calc(var(--wp-flow-row) + 0.75rem);
+    flex-direction: column;
+    gap: var(--wp-flow-action-gap);
+    height: auto;
   }
-  .wp-wrap.wp-flow .wp-skeleton-caption > span i:last-child {
-    width: 6.5rem;
-    height: 2.5rem;
-    margin-left: auto;
+  .wp-wrap.wp-flow .wp-skeleton-caption > span i {
+    width: var(--wp-flow-action);
+    height: var(--wp-flow-action);
+  }
+  .wp-wrap.wp-flow .wp-skeleton-caption > b {
+    grid-column: 3;
+    align-self: end;
+    width: var(--wp-flow-explore);
+    height: var(--wp-flow-action);
     border-radius: 999px;
+    background: rgb(255 255 255 / 10%);
+    animation: wp-skeleton-pulse 1.6s ease-in-out infinite;
   }
 }
 @media (max-width: 350px) {
-  .wp-wrap.wp-flow { --wp-flow-edge: 0.625rem; }
-  .wp-platform .wp-flow .wp-flow-explore { padding-inline: 0.75rem; }
-  .wp-platform .wp-flow .wp-flow-actions :is(.wp-social :is(a, button), .wp-flow-advance, .wp-flow-notes > summary) { width: 2.25rem; }
+  .wp-wrap.wp-flow { --wp-flow-edge: 0.625rem; --wp-flow-action: 2.625rem; --wp-flow-action-gap: 0.75rem; }
+  .wp-wrap.wp-flow { --wp-flow-explore: 6rem; }
+}
+@media (min-width: 760px) {
+  .wp-wrap.wp-flow .wp-skeleton-caption > b {
+    display: none;
+  }
 }
 
 /* ---- Flow: subject and topic selector ------------------------------------ */
@@ -5207,14 +5301,17 @@ html:has(.wp-flow-list) {
 }
 
 /* ---- Compact mobile navigation ------------------------------------------- */
-/* A small floating pill: the current destination shows its icon and name in a
-   fixed-width slot, the others are icon-only 44 px targets around it, so the
-   pill never changes width or position between pages. Names stay in the
-   accessibility tree for every item. Over the immersive Flow the pill takes the
-   stage's dark tone so it sits within the visual rather than on top of it. */
+/* A small floating pill. The current destination shows its icon and name in a
+   fixed 6.75 rem slot, the others are 44 px icon targets, so the pill keeps one
+   width and position on every page. Changing destination slides the slot open
+   and fades the name in; nothing animates continuously. Names stay in the
+   accessibility tree for every item. On Flow the pill is an overlay on the
+   production: a translucent disc of the stage's tone, with no blur and no band
+   reserved beneath it. */
 @media (max-width: 759px) {
   .wp-platform {
     --wp-nav-height: 3.25rem;
+    --wp-nav-ease: cubic-bezier(0.22, 1, 0.36, 1);
     padding-bottom: calc(var(--wp-mobile-nav-offset) + var(--wp-nav-height) + 0.75rem);
   }
   .wp-platform .wp-bottom {
@@ -5226,22 +5323,32 @@ html:has(.wp-flow-list) {
     gap: 0.125rem;
     justify-content: center;
     align-items: center;
+    border: 1px solid color-mix(in srgb, var(--wp-border) 70%, transparent);
+    border-radius: 999px;
     background: color-mix(in srgb, var(--wp-surface) 92%, transparent);
-    box-shadow: 0 6px 24px rgb(0 0 0 / 14%);
+    box-shadow: 0 8px 28px rgb(0 0 0 / 13%), 0 1px 2px rgb(0 0 0 / 6%);
   }
   .wp-platform .wp-bottom a {
     flex: none;
     flex-direction: row;
-    gap: 0.4375rem;
+    justify-content: flex-start;
+    gap: 0;
     width: 2.75rem;
     min-width: 0;
     height: 2.75rem;
     min-height: 0;
-    padding: 0;
+    padding: 0 0 0 calc((2.75rem - 19px) / 2);
+    overflow: hidden;
+    border-radius: 999px;
     color: var(--wp-muted-text);
     font-size: 0.8125rem;
+    font-weight: 600;
     letter-spacing: 0.005em;
-    transition: width 0.22s cubic-bezier(0.2, 0.7, 0.2, 1), background-color 0.15s, color 0.15s;
+    transition: width 0.36s var(--wp-nav-ease), gap 0.36s var(--wp-nav-ease), padding 0.36s var(--wp-nav-ease),
+      background-color 0.24s ease, color 0.24s ease;
+  }
+  .wp-platform .wp-bottom a::after {
+    content: none;
   }
   .wp-platform .wp-bottom a svg {
     flex: none;
@@ -5249,38 +5356,46 @@ html:has(.wp-flow-list) {
     height: 19px;
   }
   .wp-platform .wp-bottom a > span {
+    max-width: 0;
     overflow: hidden;
     white-space: nowrap;
-  }
-  .wp-platform .wp-bottom a:not(.active) > span {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    clip-path: inset(50%);
+    opacity: 0;
+    transition: max-width 0.36s var(--wp-nav-ease), opacity 0.16s ease;
   }
   .wp-platform .wp-bottom a.active {
     width: 6.75rem;
+    gap: 0.4375rem;
+    padding-left: 0.875rem;
     color: var(--wp-accent-text);
-    background: color-mix(in srgb, var(--wp-primary) 14%, transparent);
+    background: color-mix(in srgb, var(--wp-primary) 15%, transparent);
+  }
+  .wp-platform .wp-bottom a.active > span {
+    max-width: 4.75rem;
+    opacity: 1;
+    transition: max-width 0.36s var(--wp-nav-ease), opacity 0.24s ease 0.1s;
   }
   .wp-platform .wp-bottom a:hover:not(.active) {
     color: var(--wp-text);
   }
+  .wp-platform .wp-bottom a:focus-visible {
+    outline: 2px solid var(--wp-primary);
+    outline-offset: -2px;
+  }
   .wp-platform:has(.wp-flow-list) .wp-bottom {
     --wp-text: #f6f4ef;
-    --wp-muted-text: rgb(246 244 239 / 66%);
-    --wp-accent-text: #d4ceff;
-    border-color: rgb(255 255 255 / 10%);
-    background: rgb(14 15 21 / 86%);
-    box-shadow: 0 6px 24px rgb(0 0 0 / 32%);
+    --wp-muted-text: rgb(246 244 239 / 72%);
+    --wp-accent-text: #ffffff;
+    border-color: rgb(255 255 255 / 12%);
+    background: rgb(12 13 18 / 64%);
+    box-shadow: 0 6px 22px rgb(0 0 0 / 24%);
     color-scheme: dark;
   }
   .wp-platform:has(.wp-flow-list) .wp-bottom a.active {
-    background: color-mix(in srgb, var(--wp-primary) 30%, rgb(14 15 21));
+    background: color-mix(in srgb, var(--wp-primary) 58%, transparent);
   }
 }
 @media (max-width: 759px) and (prefers-reduced-motion: reduce) {
-  .wp-platform .wp-bottom a {
+  .wp-platform .wp-bottom :is(a, a > span) {
     transition: none;
   }
 }

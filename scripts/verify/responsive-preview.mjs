@@ -118,6 +118,8 @@ try {
             const box = selector => { const b = document.querySelector(selector)?.getBoundingClientRect(); return b && [b.x, b.y, b.width, b.height].map(Math.round); };
             return { frame: box(".wp-flow-frame"), iframe: box(".wp-flow-frame iframe"), meta: box(".wp-flow-meta"), caption: box(".wp-flow-caption") };
           });
+          // PROBE: an expression evaluated in the page, e.g. to read computed styles while debugging layout.
+          if (process.env.PROBE) console.log("probe", JSON.stringify(await page.evaluate(process.env.PROBE).catch(error => String(error))));
           report.push({ flow: row.metadata.title, width, height, scheme, name, geometry, errors });
           console.log(name, JSON.stringify(geometry), errors.join(" | "));
           await context.close();
