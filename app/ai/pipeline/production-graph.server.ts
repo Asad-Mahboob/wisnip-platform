@@ -291,7 +291,7 @@ export function buildProductionGraph(deps: PipelineDeps, checkpointer: BaseCheck
   const ask = async <T>(purpose: Stage, schema: z.ZodType<T>, name: string, prompt: string, s: PipelineState | null,
     role: "reasoning" | "planning" | "writing" | "evaluation" = "reasoning") => {
     const skills = await skillsFor(purpose, prompt);
-    return gateway.structured({ purpose: "pipeline." + purpose, name, schema, signal, preferred: deps.preferredModel, maxTokens: 12_000, stream: true,
+    return gateway.structured({ purpose: "pipeline." + purpose, name, schema, signal, preferred: deps.preferredModel, maxTokens: 32_768, complexity: "demanding", stream: true,
       continuation: true, requirements: { role },
       messages: [{ role: "system", content: SYSTEM + skills }, { role: "user", content: prompt + (s ? contract(s) : "") + guidance() }] }).then((r) => r.value);
   };
@@ -496,7 +496,7 @@ export function buildProductionGraph(deps: PipelineDeps, checkpointer: BaseCheck
     ];
     for (let round = 0; round < 3; round++) {
       const result = await gateway.complete({ purpose: "pipeline.code", requirements: { role: "coding" }, preferred: deps.preferredModel,
-        messages, maxTokens: 16_000, temperature: 0.4, signal, stream: true, continuation: true });
+      messages, maxTokens: 65_536, complexity: "demanding", temperature: 0.4, signal, stream: true, continuation: true });
       const source = extractCode(result.content);
       const base = source ? checkSceneCode({ language: "jsx", source }, aliases) : { ok: false as const, errors: ["No code block was returned."] };
       const lint = source && base.ok ? lintSceneRuntime(source, mode) : [];
@@ -736,7 +736,7 @@ export function buildProductionGraph(deps: PipelineDeps, checkpointer: BaseCheck
       const skills = await skillsFor("evaluate", text, 2);
       let failure: string | undefined;
       const judged = await gateway.structured({ purpose: "pipeline.evaluate", name: "evaluation", schema: evaluationSchema, signal, stream: true,
-        requirements: { vision: frames.length > 0, role: frames.length ? "vision" : "evaluation" }, maxTokens: 8_000,
+        requirements: { vision: frames.length > 0, role: frames.length ? "vision" : "evaluation" }, maxTokens: 32_768, complexity: "demanding",
         messages: [{ role: "system", content: "You are an exacting, independent reviewer of visual media (art direction, cinematography, animation, accuracy and usability). Judge only the evidence." + skills }, { role: "user", content }] })
         .then((r) => r.value as ModelEvaluation, (error: unknown) => {
           // A failed review must not discard a finished draft: record it and rely on objective evidence.

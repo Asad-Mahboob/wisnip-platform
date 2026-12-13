@@ -58,7 +58,8 @@ export function createAssistantExecutor(deps: {
     const ctx = { ...toolContext(x, deps.capabilities(x)), gateway };
     const graph = buildAssistantGraph({ gateway, tools: deps.tools, ctx, authority: jobAuthority(x.job.mode, input), humanText: input.humanText,
       context: input.context, preferredModel: input.preferredModel, guidance: x.guidance }, x.checkpointer);
-    const config = { configurable: { thread_id: x.job.id }, signal: x.signal, durability: "sync" as const, recursionLimit: 120 };
+    const config = { configurable: { thread_id: x.job.id }, signal: x.signal, durability: "sync" as const,
+      recursionLimit: Math.max(240, Math.min(1000, x.budget.limits.maxModelCallsPerJob + x.budget.limits.maxToolCallsPerJob + 40)) };
     let run: unknown = { messages: input.messages };
     if (await x.store.getCheckpoint(x.job.id, "")) {
       const snapshot = await graph.getState(config);

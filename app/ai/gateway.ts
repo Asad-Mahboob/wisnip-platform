@@ -7,12 +7,13 @@ import { complete as defaultComplete, parseJsonOutput, type CompletionRequest, t
 import { ProviderError, toProviderError } from "./providers/errors";
 import { sleep, withRetry, type RetryPolicy } from "./providers/retry";
 import { BudgetExceeded } from "./budget";
-import type { AiEvent, ChatMessage, ModelConfig, ModelDescriptor, ModelRequirements } from "./types";
+import type { AiEvent, ChatMessage, ModelConfig, ModelDescriptor, ModelRequirements, ModelRole } from "./types";
 
 export type UsageRecord = {
   providerId: string; model: string; purpose: string;
   status: "ok" | "error" | "rate_limited" | "timeout" | "cancelled";
-  promptTokens: number; completionTokens: number; latencyMs: number; error?: string;
+  promptTokens: number; completionTokens: number; reasoningTokens?: number; cachedPromptTokens?: number;
+  latencyMs: number; firstTokenMs?: number; error?: string; estimate?: boolean;
 };
 
 export type GatewayDeps = {
@@ -41,6 +42,8 @@ export type GatewayRequest = {
   maxCandidates?: number;
   /** Continue output cut off by the token limit or a stalled stream (long code, documents). */
   continuation?: boolean;
+  /** Routing hint derived from task scope; it never overrides an explicit model selection. */
+  complexity?: "simple" | "standard" | "demanding";
 };
 
 export type GatewayResult = CompletionResult & { modelId: string; providerId: string; continuations?: number };
@@ -85,7 +88,9 @@ export class ModelGateway {
     const medium = mediumOf(request.messages);
     const requirements: ModelRequirements = { chat: true, ...request.requirements,
       ...(request.tools?.length ? { tools: true } : {}), ...(medium === "vision" ? { vision: true } : medium === "audio" ? { audio: true } : {}) };
-    const routed = await this.candidates(requirements, request.preferred);
+    const all = await this.deps.models();
+    const routed = routeModels(all, requirements, { preferred: request.preferred, health: this.health, complexity: request.complexity,
+      budgetMs: request.timeoutMs });
     if (!routed.length)
       throw new NoModelAvailable("No enabled model satisfies " + describe(requirements) + ". Probe models in AI administration.");
     // Media circuits: skip models whose image/audio path recently failed; fail fast when none remain.
@@ -107,8 +112,13 @@ export class ModelGateway {
       const capabilities = effectiveCapabilities(model);
       const config: ModelConfig = model.config ?? {};
       this.deps.budget?.chargeModel();
-      this.deps.emit?.({ type: "model", model: model.model, purpose: request.purpose });
+      const role = requirements.role as ModelRole | undefined;
+      this.deps.emit?.({ type: "model", model: model.model, purpose: request.purpose,
+        reason: `Selected for ${request.purpose}: ${role && model.roles.includes(role) ? `declared ${role} role` : "capability match"}; ` +
+          `${role && model.reliability?.roles[role]?.passRate !== undefined ? "measured benchmark fit available" : "benchmark history unavailable"}`,
+        candidates: candidates.map((candidate) => candidate.model) });
       const started = Date.now();
+      let firstTokenMs: number | undefined;
       const budget = this.deps.budget;
       const signal = budget ? (request.signal ? AbortSignal.any([request.signal, budget.signal]) : budget.signal) : request.signal;
       const stream = (request.stream ?? config.stream ?? false) && !!capabilities.stream;
@@ -120,14 +130,14 @@ export class ModelGateway {
           tools: request.tools,
           schema: request.schema && capabilities.json ? request.schema : undefined,
           stream,
-          maxTokens: Math.min(request.maxTokens ?? 4096, config.maxOutputTokens ?? Number.MAX_SAFE_INTEGER, model.maxOutputTokens ?? Number.MAX_SAFE_INTEGER,
+          maxTokens: Math.min(request.maxTokens ?? (request.complexity === "demanding" ? 65536 : 16384), config.maxOutputTokens ?? Number.MAX_SAFE_INTEGER, model.maxOutputTokens ?? Number.MAX_SAFE_INTEGER,
             this.deps.budget?.limits.maxOutputTokens ?? Number.MAX_SAFE_INTEGER),
           temperature: request.temperature ?? config.temperature,
           timeoutMs,
           firstTokenTimeoutMs: stream ? config.firstTokenTimeoutMs ?? STREAM_DEFAULTS.firstTokenTimeoutMs : undefined,
           idleTimeoutMs: stream ? config.idleTimeoutMs ?? STREAM_DEFAULTS.idleTimeoutMs : undefined,
           signal,
-          onDelta: request.onDelta,
+          onDelta: (delta) => { firstTokenMs ??= Date.now() - started; request.onDelta?.(delta); },
         }), {
           policy: this.deps.retry,
           signal,
@@ -147,7 +157,8 @@ export class ModelGateway {
         const record = (r: CompletionResult, purpose: string) => {
           this.deps.budget?.recordTokens(r.usage.promptTokens, r.usage.completionTokens);
           void this.deps.recordUsage?.({ providerId: model.providerId, model: model.model, purpose, status: "ok",
-            promptTokens: r.usage.promptTokens, completionTokens: r.usage.completionTokens, latencyMs: r.latencyMs });
+            promptTokens: r.usage.promptTokens, completionTokens: r.usage.completionTokens,
+            reasoningTokens: r.usage.reasoningTokens, cachedPromptTokens: r.usage.cachedPromptTokens, firstTokenMs, latencyMs: r.latencyMs });
         };
         record(result, request.purpose);
         let continuations = 0;

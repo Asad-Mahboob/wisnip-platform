@@ -39,6 +39,8 @@ const State = Annotation.Root({
   images: Annotation<{ tool: string; ref: string; labels: string[] }[]>({ reducer: (_current, update) => update, default: () => [] }),
   calls: Annotation<CallRecord[]>({ reducer: (_current, update) => update, default: () => [] }),
   stalled: Annotation<number>({ reducer: (_current, update) => update, default: () => 0 }),
+  /** Number of justified model transitions in this turn after repeated tool failures. */
+  fallbacks: Annotation<number>({ reducer: (_current, update) => update, default: () => 0 }),
   /** Corrective re-prompts used in this turn (empty reply, announced-but-not-executed action, cut-off reply). */
   nudges: Annotation<number>({ reducer: (_current, update) => update, default: () => 0 }),
   retry: Annotation<boolean>({ reducer: (_current, update) => update, default: () => false }),
@@ -54,7 +56,6 @@ const permissionSpec: ToolSpec = { name: PERMISSION_TOOL, parameters: { type: "o
   description: "Ask the administrator, with a one-click card, for permission to change drafts in this turn — use when their message seems to want a change " +
     "(e.g. \"the lighting is too dark\") but did not clearly ask for it. Not for publication. If they decline, discuss instead." };
 
-const MAX_NUDGES = 2;
 /** A reply that announces work it has not done ("I'll now fix…", "Let me render…") instead of doing it. */
 export function announcesAction(text: string): boolean {
   const tail = text.trim().slice(-400);
@@ -251,7 +252,9 @@ export function compactArguments(raw: string, limit = 300): string {
 
 export function buildAssistantGraph(deps: AssistantDeps, checkpointer: BaseCheckpointSaver) {
   const { gateway, tools, ctx } = deps;
-  const maxSteps = deps.maxSteps ?? 30;
+  // The durable job budget and repeated-result detector are the safety boundaries. A fixed
+  // 30-step ceiling made productive render/inspect/refine work appear complete too early.
+  const maxSteps = deps.maxSteps ?? 200;
   const authorityOf = (state: AssistantState): TurnAuthority => state.authority ?? deps.authority;
 
   let catalogPromise: ReturnType<typeof loadSkillCatalog> | null = null;
@@ -357,15 +360,16 @@ export function buildAssistantGraph(deps: AssistantDeps, checkpointer: BaseCheck
       (more ? "\n\nMORE TOOLS: call use_tools to add a group when you need it (any tool you name still runs if authorised):\n" + more : "");
     const ask = (messages: ChatMessage[], seeing: boolean) => gateway.complete({
       purpose: "assistant",
-      requirements: { tools: specs.length > 0, ...(seeing ? { vision: true } : {}), role: seeing ? "vision" : "reasoning" },
-      preferred: deps.preferredModel,
+      requirements: { tools: specs.length > 0, ...(seeing ? { vision: true } : {}), role: seeing ? "vision" : state.fallbacks ? "coding" : "reasoning" },
+      // Respect the human's selected model until repeated tool failures justify one bounded transition.
+      preferred: state.fallbacks ? null : deps.preferredModel,
       messages: [{ role: "system", content: system }, ...messages,
         ...((deps.guidance?.() ?? []).length ? [{ role: "user" as const, content: "Guidance from the administrator while you were working (follow it; it overrides earlier plans):\n" +
           deps.guidance!().map((text) => "- " + text).join("\n") }] : [])],
       tools: specs,
       stream: true,
       // Reasoning models spend part of this on hidden reasoning; too small a limit yields empty replies.
-      maxTokens: state.nudges ? 16_000 : 12_000,
+      maxTokens: state.nudges ? 32_768 : 24_576,
       signal: ctx.signal,
       onDelta: (delta) => {
         if (delta.text) ctx.emit({ type: "delta", text: delta.text });
@@ -391,7 +395,8 @@ export function buildAssistantGraph(deps: AssistantDeps, checkpointer: BaseCheck
       const cut = !empty && (result.finishReason === "length" || result.finishReason === "stalled" || result.finishReason === "timeout");
       // Announcing work ("I'll render it now") instead of doing it is a failure whenever a tool could do it.
       const promised = !empty && !cut && specs.length > 0 && announcesAction(result.content);
-      if ((empty || cut || promised) && state.nudges < MAX_NUDGES) {
+      // Nudges consume the normal durable model-call budget; they are not a terminal two-round cap.
+      if (empty || cut || promised) {
         const reason = empty ? "empty" : cut ? "cut-off" : "announced-without-acting";
         ctx.emit({ type: "retry", model: result.model, attempt: state.nudges + 1, delayMs: 0, reason: "assistant:" + reason });
         const nudge = empty
@@ -420,6 +425,7 @@ export function buildAssistantGraph(deps: AssistantDeps, checkpointer: BaseCheck
     let images = state.images;
     let calls = state.calls;
     let stalled = state.stalled;
+    let fallbacks = state.fallbacks;
     const authority = authorityOf(state);
     if (call.name === PERMISSION_TOOL) return requestPermission(state, call, rest, authority);
     try {
@@ -485,11 +491,16 @@ export function buildAssistantGraph(deps: AssistantDeps, checkpointer: BaseCheck
         sameFailure = (earlier?.count ?? 0) + 1;
         calls = earlier ? calls.map((record) => record === earlier ? { ...record, count: sameFailure } : record)
           : [...calls, { signature: failure, resultHash: "", count: 1 }].slice(-60);
+        if (sameFailure >= 2 && fallbacks === 0) {
+          fallbacks = 1;
+          ctx.emit({ type: "retry", model: "auto", attempt: 1, delayMs: 0, reason: "model-switch:repeated-tool-failure" });
+        }
       }
       const repeat = previous && previous.resultHash === resultHash
         ? { note: "This call repeated an earlier one and the result is unchanged; do not call it again." }
         : sameFailure >= 2 ? { note: `${call.name} has now failed ${sameFailure} times with this same error. Do not retry it the same way: read the error, change the approach (shape of the arguments, a different tool, or load the relevant skill), or stop and tell the human what is blocking.` } : {};
-      content = JSON.stringify({ ok: result.ok, summary: result.summary, data: forModel(result.data), ...imageNote, ...repeat });
+      content = JSON.stringify({ ok: result.ok, summary: result.summary, data: forModel(result.data), ...imageNote, ...repeat,
+        ...(fallbacks ? { note: "Repeated tool failures triggered one bounded switch to an automatically selected coding model." } : {}) });
     } catch (error) {
       if (!(error instanceof ToolDenied)) throw error;
       ctx.emit({ type: "tool.end", callId: call.id, tool: call.name, ok: false, summary: error.message });
@@ -497,10 +508,15 @@ export function buildAssistantGraph(deps: AssistantDeps, checkpointer: BaseCheck
       const earlier = calls.find((record) => record.signature === failure);
       const count = (earlier?.count ?? 0) + 1;
       calls = earlier ? calls.map((record) => record === earlier ? { ...record, count } : record) : [...calls, { signature: failure, resultHash: "", count: 1 }].slice(-60);
+      if (count >= 2 && fallbacks === 0) {
+        fallbacks = 1;
+        ctx.emit({ type: "retry", model: "auto", attempt: 1, delayMs: 0, reason: "model-switch:repeated-tool-failure" });
+      }
       content = JSON.stringify({ ok: false, summary: error.message,
-        ...(count >= 2 ? { note: `Refused ${count} times for the same reason: change the arguments to match the schema, or stop and explain.` } : {}) });
+        ...(count >= 2 ? { note: `Refused ${count} times for the same reason: change the arguments to match the schema, or stop and explain.` } : {}),
+        ...(fallbacks ? { fallback: "A coding-capable fallback model will handle the next step." } : {}) });
     }
-    return finish([{ role: "tool", toolCallId: call.id, name: call.name, content }], rest, images, calls, stalled);
+    return finish([{ role: "tool", toolCallId: call.id, name: call.name, content }], rest, images, calls, stalled, fallbacks);
   }
 
   /**
@@ -536,10 +552,10 @@ export function buildAssistantGraph(deps: AssistantDeps, checkpointer: BaseCheck
   }
 
   /** Tool results first; images only after the last result of the batch (tool-call protocol order). */
-  function finish(messages: ChatMessage[], rest: ToolCall[], images: AssistantState["images"], calls: CallRecord[], stalled: number) {
-    if (rest.length) return { messages, pending: rest, images, calls, stalled };
+  function finish(messages: ChatMessage[], rest: ToolCall[], images: AssistantState["images"], calls: CallRecord[], stalled: number, fallbacks = 0) {
+    if (rest.length) return { messages, pending: rest, images, calls, stalled, fallbacks };
     const flushed = flushImages(images);
-    return { messages: [...messages, ...flushed.messages], pending: rest, images: flushed.images, calls, stalled };
+    return { messages: [...messages, ...flushed.messages], pending: rest, images: flushed.images, calls, stalled, fallbacks };
   }
 
   function flushImages(images: AssistantState["images"]): { messages: ChatMessage[]; images: AssistantState["images"] } {

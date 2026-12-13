@@ -18,6 +18,7 @@ export type JobView = {
   progress?: { completed: number; total: number; label?: string };
   models: string[];
   retries: number;
+  usage?: { elapsedMs: number; activeMs: number; promptTokens: number; completionTokens: number; reasoningTokens?: number; cachedPromptTokens?: number; modelCalls: number; toolCalls: number; currentOperation?: string };
   artifacts: { kind: string; name: string; summary?: string }[];
   frames: { frame: number; dataUrl: string }[];
   plan: { title: string; detail?: string }[];
@@ -68,6 +69,7 @@ export function reduceJobEvent(view: JobView, event: AiEvent & { id?: number }):
       break;
     }
     case "progress": next.progress = { completed: event.completed, total: event.total, label: event.label }; break;
+    case "usage": next.usage = event; break;
     case "model": if (!view.models.includes(event.model)) next.models = [...view.models, event.model]; break;
     case "retry": next.retries = view.retries + 1; break;
     case "artifact": next.artifacts = [...view.artifacts, { kind: event.kind, name: event.name, summary: event.summary }].slice(-30); break;

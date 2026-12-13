@@ -75,7 +75,15 @@ export class ModelHealth {
 }
 
 export type Medium = "vision" | "audio";
-export type RouteOptions = { preferred?: string | null; health?: ModelHealth; exclude?: Set<string> };
+export type RouteOptions = {
+  preferred?: string | null;
+  health?: ModelHealth;
+  exclude?: Set<string>;
+  /** Simple work favours responsiveness; demanding work favours measured quality. */
+  complexity?: "simple" | "standard" | "demanding";
+  /** A soft latency target used to avoid known-slow candidates on inexpensive work. */
+  budgetMs?: number;
+};
 
 /** Measured as unreliable: most recent live calls failed (enough samples to mean something). */
 export function unreliable(model: ModelDescriptor) {
@@ -89,6 +97,20 @@ export function measuredFit(model: ModelDescriptor, role?: ModelRole) {
   return entry && entry.samples >= 2 ? entry.passRate : null;
 }
 
+export function routingReason(model: ModelDescriptor, requirements: ModelRequirements, options: RouteOptions = {}) {
+  const role = requirements.role;
+  const fit = measuredFit(model, role);
+  const parts = [
+    role ? `role=${role}` : "general chat",
+    `capabilities=${Object.entries(effectiveCapabilities(model)).filter(([, value]) => value).map(([key]) => key).join(",")}`,
+    fit === null ? "no benchmark history" : `measured fit=${Math.round(fit * 100)}%`,
+  ];
+  if (options.complexity) parts.push(`complexity=${options.complexity}`);
+  if (options.budgetMs !== undefined) parts.push(`latency budget=${options.budgetMs}ms`);
+  if (options.preferred && (model.id === options.preferred || model.model === options.preferred)) parts.push("explicitly selected");
+  return parts.join("; ");
+}
+
 /** Returns candidates in the order they should be attempted. */
 export function routeModels(models: ModelDescriptor[], requirements: ModelRequirements, options: RouteOptions = {}): ModelDescriptor[] {
   const role = requirements.role;
@@ -96,12 +118,14 @@ export function routeModels(models: ModelDescriptor[], requirements: ModelRequir
   const score = (model: ModelDescriptor) => [
     options.preferred && (model.id === options.preferred || model.model === options.preferred) ? 0 : 1,
     options.health?.coolingDown(model.id) ? 1 : 0,
+    options.budgetMs !== undefined && (model.probe.latencyMs ?? 60_000) > options.budgetMs ? 1 : 0,
     role && model.roles.includes(role) ? 0 : 1,
     unreliable(model) ? 1 : 0,
-    model.priority,
     // Measured fitness for this kind of task (benchmarks), before conventional size hints.
     -Math.round(10 * (measuredFit(model, role) ?? 0.5)),
-    role === "fast" ? (model.probe.latencyMs ?? 60_000) : role && qualityRoles.includes(role) ? -sizeHint(model.model) : 0,
+    options.complexity === "demanding" && role && qualityRoles.includes(role) ? 0 : model.priority,
+    options.complexity === "simple" || role === "fast" ? (model.probe.latencyMs ?? 60_000) : role && qualityRoles.includes(role) ? -sizeHint(model.model) : 0,
+    options.complexity === "simple" ? (model.config?.costPer1kTokens ?? Number.MAX_SAFE_INTEGER) : 0,
     model.probe.latencyMs ?? 60_000,
   ];
   return eligible.sort((a, b) => {

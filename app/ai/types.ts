@@ -105,12 +105,15 @@ export type ModelConfig = Partial<{
   maxOutputTokens: number;      // per-request output cap (continuation produces more)
   continuationRounds: number;   // how many times truncated output may be continued
   temperature: number;
+  /** Optional provider price in USD per 1K tokens; used only as a budget tie-breaker. */
+  costPer1kTokens: number;
   notes: string;
 }>;
 
 export type ModelRequirements = Partial<Record<keyof ModelCapabilities, boolean>> & { role?: ModelRole };
 
-export type TokenUsage = { promptTokens: number; completionTokens: number };
+/** Provider telemetry. Optional fields remain absent when an endpoint does not report them. */
+export type TokenUsage = { promptTokens: number; completionTokens: number; reasoningTokens?: number; cachedPromptTokens?: number };
 
 /**
  * read: no writes. memory: writes only the AI's own creative working memory (never content).
@@ -155,7 +158,8 @@ export type AiEvent =
   | { type: "approval.decided"; approvalId: string; approved: boolean }
   | { type: "stage"; stage: string; state: "start" | "done" | "skipped" | "failed"; detail?: string }
   | { type: "progress"; completed: number; total: number; label?: string }
-  | { type: "model"; model: string; purpose: string }
+  | { type: "usage"; elapsedMs: number; activeMs: number; promptTokens: number; completionTokens: number; reasoningTokens?: number; cachedPromptTokens?: number; modelCalls: number; toolCalls: number; currentOperation?: string }
+  | { type: "model"; model: string; purpose: string; reason?: string; candidates?: string[] }
   | { type: "retry"; model: string; attempt: number; delayMs: number; reason: string }
   | { type: "artifact"; kind: string; name: string; summary?: string }
   | { type: "frames"; images: { frame: number; dataUrl: string }[] }

@@ -10,7 +10,7 @@ import { probeModel } from "../../ai/models/probe";
 import { listModels as listProviderModels } from "../../ai/providers/openai-compatible";
 import { effectiveCapabilities, isAvailable } from "../../ai/models/router";
 import type { AiStore, JobRow, MessageRow } from "../../ai/persistence/store";
-import { BENCHMARK_TASKS, runTask, saveBenchmarks } from "../../ai/models/benchmark.server";
+import { BENCHMARK_TASKS, mapWithConcurrency, runTask, saveBenchmarks } from "../../ai/models/benchmark.server";
 import { classifyTurn } from "../../ai/intent";
 import { LEGACY_AI_MODES, FINISHED_STATUSES, RESUMABLE_STATUSES, MODEL_ROLES, type AiEvent, type ChatMessage, type ContentPart } from "../../ai/types";
 import { validatedMutationOrigin } from "../../lib/request-origin.server";
@@ -40,7 +40,7 @@ const intents = z.discriminatedUnion("intent", [
     modelPreference: z.string().max(200).nullable().optional() }),
   z.strictObject({ intent: z.literal("sync-models") }),
   z.strictObject({ intent: z.literal("probe"), modelId: uuid }),
-  z.strictObject({ intent: z.literal("benchmark"), modelIds: z.array(uuid).min(1).max(8), tasks: z.array(z.enum(BENCHMARK_TASKS)).min(1).max(6).optional() }),
+  z.strictObject({ intent: z.literal("benchmark"), modelIds: z.array(uuid).max(100).default([]), tasks: z.array(z.enum(BENCHMARK_TASKS)).min(1).max(BENCHMARK_TASKS.length).optional() }),
   z.strictObject({ intent: z.literal("model"), modelId: uuid, enabled: z.boolean().optional(), roles: z.array(z.enum(MODEL_ROLES)).max(7).optional(),
     priority: z.int().min(0).max(10_000).optional() }),
 ]);
@@ -313,21 +313,25 @@ export async function action({ request, context }: Route.ActionArgs) {
         // Runs the selected models on Wisnip's real task types; results are stored (RLS: ai.configure) and feed routing.
         const all = await store.listModels();
         const providers = await store.listProviders();
-        const chosen = body.modelIds.map((id) => all.find((m) => m.id === id)).filter((m): m is NonNullable<typeof m> => !!m);
+        // Empty selection means a complete audit of every currently configured, enabled model.
+        const chosen = (body.modelIds.length ? body.modelIds.map((id) => all.find((m) => m.id === id)) : all.filter((m) => m.enabled))
+          .filter((m): m is NonNullable<typeof m> => !!m);
         const tasks = body.tasks ?? BENCHMARK_TASKS;
         const signal = AbortSignal.any([request.signal, AbortSignal.timeout(14 * 60_000)]);
-        const results = (await Promise.all(chosen.map(async (model) => {
+        const results = (await mapWithConcurrency(chosen, 2, async (model) => {
           const provider = providers.find((p) => p.id === model.providerId);
           const connection = provider && providerConnection(provider);
           if (!connection) return [];
           const out = [];
           for (const task of tasks) {
-            if (task === "vision" && !effectiveCapabilities(model).vision) continue;
+            const capabilities = effectiveCapabilities(model);
+            if (task === "vision" && !capabilities.vision) continue;
+            if (task === "audio" && !capabilities.audio) continue;
             out.push(await runTask(connection, model.model, task, { signal, stream: effectiveCapabilities(model).stream }));
           }
           await saveBenchmarks(supabase, model.providerId, out);
           return out;
-        }))).flat();
+        })).flat();
         await store.audit({ action: "ai.models.benchmark", targetType: "ai-model", summary: `Benchmarked ${chosen.length} model(s) on ${tasks.length} task(s)`,
           changes: { models: chosen.map((m) => m.model), passed: results.filter((r) => r.ok).length, total: results.length } });
         return json({ ok: true, results }, headers);

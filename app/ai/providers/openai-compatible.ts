@@ -172,12 +172,14 @@ export async function complete(connection: ProviderConnection, request: Completi
       const usage: TokenUsage = { promptTokens: 0, completionTokens: 0 };
       const partial = () => ({ content, reasoning, toolCalls: calls.result(), usage, model, latencyMs: Date.now() - started });
       try { for await (const raw of sseEvents(response.body)) {
-        const chunk = raw as { model?: string; usage?: { prompt_tokens?: number; completion_tokens?: number };
+        const chunk = raw as { model?: string; usage?: { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number }; completion_tokens_details?: { reasoning_tokens?: number } };
           choices?: { delta?: { content?: string | null; reasoning_content?: string | null; reasoning?: string | null; tool_calls?: WireToolCallDelta[] }; finish_reason?: string | null }[] };
         if (chunk.model) model = chunk.model;
         if (chunk.usage) {
           usage.promptTokens = chunk.usage.prompt_tokens ?? usage.promptTokens;
           usage.completionTokens = chunk.usage.completion_tokens ?? usage.completionTokens;
+          usage.cachedPromptTokens = chunk.usage.prompt_tokens_details?.cached_tokens ?? usage.cachedPromptTokens;
+          usage.reasoningTokens = chunk.usage.completion_tokens_details?.reasoning_tokens ?? usage.reasoningTokens;
         }
         const choice = chunk.choices?.[0];
         if (!choice) continue;
@@ -198,7 +200,7 @@ export async function complete(connection: ProviderConnection, request: Completi
       } finally { watchdog?.stop(); }
       return { ...partial(), finishReason };
     }
-    const body = await response.json() as { model?: string; usage?: { prompt_tokens?: number; completion_tokens?: number };
+    const body = await response.json() as { model?: string; usage?: { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number }; completion_tokens_details?: { reasoning_tokens?: number } };
       choices?: { message?: { content?: string | null; reasoning_content?: string | null; reasoning?: string | null;
         tool_calls?: { id: string; function: { name: string; arguments: string } }[] }; finish_reason?: string | null }[] };
     const choice = body.choices?.[0];
@@ -209,7 +211,9 @@ export async function complete(connection: ProviderConnection, request: Completi
       content,
       reasoning: choice.message.reasoning_content ?? choice.message.reasoning ?? "",
       toolCalls: (choice.message.tool_calls ?? []).map((call) => ({ id: call.id, name: call.function.name, arguments: call.function.arguments || "{}" })),
-      usage: { promptTokens: body.usage?.prompt_tokens ?? 0, completionTokens: body.usage?.completion_tokens ?? 0 },
+      usage: { promptTokens: body.usage?.prompt_tokens ?? 0, completionTokens: body.usage?.completion_tokens ?? 0,
+        ...(body.usage?.prompt_tokens_details?.cached_tokens !== undefined ? { cachedPromptTokens: body.usage.prompt_tokens_details.cached_tokens } : {}),
+        ...(body.usage?.completion_tokens_details?.reasoning_tokens !== undefined ? { reasoningTokens: body.usage.completion_tokens_details.reasoning_tokens } : {}) },
       finishReason: choice.finish_reason ?? null,
       model: body.model ?? request.model,
       latencyMs: Date.now() - started,

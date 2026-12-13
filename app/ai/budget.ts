@@ -9,7 +9,7 @@ export type BudgetLimits = {
 
 export const defaultBudget: BudgetLimits = {
   maxModelCallsPerJob: 60, maxToolCallsPerJob: 80, maxRenderIterations: 3,
-  maxJobMinutes: 45, maxConcurrentJobs: 2, maxOutputTokens: 8192,
+  maxJobMinutes: 45, maxConcurrentJobs: 2, maxOutputTokens: 131072,
 };
 
 export type BudgetUsage = { modelCalls: number; toolCalls: number; renderIterations: number; promptTokens: number; completionTokens: number };
@@ -30,7 +30,7 @@ export function normalizeBudget(value: unknown): BudgetLimits {
     maxRenderIterations: bounded("maxRenderIterations", 0, 10),
     maxJobMinutes: bounded("maxJobMinutes", 1, 240),
     maxConcurrentJobs: bounded("maxConcurrentJobs", 1, 8),
-    maxOutputTokens: bounded("maxOutputTokens", 256, 32768),
+    maxOutputTokens: bounded("maxOutputTokens", 256, 131072),
   };
 }
 

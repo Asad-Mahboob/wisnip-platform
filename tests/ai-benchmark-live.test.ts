@@ -6,7 +6,7 @@
 import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { expect, it } from "vitest";
-import { BENCHMARK_TASKS, runTask, type BenchmarkResult } from "../app/ai/models/benchmark.server";
+import { BENCHMARK_TASKS, mapWithConcurrency, runTask, type BenchmarkResult } from "../app/ai/models/benchmark.server";
 import { providerConnection } from "../app/ai/server/runtime.server";
 
 if (existsSync(".env")) process.loadEnvFile(".env");
@@ -17,18 +17,19 @@ const MODELS = (process.env.WISNIP_BENCH_MODELS ?? [
   "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
 ].join(",")).split(",").map((m) => m.trim()).filter(Boolean);
 const TASKS = process.env.WISNIP_BENCH_TASKS ? BENCHMARK_TASKS.filter((t) => process.env.WISNIP_BENCH_TASKS!.split(",").includes(t)) : BENCHMARK_TASKS;
+const TASK_TIMEOUT_MS = Number(process.env.WISNIP_BENCH_TIMEOUT_MS ?? 120_000);
 const OUT = process.env.WISNIP_BENCH_OUT ?? "build/ai-bench/results";
 
 it.runIf(live)("benchmarks models on Wisnip task types", { timeout: 45 * 60_000 }, async () => {
   const connection = providerConnection({ baseUrl: process.env.NVIDIA_BASE_URL || "https://integrate.api.nvidia.com/v1", apiKeyEnv: "NVIDIA_API_KEY", enabled: true })!;
   const results: (BenchmarkResult & { variant?: string })[] = [];
-  await Promise.all(MODELS.map(async (model) => {
+  await mapWithConcurrency(MODELS, 2, async (model) => {
     for (const task of TASKS) {
-      const result = await runTask(connection, model, task, { stream: true });
+      const result = await runTask(connection, model, task, { stream: true, timeoutMs: TASK_TIMEOUT_MS, firstTokenTimeoutMs: Math.min(120_000, TASK_TIMEOUT_MS), idleTimeoutMs: Math.min(75_000, TASK_TIMEOUT_MS) });
       results.push(result);
       console.log(`${model} ${task}: ${result.ok ? "ok" : "FAIL"} ${result.latencyMs} ms ttft=${result.firstTokenMs} finish=${result.finishReason} ${result.errorKind ?? ""} ${JSON.stringify(result.details).slice(0, 160)}`);
     }
-  }));
+  });
   // Kimi investigation: previous path (non-streaming, 240 s total) vs streaming with watchdogs, same task.
   const kimi = MODELS.find((m) => /kimi/i.test(m));
   if (kimi && process.env.WISNIP_BENCH_KIMI !== "0") {

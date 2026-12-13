@@ -148,6 +148,9 @@ export function JobCard({ job, onChanged, showText }: { job: JobSummary; onChang
         style={{ width: `${Math.round(100 * view.progress.completed / Math.max(1, view.progress.total))}%` }} /></div>}
 
     {active && activity && <p className="flex items-center gap-2 text-xs font-medium"><Loader2 size={13} className="animate-spin text-muted" aria-hidden />{activity}…</p>}
+    {view.usage && <details className="text-[11px] text-muted"><summary className="cursor-pointer">Live execution statistics</summary>
+      <p className="mt-1 tabular-nums">{Math.round(view.usage.elapsedMs / 1000)}s elapsed · {(view.usage.promptTokens + view.usage.completionTokens).toLocaleString()} tokens · {view.usage.modelCalls} model calls · {view.usage.toolCalls} tool calls</p>
+    </details>}
     {view.authority && !production && (view.authority.change || view.authority.publish) && <p className="text-[11px] text-muted" title={view.authority.basis.join("; ")}>
       {view.authority.source === "grant" ? "You allowed draft changes for this request." : view.authority.publish ? "Publication requested: each step waits for your approval." : "Draft changes allowed for this request."}</p>}
     {view.tools.length > 0 && <details className="text-xs">

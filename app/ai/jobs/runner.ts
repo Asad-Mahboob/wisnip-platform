@@ -201,7 +201,6 @@ export class JobRunner {
         this.publish(jobId, event);
         if (!transient.has(event.type)) buffer.push(event);
       };
-      const flushTimer = setInterval(flush, this.options.flushEveryMs ?? 400);
       const renewTimer = setInterval(async () => {
         try {
           const current = await store.getJob(jobId);
@@ -226,6 +225,10 @@ export class JobRunner {
       this.budgets.set(jobId, budget);
       this.guidance.set(jobId, (control.guidance ?? []).map((item) => item.text));
       const usage = () => ({ budget: budget.usage, activeMs: activeMs + (Date.now() - runStarted) });
+      const emitUsage = () => emit({ type: "usage", elapsedMs: Date.now() - Date.parse(job!.createdAt), activeMs: activeMs + (Date.now() - runStarted),
+        promptTokens: budget.usage.promptTokens, completionTokens: budget.usage.completionTokens,
+        modelCalls: budget.usage.modelCalls, toolCalls: budget.usage.toolCalls });
+      const flushTimer = setInterval(() => { emitUsage(); void flush(); }, this.options.flushEveryMs ?? 400);
       const signal = AbortSignal.any([controller.signal, budget.signal]);
       emit({ type: "status", status: "running", message: job.attempts > 1 ? `Resumed (attempt ${job.attempts})` : undefined });
       try {

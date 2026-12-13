@@ -11,16 +11,31 @@ import { ProviderError, toProviderError } from "../providers/errors";
 import { checkSceneCode, lintSceneRuntime } from "../tools/scene-code.server";
 import type { ModelReliability, ModelRole } from "../types";
 
-export type BenchmarkTask = "chat" | "json" | "tools" | "code" | "long-output" | "vision";
-export const BENCHMARK_TASKS: BenchmarkTask[] = ["chat", "json", "tools", "code", "long-output", "vision"];
+export type BenchmarkTask = "chat" | "science" | "storytelling" | "json" | "tools" | "code" | "canvas" | "glsl" | "instruction" | "recovery" | "context" | "long-output" | "vision" | "audio";
+export const BENCHMARK_TASKS: BenchmarkTask[] = ["chat", "science", "storytelling", "json", "tools", "code", "canvas", "glsl", "instruction", "recovery", "context", "long-output", "vision", "audio"];
 /** Which routing role a task measures. */
-export const TASK_ROLE: Record<BenchmarkTask, ModelRole> = { chat: "fast", json: "planning", tools: "reasoning", code: "coding", "long-output": "coding", vision: "vision" };
+export const TASK_ROLE: Record<BenchmarkTask, ModelRole> = { chat: "fast", science: "reasoning", storytelling: "writing", json: "planning", tools: "reasoning", code: "coding", canvas: "coding", glsl: "coding", instruction: "evaluation", recovery: "reasoning", context: "fast", "long-output": "coding", vision: "vision", audio: "vision" };
 
 export type BenchmarkResult = {
   model: string; task: BenchmarkTask; ok: boolean; score: number | null; latencyMs: number; firstTokenMs: number | null;
   tokensPerSecond: number | null; promptTokens: number; completionTokens: number; finishReason: string | null;
   errorKind: string | null; continuations: number; details: Record<string, unknown>;
 };
+
+/** Runs independent model audits with a small, explicit concurrency bound. */
+export async function mapWithConcurrency<T, R>(items: T[], limit: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]> {
+  const output = new Array<R>(items.length);
+  let next = 0;
+  async function worker() {
+    for (;;) {
+      const index = next++;
+      if (index >= items.length) return;
+      output[index] = await fn(items[index], index);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(Math.max(1, limit), items.length) }, () => worker()));
+  return output;
+}
 
 // --- A two-colour test image: a model that sees must tell left from right --------------------------
 function png(width: number, height: number, pixel: (x: number, y: number) => [number, number, number]) {
@@ -50,8 +65,16 @@ type Timed = { result: CompletionResult; firstTokenMs: number | null };
 async function timed(connection: ProviderConnection, request: CompletionRequest, fn = complete): Promise<Timed> {
   const started = Date.now();
   let first: number | null = null;
-  const result = await fn(connection, { ...request, onDelta: () => { first ??= Date.now() - started; } });
-  return { result, firstTokenMs: first };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new ProviderError("timeout", `Benchmark task exceeded ${request.timeoutMs ?? 300_000} ms.`)), request.timeoutMs ?? 300_000);
+  });
+  try {
+    const result = await Promise.race([fn(connection, { ...request, onDelta: () => { first ??= Date.now() - started; } }), timeout]);
+    return { result, firstTokenMs: first };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 const LONG_PROMPT = "Write a complete, self-contained JavaScript module (no imports) that exports 40 small, documented pure functions for " +
@@ -63,11 +86,26 @@ const CODE_PROMPT = "Write a Wisnip scene: one ES module whose default export is
   "useLayoutEffect keyed on [time] rotate a lit icosahedron by time and render. Return a <canvas> with a ref. Allowed imports: react, three. " +
   "No Date.now, performance.now, requestAnimationFrame or THREE.Clock. Reply with one ```jsx code block only.";
 
+const TASK_PROMPTS: Record<Exclude<BenchmarkTask, "chat" | "json" | "tools" | "code" | "long-output" | "vision" | "audio">, string> = {
+  science: "Explain why diffusion slows as concentration equalizes. Include the governing law and one falsifiable prediction in three sentences.",
+  storytelling: "Write a six-sentence cinematic scene about a scientist discovering a signal under Antarctic ice. Use concrete camera direction and sensory detail.",
+  canvas: "Write one JavaScript function that draws an animated 2D canvas scene with requestAnimationFrame, resize-safe coordinates, and no external libraries. Return one ```js code block only.",
+  glsl: "Write a GLSL fragment shader for a procedural blue nebula using uv, time, smoothstep and fbm/noise. Return one ```glsl code block only.",
+  instruction: "Return exactly the three words: BLUE MOON RISE. Do not add punctuation or explanation.",
+  recovery: "The previous implementation failed with a WebGL context-loss error. Give a concise repair plan with exactly three numbered steps and mention resource disposal.",
+  context: "Using only the supplied facts: Wisnip renders React scenes; scenes receive time, width and height. State the three facts as a JSON array of strings.",
+};
+
 /** Runs one task. Never throws: failures are results. */
 export async function runTask(connection: ProviderConnection, model: string, task: BenchmarkTask,
   options: { signal?: AbortSignal; stream?: boolean; timeoutMs?: number; firstTokenTimeoutMs?: number; idleTimeoutMs?: number; completeFn?: typeof complete } = {}): Promise<BenchmarkResult> {
   const stream = options.stream ?? true;
-  const base = { model, temperature: 0, signal: options.signal, stream, timeoutMs: options.timeoutMs ?? 300_000,
+  // Provider adapters should enforce their own timeout, but a hosted endpoint must never be able to
+  // hold the complete audit open indefinitely. This outer signal also covers adapters that ignore
+  // timeoutMs while waiting for a response body.
+  const watchdog = AbortSignal.timeout(options.timeoutMs ?? 300_000);
+  const signal = options.signal ? AbortSignal.any([options.signal, watchdog]) : watchdog;
+  const base = { model, temperature: 0, signal, stream, timeoutMs: options.timeoutMs ?? 300_000,
     firstTokenTimeoutMs: stream ? options.firstTokenTimeoutMs ?? 120_000 : undefined, idleTimeoutMs: stream ? options.idleTimeoutMs ?? 75_000 : undefined };
   const fn = options.completeFn ?? complete;
   const started = Date.now();
@@ -86,6 +124,27 @@ export async function runTask(connection: ProviderConnection, model: string, tas
         const t = await timed(connection, { ...base, maxTokens: 2000, messages: [{ role: "user", content: "In one sentence, why is the sky blue?" }] }, fn);
         const ok = /scatter/i.test(t.result.content);
         return finish(t, ok, ok ? 10 : 0, { reply: t.result.content.slice(0, 300) });
+      }
+      case "science":
+      case "storytelling":
+      case "canvas":
+      case "glsl":
+      case "instruction":
+      case "recovery":
+      case "context": {
+        const prompt = TASK_PROMPTS[task];
+        const t = await timed(connection, { ...base, maxTokens: task === "storytelling" ? 1800 : 1200,
+          messages: [{ role: "user", content: prompt }] }, fn);
+        const text = t.result.content.trim();
+        let ok = text.length > 0;
+        if (task === "science") ok = /diffusion|Fick|concentration|gradient/i.test(text) && /prediction|test|measure|therefore|approach(?:es)? zero|falsifiable/i.test(text);
+        if (task === "storytelling") ok = text.split(/[.!?]+/).filter(Boolean).length >= 5 && /camera|close-up|wide|sound|light|ice/i.test(text);
+        if (task === "canvas") ok = /canvas|getContext|requestAnimationFrame/i.test(text) && /```/.test(text);
+        if (task === "glsl") ok = /gl_FragColor|fragment/i.test(text) && /smoothstep|noise|fbm/i.test(text) && /```/.test(text);
+        if (task === "instruction") ok = text === "BLUE MOON RISE";
+        if (task === "recovery") ok = /1\.|2\.|3\./.test(text) && /dispos/i.test(text);
+        if (task === "context") { try { const value = parseJsonOutput(text); ok = Array.isArray(value) && value.length === 3 && value.every((item) => typeof item === "string"); } catch { ok = false; } }
+        return finish(t, ok, ok ? 10 : 0, { reply: text.slice(0, 600) });
       }
       case "json": {
         const t = await timed(connection, { ...base, maxTokens: 1500, schema: { name: "scenes", schema: { type: "object", additionalProperties: false,
@@ -152,6 +211,20 @@ export async function runTask(connection: ProviderConnection, model: string, tas
         // An empty reply with no tokens at all means the endpoint silently dropped the image input.
         const unsupported = !t.result.content && !t.result.usage.completionTokens;
         return finish(t, left && right, score, { reply: t.result.content.slice(0, 300), left, right, shape }, 0, t.result.usage, unsupported ? "unsupported" : null);
+      }
+      case "audio": {
+        const rate = 16000, data = Buffer.alloc(rate * 2);
+        for (let i = 0; i < rate; i++) data.writeInt16LE(Math.round(0.4 * 32767 * Math.sin(2 * Math.PI * 440 * i / rate)), i * 2);
+        const h = Buffer.alloc(44); h.write("RIFF", 0); h.writeUInt32LE(36 + data.length, 4); h.write("WAVEfmt ", 8); h.writeUInt32LE(16, 16);
+        h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22); h.writeUInt32LE(rate, 24); h.writeUInt32LE(rate * 2, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write("data", 36); h.writeUInt32LE(data.length, 40);
+        const t = await timed(connection, { ...base, maxTokens: 1200, messages: [{ role: "user", content: [
+          { type: "text", text: "Classify this audio as speech, music, a pure tone, or silence. Answer with one label and no explanation." },
+          { type: "audio", data: Buffer.concat([h, data]).toString("base64"), format: "wav" },
+        ] }] }, fn);
+        const text = t.result.content.trim().toLowerCase();
+        const ok = /tone|beep|sine|whistle/.test(text) && !/cannot|can't|no audio|base64/.test(text);
+        const unsupported = !text && !t.result.usage.completionTokens;
+        return finish(t, ok, ok ? 10 : 0, { reply: text.slice(0, 300) }, 0, t.result.usage, unsupported ? "unsupported" : null);
       }
     }
   } catch (raw) {

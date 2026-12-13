@@ -257,6 +257,8 @@ export class SupabaseAiStore implements AiStore {
   async recordUsage(record: UsageRecord & { jobId?: string | null }) {
     const { error } = await this.db.from("ai_usage").insert({ job_id: record.jobId ?? null, provider_id: record.providerId, model: record.model,
       purpose: record.purpose.slice(0, 80), status: record.status, prompt_tokens: record.promptTokens, completion_tokens: record.completionTokens,
+      reasoning_tokens: record.reasoningTokens ?? null, cached_prompt_tokens: record.cachedPromptTokens ?? null,
+      first_token_ms: record.firstTokenMs ?? null, estimated: record.estimate ?? false,
       latency_ms: record.latencyMs, error: record.error?.slice(0, 1000) ?? null });
     if (error) console.warn("AI usage was not recorded:", error.message);
   }

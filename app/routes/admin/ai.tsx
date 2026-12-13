@@ -85,7 +85,7 @@ export default function AiAdministration({ loaderData }: Route.ComponentProps) {
             <td className="whitespace-nowrap px-2 py-2 text-xs text-muted">{m.latencyMs ? `${Math.round(m.latencyMs)} ms · ` : ""}{formatDate(m.probedAt)}</td>
             <td className="py-2 pr-3"><div className="flex flex-col gap-1"><button className={adminButton + " min-h-7 px-2 text-xs"} disabled={!!busy}
               onClick={() => run("probe:" + m.id, { intent: "probe", modelId: m.id }, `Probed ${m.model}.`)}>{busy === "probe:" + m.id ? "Probing…" : "Probe"}</button>
-              <button className={adminButton + " min-h-7 px-2 text-xs"} disabled={!!busy || !m.available} title="Run Wisnip task benchmarks (chat, JSON, tools, code, long output, vision); results feed routing"
+              <button className={adminButton + " min-h-7 px-2 text-xs"} disabled={!!busy || !m.available} title="Run the complete measured Wisnip task suite; results feed routing"
                 onClick={() => run("bench:" + m.id, { intent: "benchmark", modelIds: [m.id] }, `Benchmarked ${m.model}.`)}>{busy === "bench:" + m.id ? "Benchmarking… (minutes)" : "Benchmark"}</button></div></td>
           </tr>; })}
           {!models.length && <tr><td colSpan={8} className="px-3 py-4 text-muted">No models yet. Use “Discover models” to list the provider's models, then probe them.</td></tr>}</tbody>
