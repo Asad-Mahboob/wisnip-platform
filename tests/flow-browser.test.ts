@@ -297,12 +297,35 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
           const frame = summaries.first();
           const nav = desktop ? page.locator(".wp-nav-inner") : page.getByRole("navigation", { name: "Mobile primary" });
           expect(await nav.evaluate(el => parseFloat(getComputedStyle(el).borderTopLeftRadius))).toBeGreaterThan(30);
+          // The Summary frame takes the production's own shape (this fixture is 16:9, not the 4:5 default)
+          // and the sandbox fills it exactly: nothing is cropped, stretched or letterboxed inside the frame.
+          await expect.poll(async () => {
+            const box = (await frame.boundingBox())!;
+            return box.width / box.height;
+          }).toBeCloseTo(16 / 9, 2);
           const summaryBox = (await frame.boundingBox())!;
-          expect(summaryBox.width / summaryBox.height).toBeCloseTo(4 / 5);
+          const sandboxBox = (await frame.locator("iframe").boundingBox())!;
+          expect(sandboxBox.width).toBeCloseTo(summaryBox.width, 0);
+          expect(sandboxBox.height).toBeCloseTo(summaryBox.height, 0);
+          // One Flow fills the scroll root edge to edge, and the Summary (with Exploration beside it on
+          // desktop) reaches the edge of its stage in at least one dimension.
+          const listBox = (await page.locator(".wp-flow-list").boundingBox())!;
+          const rowBox = (await page.locator(".wp-flow-row").first().boundingBox())!;
+          expect(rowBox.x).toBeCloseTo(0, 0);
+          expect(rowBox.width).toBeCloseTo(page.viewportSize()!.width, 0);
+          expect(rowBox.height).toBeCloseTo(listBox.height, 0);
+          const stageBox = (await page.locator(".wp-flow-stage").first().boundingBox())!;
+          const pagesWidth = (desktop ? 2 : 1) * summaryBox.width;
+          expect(Math.min(Math.abs(stageBox.width - pagesWidth), Math.abs(stageBox.height - summaryBox.height))).toBeLessThan(1);
+          expect(await page.locator(".wp-flow-row").first().evaluate(el => {
+            const style = getComputedStyle(el);
+            return [style.borderTopWidth, style.borderTopLeftRadius, style.paddingTop, style.paddingLeft];
+          })).toEqual(["0px", "0px", "0px", "0px"]);
           if (desktop) {
             const explorationBox = (await page.locator(".wp-exploration").first().boundingBox())!;
-            expect(explorationBox.width).toBeCloseTo(summaryBox.width);
-            expect(explorationBox.height).toBeCloseTo(summaryBox.height);
+            expect(explorationBox.width).toBeCloseTo(summaryBox.width, 0);
+            expect(explorationBox.height).toBeCloseTo(summaryBox.height, 0);
+            expect(explorationBox.x).toBeCloseTo(summaryBox.x + summaryBox.width, 0);
           }
           const center = { x: summaryBox.x + summaryBox.width / 2, y: summaryBox.y + summaryBox.height / 2 };
           const playbackGesture = desktop ? page.mouse.click.bind(page.mouse) : page.touchscreen.tap.bind(page.touchscreen);

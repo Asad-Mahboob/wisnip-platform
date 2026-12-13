@@ -4577,12 +4577,19 @@ html {
   .wp-interaction-continue, .wp-interaction-skip { padding: 0 0.8rem; }
 }
 
-/* The feed is the sole vertical scroller between the existing navigation bars. */
+/* Flow: one edge-to-edge Flow per screen, the sole vertical scroller between the
+   existing header (with its subject filters) and the navigation. A Summary frame
+   takes the production's own aspect ratio (--wp-flow-ar, 4:5 until it is known);
+   the player letterboxes inside it, so no production is distorted or cropped. */
 .wp-platform:has(main .wp-flow .wp-flow-list) {
   display: flex;
   flex-direction: column;
   height: 100dvh;
   overflow: clip;
+}
+/* The document never scrolls here, so a reserved gutter would only off-centre the stage. */
+html:has(.wp-flow-list) {
+  scrollbar-gutter: auto;
 }
 .wp-platform:has(.wp-flow-list) > main,
 .wp-wrap.wp-flow > div:not([hidden]) {
@@ -4594,16 +4601,27 @@ html {
   height: 100%;
   min-height: 0;
 }
+.wp-wrap.wp-flow {
+  --wp-flow-ar: 0.8;
+  --wp-flow-stage: #0a0b10;
+  --wp-flow-caption: 3.25rem;
+  --wp-flow-chevron: 1.125rem;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+}
 .wp-wrap.wp-flow:has(.wp-flow-list) {
   display: flex;
   flex-direction: column;
-  padding-block: .45rem;
 }
-.wp-flow .wp-flow-discovery {
-  margin-bottom: .45rem;
-  padding-bottom: .45rem;
+.wp-wrap.wp-flow .wp-flow-discovery {
+  width: min(100% - 1.25rem, 1040px);
+  margin: 0 auto;
+  padding-block: 0.25rem;
+  border-bottom: 0;
 }
-.wp-flow .wp-flow-list {
+.wp-wrap.wp-flow .wp-flow-list {
   display: block;
   height: 100%;
   overflow-y: auto;
@@ -4611,61 +4629,262 @@ html {
   scroll-snap-type: y mandatory;
   scrollbar-width: none;
 }
-.wp-flow .wp-flow-row {
+.wp-wrap.wp-flow .wp-flow-list::-webkit-scrollbar {
+  display: none;
+}
+.wp-wrap.wp-flow .wp-flow-row,
+.wp-wrap.wp-flow .wp-skeleton-flow-card {
+  container-type: size;
   position: relative;
   display: flex;
   flex-direction: column;
+  justify-content: center;
+  width: 100%;
   height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: clip;
   scroll-snap-align: start;
   scroll-snap-stop: always;
-  padding-block: .5rem 1.125rem;
-  overflow: clip;
 }
-.wp-flow .wp-flow-book-header { margin-bottom: .375rem; }
-.wp-flow .wp-flow-caption { padding-top: .375rem; }
+.wp-wrap.wp-flow .wp-skeleton-flow-card > div {
+  display: contents;
+}
+/* Sized here from the row so that, when the pair is width-bound (portrait tablets),
+   the Flow and its caption stay together in the middle of the row. */
 .wp-flow-stage {
   container-type: size;
-  flex: 1;
+  flex: none;
+  height: min(100cqh - var(--wp-flow-caption) - var(--wp-flow-chevron), 100cqw / (2 * var(--wp-flow-ar)));
   min-height: 0;
   display: grid;
   place-items: center;
 }
-.wp-flow-stage .wp-flow-pages {
-  width: min(100cqw, calc(160cqh + var(--wp-book-gap)));
+/* Desktop: Summary and Exploration side by side, each the Summary's shape, no gutter. */
+.wp-wrap.wp-flow .wp-flow-pages {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0;
+  width: min(100cqw, 200cqh * var(--wp-flow-ar));
+  height: min(100cqh, 100cqw / (2 * var(--wp-flow-ar)));
+}
+.wp-wrap.wp-flow .wp-flow-pages::after {
+  content: none;
+}
+.wp-wrap.wp-flow :is(.wp-flow-frame, .wp-skeleton-summary) {
+  aspect-ratio: auto;
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+  background: var(--wp-flow-stage);
+}
+.wp-wrap.wp-flow .wp-flow-right-page {
+  border-radius: 0;
+  box-shadow: none;
+  background: var(--wp-page);
+}
+.wp-wrap.wp-flow .wp-flow-pages .wp-player {
+  border-radius: 0;
+}
+.wp-wrap.wp-flow .wp-flow-caption,
+.wp-wrap.wp-flow .wp-skeleton-caption {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 0.25rem 1rem;
+  width: min(100cqw, max(36rem, (100cqh - var(--wp-flow-caption) - var(--wp-flow-chevron)) * 2 * var(--wp-flow-ar)));
+  height: var(--wp-flow-caption);
+  margin: 0 auto var(--wp-flow-chevron);
+  padding: 0 0.5rem;
+}
+.wp-flow-byline {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  flex: 1;
+  min-width: 0;
+}
+.wp-flow-byline > .wp-flow-avatar {
+  flex: 0 0 2.25rem;
+  width: 2.25rem;
+  height: 2.25rem;
+}
+.wp-flow-heading {
+  display: grid;
+  min-width: 0;
+  line-height: 1.25;
+}
+.wp-wrap.wp-flow .wp-flow-caption h2 {
+  width: auto;
+  margin: 0;
+  overflow: hidden;
+  font-size: 1rem;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.wp-wrap.wp-flow .wp-flow-identity {
+  display: flex;
+  align-items: baseline;
+  gap: 0;
+  width: auto;
+  min-height: 1.5rem;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--wp-muted-text);
+  font-size: 0.8125rem;
+  white-space: nowrap;
+}
+.wp-flow-identity strong {
+  font-weight: 500;
+}
+.wp-flow-identity small {
+  overflow: hidden;
+  font-size: inherit;
+  text-overflow: ellipsis;
+}
+.wp-flow-identity small::before {
+  content: "·";
+  margin-inline: 0.375rem;
+}
+.wp-wrap.wp-flow .wp-flow-actions {
+  flex: none;
+  flex-wrap: nowrap;
+  width: auto;
+  gap: 0.25rem;
+}
+.wp-wrap.wp-flow .wp-flow-notes {
+  flex: none;
+  margin: 0;
+  border: 0;
+}
+.wp-wrap.wp-flow .wp-flow-notes > summary {
+  min-height: 2.5rem;
+  padding-inline: 0.5rem 0.25rem;
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+.wp-wrap.wp-flow .wp-flow-notes[open] {
+  position: absolute;
+  inset: 0.5rem;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--wp-surface);
+  color: var(--wp-text);
 }
 .wp-flow .wp-exploration,
-.wp-flow-notes-body { overscroll-behavior: contain; }
-.wp-flow .wp-seek { touch-action: none; }
+.wp-flow-notes-body {
+  overscroll-behavior: contain;
+}
+.wp-flow .wp-seek {
+  touch-action: none;
+}
+/* Inset from the scroller's (often fractional) bottom edge so the control is
+   always wholly in view: scrolling it into view must never snap to the next Flow. */
 .wp-platform .wp-flow-advance {
   position: absolute;
-  inset: auto 50% 0 auto;
+  inset: auto 50% 0.125rem auto;
   transform: translateX(50%);
   width: 3rem;
   min-height: 0;
-  height: 1.25rem;
+  height: calc(var(--wp-flow-chevron) - 0.25rem);
   padding: 0;
   background: transparent;
   border: 0;
   color: var(--wp-muted-text);
 }
-.wp-flow .wp-flow-notes { margin-top: .125rem; }
-.wp-flow .wp-flow-notes > summary { min-height: 1.75rem; }
-.wp-flow-notes[open] {
-  position: absolute;
-  inset: .5rem;
-  z-index: 3;
-  background: var(--wp-surface);
-  display: flex;
-  flex-direction: column;
-  overflow-y: auto;
-  overscroll-behavior: contain;
+.wp-wrap.wp-flow .wp-flow-next {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  scroll-snap-align: start;
 }
+
+/* Phones: an immersive dark stage and a compact two-line caption under the Summary. */
 @media (max-width: 759px) {
-  .wp-flow-stage .wp-flow-pages { width: min(100cqw, 80cqh); }
+  .wp-wrap.wp-flow {
+    --wp-flow-chevron: 1rem;
+  }
+  .wp-wrap.wp-flow .wp-flow-discovery {
+    width: calc(100% - 0.75rem);
+  }
+  .wp-wrap.wp-flow .wp-flow-row,
+  .wp-wrap.wp-flow .wp-skeleton-flow-card {
+    justify-content: flex-start;
+    background: var(--wp-flow-stage);
+    color-scheme: dark;
+  }
+  .wp-flow-stage {
+    flex: 1;
+    height: auto;
+  }
+  .wp-wrap.wp-flow .wp-flow-pages {
+    grid-template-columns: minmax(0, 1fr);
+    width: min(100cqw, 100cqh * var(--wp-flow-ar));
+    height: min(100cqh, 100cqw / var(--wp-flow-ar));
+  }
+  .wp-wrap.wp-flow .wp-flow-caption,
+  .wp-wrap.wp-flow .wp-skeleton-caption {
+    --wp-text: #f5f7ff;
+    --wp-muted-text: #b4b9c6;
+    --wp-muted: #8d93a3;
+    --wp-border: rgb(255 255 255 / 14%);
+    --wp-elevated: #1a1d25;
+    --wp-surface: #12141b;
+    --wp-accent-text: #b8b4ff;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "byline notes" "actions actions";
+    align-items: center;
+    gap: 0 0.5rem;
+    width: 100%;
+    height: auto;
+    margin: 0;
+    padding: 0.375rem 0.75rem var(--wp-flow-chevron);
+    color: var(--wp-text);
+  }
+  .wp-wrap.wp-flow .wp-skeleton-caption {
+    display: block;
+    height: 6rem;
+  }
+  .wp-flow-byline {
+    grid-area: byline;
+  }
+  .wp-wrap.wp-flow .wp-flow-notes {
+    grid-area: notes;
+  }
+  .wp-wrap.wp-flow .wp-flow-actions {
+    grid-area: actions;
+    justify-content: space-between;
+    width: 100%;
+  }
+  .wp-wrap.wp-flow .wp-flow-actions .wp-social {
+    gap: 0;
+    margin-inline-start: -0.5rem;
+  }
+  .wp-platform .wp-flow-actions > .wp-mobile {
+    min-height: 2.5rem;
+  }
+  .wp-wrap.wp-flow .wp-flow-actions .wp-social :is(a, button) {
+    min-height: 2.75rem;
+  }
+  .wp-platform .wp-flow .wp-flow-advance {
+    color: rgb(255 255 255 / 55%);
+  }
 }
 /* Keep the filter labels and touch targets when height is scarce. */
+@media (max-width: 759px) and (max-height: 690px) {
+  .wp-wrap.wp-flow .wp-flow-caption { padding-top: .25rem; }
+  .wp-flow-byline > .wp-flow-avatar { flex-basis: 2rem; width: 2rem; height: 2rem; }
+}
 @media (max-height: 690px) {
-  .wp-flow .wp-flow-discovery { margin-bottom: .25rem; padding-bottom: .25rem; }
   .wp-flow .wp-flow-subjects { padding-block: 0; }
   .wp-flow .wp-flow-discovery .wp-subject-option {
     display: flex;
@@ -4676,13 +4895,8 @@ html {
     width: 1.625rem;
     height: 1.625rem;
   }
-  .wp-flow .wp-flow-book-header { margin: 0; }
-  .wp-flow .wp-flow-caption { padding-top: .125rem; row-gap: 0; }
-  .wp-flow .wp-flow-row { padding-top: .125rem; }
-  .wp-wrap.wp-flow:has(.wp-flow-list) { padding-block: .125rem; }
 }
 @media (max-width: 350px) {
-  .wp-platform .wp-flow-actions > .wp-mobile { padding-inline: .375rem; gap: .25rem; }
-  .wp-flow .wp-flow-actions { gap: 0; }
-  .wp-flow .wp-flow-row { padding-inline: .375rem; }
+  .wp-platform .wp-flow-actions > .wp-mobile { padding-inline: .5rem; gap: .25rem; }
+  .wp-wrap.wp-flow .wp-flow-caption { padding-inline: .5rem; }
 }

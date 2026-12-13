@@ -14,6 +14,12 @@ export type ResourceRegistryOptions = {
   maxDependencyDepth?: number;
 
   maxDependencyNodes?: number;
+
+  /**
+   * The provider returns output of validateResource (for example from the
+   * public validation worker). Identity checks still apply.
+   */
+  validated?: boolean;
 };
 
 function resourceKey(identity: ResourceIdentity): string {
@@ -41,6 +47,8 @@ export class ResourceRegistry {
 
   private disposed = false;
 
+  private readonly validated: boolean;
+
   constructor(
     provider: ResourceProvider,
 
@@ -53,6 +61,8 @@ export class ResourceRegistry {
     this.maxDependencyDepth = options.maxDependencyDepth ?? 32;
 
     this.maxDependencyNodes = options.maxDependencyNodes ?? 1024;
+
+    this.validated = options.validated ?? false;
 
     for (const value of [
       this.maxCachedResources,
@@ -126,7 +136,9 @@ export class ResourceRegistry {
           throw new Error("Resource request was invalidated.");
         }
 
-        const result = validateResource(input);
+        const result = this.validated
+          ? { success: true as const, resource: input as Resource }
+          : validateResource(input);
 
         if (!result.success) {
           const message = result.issues

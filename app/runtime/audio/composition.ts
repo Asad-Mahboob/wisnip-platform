@@ -1,4 +1,5 @@
 import { scheduleTone } from "./synthesis";
+import { yieldToMain } from "../yield";
 
 import type { ToneOptions } from "./synthesis";
 
@@ -49,12 +50,21 @@ export async function renderComposition(
 
   master.connect(context.destination);
 
+  // Building thousands of nodes is synchronous; nothing renders until
+  // startRendering, so release the thread between short batches.
+  let slice = performance.now();
+
   for (const note of notes) {
     if (note.startTime < 0 || note.startTime >= duration) {
       continue;
     }
 
     scheduleTone(context, master, note.startTime, note);
+
+    if (performance.now() - slice > 8) {
+      await yieldToMain();
+      slice = performance.now();
+    }
   }
 
   return context.startRendering();

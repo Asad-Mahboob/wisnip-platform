@@ -2,7 +2,7 @@ import { FlowHost } from "../../public/flow-host";
 import { productionUrl } from "../../public/links";
 import { Skeleton } from "../../public/skeleton";
 import { emptyHints, type DiscoveryHints } from "../../public/flow-history.browser";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Link, useLocation, useNavigation } from "react-router";
 import { ChevronUp, Compass } from "lucide-react";
 import type { Route } from "./+types/flow";
@@ -23,6 +23,9 @@ const Player = lazy(loadPlayer);
 // as soon as the Flow route module loads, in parallel with the route's data,
 // instead of after the feed has rendered.
 if (typeof window !== "undefined") void loadPlayer().catch(() => {});
+
+/** Summary frame ratios already learned in this document, so a revisited Flow keeps its shape. */
+const summaryFormats = new Map<string, number>();
 
 function subjectFor(topic?: Publication) {
   return topic && "subject" in topic.metadata ? topic.metadata.subject : null;
@@ -133,6 +136,13 @@ function Feed({ loaderData }: Route.ComponentProps) {
 
   const anchorIndex = entries.findIndex(entry => entry.id === (active ?? lastFocused));
   const [settled, setSettled] = useState<string>();
+  const [ratios, setRatios] = useState<Record<string, number>>(() => Object.fromEntries(summaryFormats));
+  const recordFormat = useCallback((key: string, width: number, height: number) => {
+    if (!(width > 0 && height > 0)) return;
+    const ratio = Math.round(Math.min(2.5, Math.max(0.4, width / height)) * 1e4) / 1e4;
+    summaryFormats.set(key, ratio);
+    setRatios(current => current[key] === ratio ? current : { ...current, [key]: ratio });
+  }, []);
   const markSettled = useCallback((id: string, ready: boolean) => {
     setSettled(previous => ready ? id : previous === id ? undefined : previous);
   }, []);
@@ -360,33 +370,15 @@ function Feed({ loaderData }: Route.ComponentProps) {
             } = entry.metadata;
             const subject = subjectId ? taxonomyById.get(subjectId) : undefined;
             const topic = topicId ? taxonomyById.get(topicId) : undefined;
-            const identity = (
-              <>
-                <SubjectAvatar subject={subject} />
-                <span className="wp-flow-identity-text">
-                  <strong>{subject?.metadata.title ?? "Uncategorized"}</strong>
-                  {topic && <small>{topic.metadata.title}</small>}
-                </span>
-              </>
-            );
             const isExploring = exploring?.id === entry.id;
             const isActive = active === entry.id;
             const mounted = index === anchorIndex;
             const explorationReady = settled === entry.id || !summary?.revisionId;
+            const format = summary?.revisionId ? ratios[entry.id + ":" + summary.revisionId] : undefined;
+            const subjectLabel = subject?.metadata.title ?? "Uncategorized";
             return (
-              <article data-flow-row={entry.id} className="wp-flow-row" key={entry.id}>
-                <header className="wp-flow-book-header">
-                  {subject ? (
-                    <Link
-                      className="wp-flow-identity"
-                      to={filterUrl(subject.id)}
-                    >
-                      {identity}
-                    </Link>
-                  ) : (
-                    <div className="wp-flow-identity">{identity}</div>
-                  )}
-                </header>
+              <article data-flow-row={entry.id} className="wp-flow-row" key={entry.id}
+                style={format ? { "--wp-flow-ar": format } as CSSProperties : undefined}>
                 <div className="wp-flow-stage"><div className="wp-flow-pages">
                   <div className="wp-flow-frame" data-flow-player={entry.id}>
                     {!summary?.revisionId && <p className="wp-player-status">Playback is unavailable.</p>}
@@ -405,6 +397,7 @@ function Feed({ loaderData }: Route.ComponentProps) {
                           start={!leftOpening && entry === entries[0] ? first?.start ?? 0 : 0}
                           mode="flow"
                           onPreparedChange={ready => markSettled(entry.id, ready)}
+                          onFormat={(width, height) => recordFormat(entry.id + ":" + summary.revisionId, width, height)}
                           active={isActive && !changingFeed && !exploring && desktopExploring !== entry.id}
                         />
                       </Suspense>
@@ -428,7 +421,19 @@ function Feed({ loaderData }: Route.ComponentProps) {
                   </div>
                 </div></div>
                 <footer className="wp-flow-caption">
-                  <h2><Link className="wp-flow-title-link" to={"/flow/" + entry.slug}>{entry.metadata.title}</Link></h2>
+                  <div className="wp-flow-byline">
+                    <SubjectAvatar subject={subject} />
+                    <div className="wp-flow-heading">
+                      <h2><Link className="wp-flow-title-link" to={"/flow/" + entry.slug}>{entry.metadata.title}</Link></h2>
+                      {subject ? (
+                        <Link className="wp-flow-identity" to={filterUrl(subject.id)}>
+                          <strong>{subjectLabel}</strong>{topic && <small>{topic.metadata.title}</small>}
+                        </Link>
+                      ) : (
+                        <span className="wp-flow-identity"><strong>{subjectLabel}</strong>{topic && <small>{topic.metadata.title}</small>}</span>
+                      )}
+                    </div>
+                  </div>
                   <div className="wp-flow-actions">
                     <Social
                       id={entry.id}
@@ -446,8 +451,8 @@ function Feed({ loaderData }: Route.ComponentProps) {
                       </button>
                     )}
                   </div>
+                  {about?.id === entry.id && <FlowNotes about={about}/>}
                 </footer>
-                {about?.id === entry.id && <FlowNotes about={about}/>}
                 {index < entries.length - 1 && <button className="wp-flow-advance" aria-label="Next Flow" onClick={event => { event.currentTarget.blur(); advance(1); }}><ChevronUp size={16}/></button>}
                 {!desktop && (isExploring || mounted && lastExploration === entry.id) && (
                   <Modal
@@ -487,7 +492,7 @@ function Feed({ loaderData }: Route.ComponentProps) {
 function FlowNotes({ about }: { about: FlowAbout }) {
   if (!about.transcript.length && !about.notes.length && !about.concepts.length) return null;
   return <details className="wp-flow-notes">
-    <summary>Transcript and key ideas</summary>
+    <summary>Transcript<span className="sr-only"> and key ideas</span></summary>
     <div className="wp-flow-notes-body">
       {about.transcript.length > 0 && <section aria-label="Narration transcript">
         <h3>Narration</h3>

@@ -73,6 +73,7 @@ export class FlowHost {
   };
   private tick?: number;
   private generation = 0;
+  private warming?: ReturnType<typeof setTimeout>;
 
   activate(): ClockDriver {
     this.stopClock();
@@ -99,8 +100,22 @@ export class FlowHost {
 
   warm() {
     const source = this.bootstrap();
-    if (this.standby || !("moveBefore" in document.body) || document.hidden)
+    if (
+      this.standby ||
+      this.warming !== undefined ||
+      !("moveBefore" in document.body) ||
+      document.hidden
+    )
       return;
+    // Inserting a frame initializes a window synchronously. Callers run inside
+    // React's effect flush, so give that work a task of its own.
+    this.warming = setTimeout(() => {
+      this.warming = undefined;
+      if (!this.standby && !document.hidden) this.createStandby(source);
+    }, 0);
+  }
+
+  private createStandby(source: Promise<InlineRuntime | undefined>) {
     const frame = createFrame(source);
     frame.hidden = true;
     frame.style.display = "none";
@@ -123,6 +138,8 @@ export class FlowHost {
   }
 
   attach(target: HTMLElement, width: number, height: number) {
+    clearTimeout(this.warming);
+    this.warming = undefined;
     this.current?.remove();
     const spare = this.standby;
     this.standby = undefined;
@@ -179,6 +196,8 @@ export class FlowHost {
   }
 
   dispose() {
+    clearTimeout(this.warming);
+    this.warming = undefined;
     this.download?.abort();
     this.source = this.verified = undefined;
     this.stopClock();

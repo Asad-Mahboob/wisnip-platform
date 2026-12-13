@@ -71,13 +71,23 @@ export type ProductionRuntimeOptions = {
   requireVisual?: boolean;
   /** Interactive Timeline policy (default "viewer"). See runtime/interaction/controller.ts. */
   interactionPolicy?: InteractionPolicy;
+  /**
+   * The input is output of validateProduction (for example from the public
+   * validation worker), so the schema is not applied a second time here.
+   */
+  validated?: boolean;
 };
 export type VisualPreparationState =
   "not-required" | "waiting" | "ready" | "error";
 
 export type ProductionAudioOptions = Omit<AudioRuntimeOptions, "runtime">;
 
-export type ProductionResourceOptions = { provider: ResourceProvider; prepared?: PreparedResources };
+export type ProductionResourceOptions = {
+  provider: ResourceProvider;
+  prepared?: PreparedResources;
+  /** The provider returns validated resources (see ResourceRegistryOptions.validated). */
+  validated?: boolean;
+};
 export type ResourcePreparationStatus =
   "idle" | "preparing" | "ready" | "error" | "disposed";
 export type ResourcePreparationState = {
@@ -212,7 +222,9 @@ export class ProductionRuntime {
     driver?: ClockDriver,
     options: ProductionRuntimeOptions = {},
   ) {
-    const result = validateProduction(input);
+    const result = options.validated
+      ? { success: true as const, production: input as Production }
+      : validateProduction(input);
 
     if (!result.success) {
       const message = result.issues
@@ -434,7 +446,7 @@ export class ProductionRuntime {
       );
     }
     this.corePrepared = false;
-    this.resourceRegistry = new ResourceRegistry(options.provider);
+    this.resourceRegistry = new ResourceRegistry(options.provider, { validated: options.validated });
     this.reusableResources = options.prepared;
     this.preparedResources = null;
     this.resourceState = {

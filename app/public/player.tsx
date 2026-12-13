@@ -18,6 +18,8 @@ import { prepareSceneWindow } from "./scene-window";
 import { playbackResources } from "./playback-resources";
 import { playbackDiagnostic, playbackError } from "./playback-diagnostics";
 import { InteractionOverlay } from "./interaction-overlay";
+import { prepareProductionValidation, validateProductionOffThread, validateResourceOffThread } from "./production-validation";
+import { yieldToMain } from "../runtime/yield";
 import {
   playbackInteractionKey,
   playbackManualKey,
@@ -32,7 +34,10 @@ import {
 const loadVisualPreview = () => import("../runtime/visual/visual-preview");
 // Fetch the visual runtime module with the player instead of after the
 // production has been fetched and validated (removes a request waterfall).
-if (typeof window !== "undefined") void loadVisualPreview().catch(() => {});
+if (typeof window !== "undefined") {
+  void loadVisualPreview().catch(() => {});
+  prepareProductionValidation();
+}
 const PrerenderedVideo = lazy(() => import("../studio/prerendered-video")
   .then(module => ({ default: module.PrerenderedVideo }))
   .catch(error => {
@@ -49,12 +54,14 @@ function sharedPlaybackContext() {
 const publicAudioAssets = new AudioBufferCache(32 * 1024 * 1024);
 let rejectedHistoryViewer: string | undefined;
 
-export default function Player({ host, runtimeSource, entry, revision, active, playbackEnabled = true, mode, opening, start = 0, onPlayingChange, onPlayIntent, onPreparedChange, reveal = true, fitExploration = false, onLibrary, inheritTheme }: {
+export default function Player({ host, runtimeSource, entry, revision, active, playbackEnabled = true, mode, opening, start = 0, onPlayingChange, onPlayIntent, onPreparedChange, onFormat, reveal = true, fitExploration = false, onLibrary, inheritTheme }: {
   host?: FlowHost;
   runtimeSource?: FlowHost["runtimeSource"];
   entry: string; revision: string; active: boolean; playbackEnabled?: boolean; mode: "flow" | "journey" | "background" | "exploration"; opening?: Promise<Production | null>; start?: number; onPlayingChange?: (playing: boolean) => void; onPlayIntent?: (play: boolean) => void; onPreparedChange?: (ready: boolean) => void; reveal?: boolean; fitExploration?: boolean;
   onLibrary?: (id: string) => void;
   inheritTheme?: boolean;
+  /** Reports the production's authored frame size once its definition is validated. */
+  onFormat?: (width: number, height: number) => void;
 }) {
   const { blocked: platformBlocked, muted, setMuted, open, user, preferences, preview, flowHistory } = usePlatform();
   const inLibrary = !!onLibrary;
@@ -125,6 +132,11 @@ export default function Player({ host, runtimeSource, entry, revision, active, p
     setManual(false);
     playIntentCallback.current(false);
   }, [snapshot?.clock.status]);
+  const formatCallback = useRef(onFormat);
+  formatCallback.current = onFormat;
+  useEffect(() => {
+    if (productionData) formatCallback.current?.(productionData.settings.width, productionData.settings.height);
+  }, [productionData]);
   const preparedCallback = useRef(onPreparedChange);
   preparedCallback.current = onPreparedChange;
   const settled = firstFrame || videoActive || !!error;
@@ -164,6 +176,11 @@ export default function Player({ host, runtimeSource, entry, revision, active, p
     const url = productionUrl(entry, revision) + (preview && background ? "?preview=1" : "");
     const fetchProduction = () => read<Production>(mode === "journey" ? url + "?manifest" : url, abort.signal, "high");
     host?.warm();
+    // Creating the shared AudioContext is a measurable synchronous cost on phones. Pay it in its own
+    // task while the definition downloads, instead of inside the initialization task below.
+    const earlyAudio = !background && !audioContext ? setTimeout(() => {
+      if (!abort.signal.aborted) try { sharedPlaybackContext(); } catch { /* attachAudio reports it */ }
+    }, 0) : undefined;
     const candidate = host?.take(url, abort.signal) ?? openingSnapshot.current;
     const streamed = attempt === 0 && candidate && !usedOpeningSnapshots.has(candidate) ? candidate : undefined;
     if (streamed) usedOpeningSnapshots.add(streamed);
@@ -191,7 +208,7 @@ export default function Player({ host, runtimeSource, entry, revision, active, p
     resourceLoader.current = preview && background ? undefined : playbackResources(url, abort.signal);
     const loader = resourceLoader.current;
     diagnostic("initializing");
-    void request.then(async production => {
+    void request.then(validateProductionOffThread).then(async production => {
       if (abort.signal.aborted) return;
       diagnostic("production-ready");
       setProductionData(production);
@@ -201,13 +218,16 @@ export default function Player({ host, runtimeSource, entry, revision, active, p
       const playable = { ...production, scenes: production.scenes.map(scene => ({ ...scene, audio: background ? [] :
         scene.audio.map(clip => clip.source.type === "narration" && clip.source.language !== selected ? { ...clip, enabled: false } : clip),
       })) };
-      const r = instance = new ProductionRuntime(playable, host?.activate(), { requireVisual: true, audioRequired: false });
+      const r = instance = new ProductionRuntime(playable, host?.activate(), { requireVisual: true, audioRequired: false, validated: true });
       diagnostic("runtime-created");
-      r.attachResources({ provider: ({ resourceId, revisionId }) => loader ? loader.document({ resourceId, revisionId }) :
+      r.attachResources({ validated: true, provider: ({ resourceId, revisionId }) => (loader ? loader.document({ resourceId, revisionId }) :
         read(preview && background ? "/admin/studio-api?" + new URLSearchParams({ resource: resourceId, revision: revisionId }) :
           productionUrl(entry, revisionId) + "?" + new URLSearchParams({ resource: resourceId }), abort.signal).then(value =>
-          preview && background ? (value as { resource: unknown }).resource : value) });
+          preview && background ? (value as { resource: unknown }).resource : value)).then(validateResourceOffThread) });
       if (playable.scenes.some(scene => scene.audio.some(clip => clip.enabled))) {
+        // Building the audio graph is its own unit of work, apart from the runtime above.
+        await yieldToMain();
+        if (abort.signal.aborted) return;
         const signed: AssetUrlResolver = async (_source, asset, refresh) => loader && !refresh ? loader.asset(asset) : (await read<{ url: string }>(
           productionUrl(entry, asset.revisionId) + "?" + new URLSearchParams({ resource: asset.id, asset: "" }), abort.signal)).url;
         try {
@@ -242,6 +262,9 @@ export default function Player({ host, runtimeSource, entry, revision, active, p
         },
           error => { diagnostic("scene-failed", playbackError(error)); setError("This scene is unavailable."); });
       }
+      // Let input and rendering run between building the runtime and wiring it to the interface.
+      await yieldToMain();
+      if (abort.signal.aborted) return;
       let lastPublished: RuntimeSnapshot | undefined;
       unsubscribe = r.subscribe(value => {
         sceneWindow.current?.update(value);
@@ -296,6 +319,7 @@ export default function Player({ host, runtimeSource, entry, revision, active, p
     }).catch(error => fail("initialization-failed", error));
     return () => {
       clearTimeout(moduleTimer);
+      clearTimeout(earlyAudio);
       abort.abort(); unsubscribe?.(); lifecycle?.(); interactionSaving?.();
       window.removeEventListener("pagehide", keepPosition);
       sceneWindow.current = undefined;

@@ -90,10 +90,13 @@ try {
           row = rect(".wp-flow-row"),
           nav = rect(".wp-bottom"),
           right = rect(".wp-flow-right-page");
+        // The host sizes the sandbox to the production's authored dimensions.
+        const sandbox = document.querySelector(".wp-flow-frame iframe");
         return {
           width: box.width,
           height: box.height,
           ratio: box.width / box.height,
+          production: sandbox.width / sandbox.height,
           panels:
             !right.width ||
             (Math.abs(right.width - box.width) < 1 &&
@@ -113,7 +116,7 @@ try {
         !info.fits ||
         info.overflow ||
         !info.panels ||
-        !(Math.abs(info.ratio - 0.8) < 0.001)
+        !(Math.abs(info.ratio - info.production) < 0.002)
       )
         process.exitCode = 1;
       await context.close();

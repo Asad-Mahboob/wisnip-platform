@@ -3,7 +3,7 @@ import type { FlowHost } from "../../public/flow-host";
 
 import { detectInitialQuality, qualityTier, rememberQuality } from "../performance/device-quality";
 import { sceneShaderPrograms, shaderWarmer, type ShaderProgram } from "./shader-warmup";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import type { ProductionRuntime, RuntimeSnapshot } from "../production-runtime";
 
@@ -213,16 +213,20 @@ export function VisualPreview(props: VisualPreviewProps) {
 
   const { width, height } = production.settings;
 
-  useEffect(() => {
+  // Measure before the first paint: starting at scale 1 painted the production at its
+  // authored pixel size for a frame, then shrank it (a large layout shift).
+  useLayoutEffect(() => {
     const wrapper = wrapperRef.current;
 
     if (!wrapper) return;
 
-    const observer = new ResizeObserver((entries) => {
-      const rect = entries[0].contentRect;
-
+    const fit = (rect: { width: number; height: number }) => {
       if (rect.width > 0) setScale(fitWidth ? rect.width / width : Math.min(rect.width / width, rect.height / height));
-    });
+    };
+
+    fit({ width: wrapper.clientWidth, height: wrapper.clientHeight });
+
+    const observer = new ResizeObserver((entries) => fit(entries[0].contentRect));
 
     observer.observe(wrapper);
 
