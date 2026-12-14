@@ -5,7 +5,7 @@ import { Skeleton } from "./skeleton";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Captions, Maximize, Pause, Play, Volume2, VolumeX } from "lucide-react";
 import type { JsonObject, Production } from "../production";
-import { ProductionRuntime, type RuntimeSnapshot } from "../runtime/production-runtime";
+import { ProductionRuntime, prepareRuntimeServices, type RuntimeSnapshot } from "../runtime/production-runtime";
 import { AudioBufferCache } from "../runtime/audio/buffer-cache";
 import type { AssetUrlResolver, Resource } from "../resources";
 import { resolveAudioAsset } from "../resources/audio-resolver";
@@ -218,6 +218,8 @@ export default function Player({ host, runtimeSource, entry, revision, active, p
     const streamed: Promise<RawJson | null> | undefined = !fresh ? undefined
       : taken ?? openingSnapshot.current!.then(json => typeof json === "string" ? rawJson(json) : null);
     const request = streamed ? streamed.catch(() => null).then(production => production ?? fetchProduction()) : fetchProduction();
+    // Allocate the independent engine services during delivery, not after validation.
+    const services = prepareRuntimeServices();
     const diagnostic = (event: string, detail?: string) => {
       if (!abort.signal.aborted) playbackDiagnostic(event, { mode, entry, revision, attempt, detail });
     };
@@ -237,10 +239,12 @@ export default function Player({ host, runtimeSource, entry, revision, active, p
     void loadVisualPreview().then(module => {
       if (abort.signal.aborted) return;
       setVisualPreview(() => module.VisualPreview);
+      diagnostic("visual-module-ready");
     }).catch(moduleFailed).finally(() => clearTimeout(moduleTimer));
     resourceLoader.current = preview && background ? undefined : playbackResources(url, abort.signal);
     const loader = resourceLoader.current;
     diagnostic("initializing");
+    diagnostic("engine-services-ready");
     void request.then(validateProductionOffThread).then(async production => {
       if (abort.signal.aborted) return;
       diagnostic("production-ready");
@@ -251,7 +255,7 @@ export default function Player({ host, runtimeSource, entry, revision, active, p
       const playable = { ...production, scenes: production.scenes.map(scene => ({ ...scene, audio: background ? [] :
         scene.audio.map(clip => clip.source.type === "narration" && clip.source.language !== selected ? { ...clip, enabled: false } : clip),
       })) };
-      const r = instance = new ProductionRuntime(playable, host?.activate(), { requireVisual: true, audioRequired: false, validated: true });
+      const r = instance = new ProductionRuntime(playable, host?.activate(), { requireVisual: true, audioRequired: false, validated: true, services });
       diagnostic("runtime-created");
       r.attachResources({ validated: true, provider: ({ resourceId, revisionId }) => (loader ? loader.document({ resourceId, revisionId }) :
         read(preview && background ? "/admin/studio-api?" + new URLSearchParams({ resource: resourceId, revision: revisionId }) :
