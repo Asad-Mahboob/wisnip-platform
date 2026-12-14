@@ -66,7 +66,15 @@ export type ProductionLifecycle = {
   preparationTimeMs: number | null;
 };
 
+/** Production-independent services, allocated while a definition is in flight.
+ * Each execution session owns its services; never share mutable metrics across productions.
+ */
+export function prepareRuntimeServices() {
+  return { performance: new PerformanceMonitor(), quality: new QualityController() };
+}
+
 export type ProductionRuntimeOptions = {
+  services?: ReturnType<typeof prepareRuntimeServices>;
   audioRequired?: boolean;
   requireVisual?: boolean;
   /** Interactive Timeline policy (default "viewer"). See runtime/interaction/controller.ts. */
@@ -146,8 +154,8 @@ export class ProductionRuntime {
   private stopAmbience: (() => void) | null = null;
   private ambienceCheckpoint: string | null = null;
   private lastFrame = 0;
-  readonly performance = new PerformanceMonitor();
-  readonly quality = new QualityController();
+  readonly performance: PerformanceMonitor;
+  readonly quality: QualityController;
 
   recordVisualFrame(sample: FrameSample): void {
     if (!this.disposed) this.performance.frames.record(sample);
@@ -246,6 +254,9 @@ export class ProductionRuntime {
       throw new Error(`Invalid production:\n${message}`);
     }
 
+    const services = options.services ?? prepareRuntimeServices();
+    this.performance = services.performance;
+    this.quality = services.quality;
     this.production = result.production;
     let endFrame = 0;
     for (const scene of this.production.scenes) {
