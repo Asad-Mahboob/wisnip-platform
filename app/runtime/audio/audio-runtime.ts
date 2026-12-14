@@ -72,7 +72,7 @@ export class AudioRuntime {
     this.onState = options.onState;
     this.onPreparedBuffer = options.onPreparedBuffer;
 
-    const production = this.runtime.getProduction();
+    const production = this.runtime.getProductionRef();
 
     this.mixer = new AudioMixer(options.context);
 
@@ -231,7 +231,7 @@ export class AudioRuntime {
       this.refreshWindow(clock.time, clock.playbackRate);
       return;
     }
-    const production = this.runtime.getProduction();
+    const production = this.runtime.getProductionRef();
     const elements = production.scenes.flatMap((scene) => scene.audio);
 
     this.preparation = this.sources

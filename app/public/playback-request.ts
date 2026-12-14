@@ -1,15 +1,40 @@
 import { playbackDiagnostic } from "./playback-diagnostics";
 
+/**
+ * An unparsed JSON response body. Validation parses it where it validates it (the validation
+ * worker), so a large definition is neither parsed on the main thread nor structured-cloned into
+ * the worker (a string is copied as one block).
+ */
+export type RawJson = { readonly json: string };
+export const rawJson = (json: string): RawJson => ({ json });
+export const isRawJson = (value: unknown): value is RawJson =>
+  !!value && typeof value === "object" && typeof (value as RawJson).json === "string" && Object.keys(value).length === 1;
+
 type Pending = { controller: AbortController; promise: Promise<unknown>; consumers: number };
 const pending = new Map<string, Pending>();
 
-export async function read<T>(url: string, signal?: AbortSignal, priority: RequestPriority = "auto",
+export function read<T>(url: string, signal?: AbortSignal, priority: RequestPriority = "auto",
+  timeoutMs = 15_000, parent?: AbortSignal): Promise<T> {
+  return request<T>(url, "json", signal, priority, timeoutMs, parent);
+}
+
+/**
+ * The response body as text, unparsed: for a JSON definition that is parsed where it is
+ * validated (the validation worker), instead of on the main thread and then copied there.
+ */
+export function readText(url: string, signal?: AbortSignal, priority: RequestPriority = "auto",
+  timeoutMs = 15_000, parent?: AbortSignal): Promise<string> {
+  return request<string>(url, "text", signal, priority, timeoutMs, parent);
+}
+
+async function request<T>(url: string, format: "json" | "text", signal?: AbortSignal, priority: RequestPriority = "auto",
   timeoutMs = 15_000, parent?: AbortSignal): Promise<T> {
   const signals = [signal, parent].filter((value): value is AbortSignal => !!value);
   for (const input of signals) {
     if (input.aborted) throw input.reason ?? new DOMException("Request cancelled.", "AbortError");
   }
-  let request = pending.get(url);
+  const key = format === "json" ? url : "text\u0000" + url;
+  let request = pending.get(key);
   if (!request) {
     const controller = new AbortController();
     const start = performance.now();
@@ -22,13 +47,13 @@ export async function read<T>(url: string, signal?: AbortSignal, priority: Reque
       status = response.status;
       serverTiming = response.headers.get("Server-Timing") ?? undefined;
       if (!response.ok) throw new Error("Playback " + kind + " request failed (HTTP " + status + ").");
-      return response.json();
+      return format === "json" ? response.json() : response.text();
     }).finally(() => {
       playbackDiagnostic("network", { kind, status, ms: Math.round(performance.now() - start), cancelled: controller.signal.aborted, serverTiming });
-      if (pending.get(url)?.controller === controller) pending.delete(url);
+      if (pending.get(key)?.controller === controller) pending.delete(key);
     });
     request = { controller, promise, consumers: 0 };
-    pending.set(url, request);
+    pending.set(key, request);
   }
   const shared = request;
   shared.consumers++;
@@ -48,8 +73,8 @@ export async function read<T>(url: string, signal?: AbortSignal, priority: Reque
     ]) as T;
   } finally {
     for (const cleanup of cleanups) cleanup();
-    if (--shared.consumers === 0 && pending.get(url) === shared) {
-      pending.delete(url);
+    if (--shared.consumers === 0 && pending.get(key) === shared) {
+      pending.delete(key);
       shared.controller.abort();
     }
   }

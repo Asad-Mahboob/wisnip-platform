@@ -302,3 +302,25 @@ describe("Production runtime", () => {
     runtime.dispose();
   });
 });
+
+describe("Timeline resolution", () => {
+  it("resolves a frame once and reuses it until the frame or the scene definition changes", () => {
+    const test = createTestDriver();
+    const production = createProduction();
+    production.scenes[0].visuals.push(createVisual("Layer", 60));
+    const runtime = new ProductionRuntime(production, test.driver, { audioRequired: false });
+    const first = runtime.getSnapshot();
+    const again = runtime.getSnapshot();
+    // Clock ticks above the production's frame rate repeat a frame: its timeline state is shared.
+    expect(again.visuals).toBe(first.visuals);
+    expect(again.scene).toBe(first.scene);
+    expect(first.visuals.map(visual => visual.element.name)).toEqual(["Layer"]);
+    runtime.seekFrame(10);
+    const later = runtime.getSnapshot();
+    expect(later.visuals).not.toBe(first.visuals);
+    expect(later.visuals[0].localFrame).toBe(10);
+    runtime.updateSceneVisuals(0, []);
+    expect(runtime.getSnapshot().visuals).toEqual([]);
+    runtime.dispose();
+  });
+});

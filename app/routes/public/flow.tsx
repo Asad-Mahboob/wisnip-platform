@@ -150,17 +150,41 @@ function Feed({ loaderData }: Route.ComponentProps) {
     // Wait for a quiet interval after the opening frame and narration startup.
     let idle: number | undefined;
     const prepare = () => {
-      if (document.hidden) return;
-      host.prepare(upcomingUrl);
-      if (matchMedia("(pointer: fine)").matches && device.hardwareConcurrency >= 8 && (device.deviceMemory ?? 4) >= 8) host.warm();
+      if (!document.hidden) host.prepare(upcomingUrl);
     };
     const timer = setTimeout(() => {
       if (window.requestIdleCallback) idle = window.requestIdleCallback(prepare);
       else prepare();
     }, 1200);
+    // A standby sandbox evaluates the whole visual runtime in a new realm. On capable desktops it
+    // is created when the viewer starts to move through the feed (wheel, touch, keys or scroll),
+    // not while they watch: during passive viewing it would only compete with the playing Flow
+    // and its Exploration.
+    const root = list.current;
+    const capable = matchMedia("(pointer: fine)").matches && device.hardwareConcurrency >= 8 && (device.deviceMemory ?? 4) >= 8;
+    const intent = () => {
+      stopIntent();
+      if (!document.hidden) host.warm();
+    };
+    const keyIntent = (event: KeyboardEvent) => {
+      if (["ArrowDown", "ArrowUp", "PageDown", "PageUp", " ", "End", "Home"].includes(event.key)) intent();
+    };
+    const stopIntent = () => {
+      root?.removeEventListener("wheel", intent);
+      root?.removeEventListener("touchstart", intent);
+      root?.removeEventListener("scroll", intent);
+      window.removeEventListener("keydown", keyIntent);
+    };
+    if (capable && root) {
+      root.addEventListener("wheel", intent, { passive: true });
+      root.addEventListener("touchstart", intent, { passive: true });
+      root.addEventListener("scroll", intent, { passive: true });
+      window.addEventListener("keydown", keyIntent);
+    }
     return () => {
       clearTimeout(timer);
       if (idle !== undefined) window.cancelIdleCallback(idle);
+      stopIntent();
     };
   }, [active, settled, upcomingUrl, exploring, preview, host]);
 

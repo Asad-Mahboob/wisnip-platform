@@ -160,7 +160,8 @@ export function VisualPreview(props: VisualPreviewProps) {
 
   const [status, setStatus] = useState("Initializing Visual Runtime...");
 
-  const production = useMemo(() => runtime.getProduction(), [runtime]);
+  // Read-only: the runtime's own validated production (a deep copy of a large definition per mount is avoidable work).
+  const production = useMemo(() => runtime.getProductionRef() as Production, [runtime]);
   const [transpilerReady, setTranspilerReady] = useState(hasVisualTranspiler);
   const tier = useMemo(() => qualityTier(function* () {
     for (const scene of production.scenes) {
@@ -304,7 +305,8 @@ export function VisualPreview(props: VisualPreviewProps) {
 
     let sandboxWindow: Window | null = null;
 
-    let lastFrameKey = "";
+    let lastFrameKey: { viewport: VisualViewport; frame: number; status: string; rate: number;
+      quality: unknown; interaction: number } | null = null;
     let lastInteractionVersion = -2;
     const interactionLimit = requestLimiter(60);
     let measuringSince = 0;
@@ -564,16 +566,14 @@ export function VisualPreview(props: VisualPreviewProps) {
         lastInteractionVersion = interactionVersion;
         send({ type: "wisnip:interaction", view: snapshot.interaction });
       }
-      const frameKey = [
-        viewportKey(viewportRef.current),
-        snapshot.clock.frame,
-        snapshot.clock.status,
-        snapshot.clock.playbackRate,
-        runtime.quality.getQuality().level,
-        interactionVersion,
-      ].join(":");
-
-      if (frameKey === lastFrameKey) {
+      // The clock ticks at the display's rate; most ticks repeat the submitted frame. Compared
+      // field by field (no key string per tick). The viewport object changes only with the viewport.
+      const viewportNow = viewportRef.current;
+      const qualityLevel = runtime.quality.getQuality().level;
+      const last = lastFrameKey;
+      if (last && last.viewport === viewportNow && last.frame === snapshot.clock.frame &&
+          last.status === snapshot.clock.status && last.rate === snapshot.clock.playbackRate &&
+          last.quality === qualityLevel && last.interaction === interactionVersion) {
         return;
       }
 
@@ -602,7 +602,8 @@ export function VisualPreview(props: VisualPreviewProps) {
         transport.submit(payload, snapshot.clock.frame);
         lastSubmittedAt = performance.now();
 
-        lastFrameKey = frameKey;
+        lastFrameKey = { viewport: viewportNow, frame: snapshot.clock.frame, status: snapshot.clock.status,
+          rate: snapshot.clock.playbackRate, quality: qualityLevel, interaction: interactionVersion };
 
         publishMetrics();
       } catch (error) {
@@ -632,7 +633,7 @@ export function VisualPreview(props: VisualPreviewProps) {
       runtime.quality.resetWindow();
       lastReplacementCount = 0;
 
-      lastFrameKey = "";
+      lastFrameKey = null;
       lastInteractionVersion = -2;
 
       readyRef.current = true;

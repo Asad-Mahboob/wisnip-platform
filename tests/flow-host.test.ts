@@ -44,7 +44,8 @@ it("transfers one pending definition to the selected session and cancels abandon
   host.prepare("/chosen");
   host.prepare("/chosen");
   await vi.waitFor(() => expect(signals[0].aborted).toBe(true));
-  expect(await host.take("/chosen", session.signal)).toEqual({ id: "chosen" });
+  // The definition is handed over unparsed; the validation worker parses it.
+  expect(await host.take("/chosen", session.signal)).toEqual({ json: JSON.stringify({ id: "chosen" }) });
   expect(host.take("/chosen", session.signal)).toBeUndefined();
   expect(fetch).toHaveBeenCalledTimes(2);
   host.prepare("/pending");

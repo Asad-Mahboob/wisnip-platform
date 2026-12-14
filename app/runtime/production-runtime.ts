@@ -188,6 +188,18 @@ export class ProductionRuntime {
 
   private listeners = new Set<RuntimeListener>();
   private snapshotVersion = 0;
+  // The timeline state at a frame depends only on the frame: the clock ticks at
+  // the display's rate (60-120 Hz), above most productions' frame rate, and
+  // hosts call getSnapshot() between ticks, so the resolved scene, visuals
+  // (with their evaluated keyframes), audio and subtitles of the last frame are
+  // reused instead of being rebuilt. Snapshots are read-only to consumers.
+  private resolvedFrame: {
+    frame: number;
+    scene: SceneTiming | null;
+    visuals: ActiveVisual[];
+    audio: ActiveAudio[];
+    subtitles: ActiveSubtitle[];
+  } | null = null;
   private sceneBuffering = false;
 
   private lifecycleListeners = new Set<(state: ProductionLifecycle) => void>();
@@ -643,27 +655,31 @@ export class ProductionRuntime {
   }
 
   private resolveSnapshot(clock: ClockSnapshot): RuntimeSnapshot {
+    let resolved = this.resolvedFrame;
+    if (resolved?.frame !== clock.frame) resolved = this.resolvedFrame = this.resolveFrame(clock.frame);
+    return {
+      clock,
+      scene: resolved.scene,
+      visuals: resolved.visuals,
+      audio: resolved.audio,
+      subtitles: resolved.subtitles,
+      interaction: this.interaction?.view(clock.frame) ?? null,
+    };
+  }
+
+  private resolveFrame(globalFrame: number): NonNullable<ProductionRuntime["resolvedFrame"]> {
     let low = 0;
     let high = this.sceneEnds.length;
     while (low < high) {
       const middle = (low + high) >>> 1;
-      if (clock.frame >= this.sceneEnds[middle]) low = middle + 1;
+      if (globalFrame >= this.sceneEnds[middle]) low = middle + 1;
       else high = middle;
     }
     const item = this.production.scenes[low];
-    if (!item) {
-      return {
-        clock,
-        scene: null,
-        visuals: [],
-        audio: [],
-        subtitles: [],
-        interaction: this.interaction?.view(clock.frame) ?? null,
-      };
-    }
+    if (!item) return { frame: globalFrame, scene: null, visuals: [], audio: [], subtitles: [] };
 
     const startFrame = this.sceneEnds[low - 1] ?? 0;
-    const frame = clock.frame - startFrame;
+    const frame = globalFrame - startFrame;
     const scene = {
       scene: item, sceneIndex: low, startFrame, endFrame: this.sceneEnds[low],
       localFrame: frame, localTime: framesToSeconds(frame, this.production.settings.fps),
@@ -696,14 +712,7 @@ export class ProductionRuntime {
       }
     }
 
-    return {
-      clock,
-      scene,
-      visuals,
-      audio,
-      subtitles,
-      interaction: this.interaction?.view(clock.frame) ?? null,
-    };
+    return { frame: globalFrame, scene, visuals, audio, subtitles };
   }
 
   updateSceneVisuals(index: number, visuals: Production["scenes"][number]["visuals"],
@@ -713,6 +722,7 @@ export class ProductionRuntime {
     if (!scene) throw new RangeError("Invalid scene index.");
     scene.visuals = visuals;
     scene.code = code;
+    this.resolvedFrame = null;
   }
 
   refreshSnapshot(): void {

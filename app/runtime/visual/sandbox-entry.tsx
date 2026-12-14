@@ -93,7 +93,13 @@ function trackContext(canvas: HTMLCanvasElement, gl: WebGLRenderingContext, webg
   for (const name of ["drawArrays", "drawElements", "drawArraysInstanced", "drawElementsInstanced", "drawRangeElements"]) {
     const original = target[name];
     if (typeof original !== "function") continue;
-    target[name] = function (this: unknown, ...args: unknown[]) { entry.draws++; entry.totalDraws++; return (original as (...a: unknown[]) => unknown).apply(this, args); };
+    // Fixed arity (the longest draw call takes six arguments; WebGL ignores trailing undefined):
+    // a rest parameter would allocate an array on every draw call of every frame.
+    const draw = original as (this: unknown, a: unknown, b: unknown, c: unknown, d: unknown, e: unknown, f: unknown) => unknown;
+    target[name] = function (this: unknown, a: unknown, b: unknown, c: unknown, d: unknown, e: unknown, f: unknown) {
+      entry.draws++; entry.totalDraws++;
+      return draw.call(this, a, b, c, d, e, f);
+    };
   }
   trackedContexts.add(entry);
   trackedByContext.set(gl, entry);

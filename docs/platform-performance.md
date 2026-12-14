@@ -398,3 +398,32 @@ The specialised-shader draft before this change, for comparison:
 - **Lazy three.js.** Splitting three.js from the sandbox runtime would save about 80 ms of evaluation per non-three sandbox. Doing it needs the governed `WebGLRenderer` subclass to be created after a dynamic load, a second CSP-permitted script, and export-renderer changes. Revisit if cold start becomes the constraint.
 - **Engine-managed resolution is opt-in.** Productions that size raw WebGL or Canvas buffers themselves keep their authored cost. The AI guidance now recommends the prop for new work.
 - **Live catalogue.** The live-catalogue check was not repeated. All public measurements here come from the local fixture running the real routes and server build.
+
+## Public playback refinement (source review, December 2026)
+
+Changes from a source-level review of the public playback path. No measurements were taken
+for this pass; the owner verifies on devices.
+
+- **Timeline resolution per frame, not per tick.** The clock ticks at the display rate
+  (60–144 Hz), above most productions' frame rate. `ProductionRuntime` now resolves a frame's
+  scene, visuals (with evaluated keyframes), audio and subtitles once and reuses them until the
+  frame changes or `updateSceneVisuals` replaces a scene. Snapshots are read-only to consumers.
+- **No deep copies of the production.** `VisualPreview` and `AudioRuntime` read the runtime's
+  validated production through `getProductionRef()` instead of `getProduction()`
+  (`structuredClone` of the whole definition, three times per player start-up).
+- **Player renders at ~2 Hz while playing**, on discrete changes (status, scene, subtitles,
+  interaction) and on half-second clock boundaries. The seek bar is uncontrolled and follows
+  the runtime at ~10 Hz through direct DOM writes. The diagnostics sampler polls at 10 Hz only
+  until audible output is detected, then wakes for its two-second samples.
+- **Definitions parse off the main thread.** Production definitions are read as text and the
+  validation worker parses them (`readText` / `RawJson`), instead of `JSON.parse` on the main
+  thread followed by a structured clone into the worker. The Flow loader streams the opening
+  production as one JSON string (the size check's serialization is the payload) rather than
+  an object graph decoded value by value on the main thread.
+- **Standby sandbox on intent.** On capable desktops the spare sandbox for the next Flow is
+  created when the viewer starts moving through the feed (wheel, touch, scroll, navigation
+  keys), not during passive viewing beside the playing Summary and Exploration.
+- **Smaller per-frame costs.** Frame deduplication in `VisualPreview` compares fields instead
+  of building a key string per tick; the sandbox's draw-call counters forward fixed arguments
+  instead of allocating a rest array per draw call; precompiled-code digests are computed once
+  per module.

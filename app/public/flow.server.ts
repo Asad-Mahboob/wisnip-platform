@@ -2,7 +2,6 @@ import { pageSize } from "./pagination";
 import { data } from "react-router";
 import { catalogue, filters, forClient, interactions, publicRequest, uuid } from "./data.server";
 import { parsePublication, type Publication } from "../catalogue/published.server";
-import type { Production } from "../production";
 import { readAuthorizedProductionDetails, readAuthorizedText } from "./production.server";
 import { breadcrumbs, learningResource, siteOrigin, summarize } from "./seo.server";
 import { catalogueIndex, resolveSlug } from "./catalogue-index.server";
@@ -44,7 +43,12 @@ async function aboutFlow(db: Parameters<typeof catalogue>[0], flow: Publication,
 import { discoveryCursor, type DiscoveryCursor } from "./flow-discovery";
 import type { DiscoveryHints } from "./flow-history.browser";
 
-type OpeningFlow = { entry: string; revision: string; snapshot: Promise<Production | null> };
+/**
+ * The opening production's definition as JSON text. Streamed as one string, it is decoded on the
+ * client as a single value and parsed by the validation worker, instead of being rebuilt object
+ * by object on the main thread; the size check's serialization is the payload itself.
+ */
+type OpeningFlow = { entry: string; revision: string; snapshot: Promise<string | null> };
 
 export async function loadTaxonomy(db: Parameters<typeof catalogue>[0]) {
   const records: Publication[] = [];
@@ -116,8 +120,10 @@ export async function loadFlow(request: Request, prepareOpening = false, context
     let opening: OpeningFlow | null = null;
     if (summary && revision) {
       opening = { entry: first.id, revision,
-        snapshot: summary.then(details => details && Buffer.byteLength(JSON.stringify(details.production)) <= 512 * 1024
-          ? details.production : null),
+        snapshot: summary.then(details => {
+          const json = details ? JSON.stringify(details.production) : null;
+          return json && Buffer.byteLength(json) <= 512 * 1024 ? json : null;
+        }),
       };
     }
     const pinnedFlow = prepareOpening && firstId && first?.id === firstId ? first : null;

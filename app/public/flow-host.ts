@@ -1,4 +1,3 @@
-import type { Production } from "../production";
 import type { ClockDriver } from "../runtime/clock";
 import { visualRuntimeUrl } from "../runtime/visual/runtime-url";
 import {
@@ -6,7 +5,7 @@ import {
   type InlineRuntime,
 } from "../runtime/visual/sandbox-document";
 import { playbackDiagnostic } from "./playback-diagnostics";
-import { read } from "./playback-request";
+import { rawJson, readText, type RawJson } from "./playback-request";
 
 type Movable = HTMLElement & {
   moveBefore(node: Node, reference: Node | null): void;
@@ -69,7 +68,8 @@ export class FlowHost {
   private upcoming?: {
     url: string;
     controller: AbortController;
-    result: Promise<Production | null>;
+    /** The definition unparsed; the validation worker parses it. */
+    result: Promise<RawJson | null>;
   };
   private tick?: number;
   private generation = 0;
@@ -170,7 +170,7 @@ export class FlowHost {
     if (this.upcoming?.url === url) return;
     this.cancelPreparation();
     const controller = new AbortController();
-    const result = read<Production>(url, controller.signal, "low").catch(
+    const result = readText(url, controller.signal, "low").then(rawJson,
       () => null,
     );
     this.upcoming = { url, controller, result };

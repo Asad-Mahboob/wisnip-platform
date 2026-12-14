@@ -23,6 +23,23 @@ describe("public validation client", () => {
     await expect(validateResourceOffThread({ ...resource, kind: "unknown" })).rejects.toThrow(/^Invalid resource:/);
   });
 
+  it("parses an unparsed response body where it validates it", async () => {
+    const posted: unknown[] = [];
+    vi.stubGlobal("Worker", class { postMessage(message: unknown) { posted.push(message); } terminate() {} });
+    const client = await import("../app/public/production-validation");
+    const { rawJson } = await import("../app/public/playback-request");
+    const production = createProduction("Raw");
+    void client.validateProductionOffThread(rawJson(JSON.stringify(production)));
+    // The worker receives the text, not a cloned object.
+    expect(posted).toEqual([{ id: 1, kind: "production", json: JSON.stringify(production) }]);
+    vi.resetModules();
+    vi.stubGlobal("Worker", undefined);
+    const local = await import("../app/public/production-validation");
+    const expected = validateProduction(production);
+    expect(await local.validateProductionOffThread(rawJson(JSON.stringify(production)))).toEqual(expected.success && expected.production);
+    await expect(local.validateProductionOffThread(rawJson("{"))).rejects.toThrow();
+  });
+
   it("routes requests through a worker and falls back for pending work when it fails", async () => {
     const workers: FakeWorker[] = [];
     class FakeWorker {

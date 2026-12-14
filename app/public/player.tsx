@@ -2,7 +2,7 @@ import type { SafeArea } from "../runtime/visual/viewport";
 import type { FlowHost } from "./flow-host";
 import { samplePlayback, viewingLevel, type PlaybackSample } from "./flow-history";
 import { Skeleton } from "./skeleton";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Captions, Maximize, Pause, Play, Volume2, VolumeX } from "lucide-react";
 import type { JsonObject, Production } from "../production";
 import { ProductionRuntime, type RuntimeSnapshot } from "../runtime/production-runtime";
@@ -14,7 +14,7 @@ import { subtitleStyle } from "../studio/subtitle-designer";
 import { usePlatform } from "../routes/public/layout";
 import { productionUrl } from "./links";
 
-import { read } from "./playback-request";
+import { rawJson, read, readText, type RawJson } from "./playback-request";
 import { prepareSceneWindow } from "./scene-window";
 import { playbackResources } from "./playback-resources";
 import { playbackDiagnostic, playbackError } from "./playback-diagnostics";
@@ -45,7 +45,7 @@ const PrerenderedVideo = lazy(() => import("../studio/prerendered-video")
     playbackDiagnostic("video-module-failed", { detail: playbackError(error) });
     return { default: () => <></> };
   }));
-const usedOpeningSnapshots = new WeakSet<Promise<Production | null>>();
+const usedOpeningSnapshots = new WeakSet<Promise<unknown>>();
 let audioContext: AudioContext | undefined;
 function sharedPlaybackContext() {
   if (!audioContext || audioContext.state === "closed") audioContext = new AudioContext({ latencyHint: "interactive" });
@@ -67,7 +67,9 @@ function readableSubtitle(style: JsonObject): CSSProperties {
 export default function Player({ host, runtimeSource, entry, revision, active, playbackEnabled = true, mode, opening, start = 0, onPlayingChange, onPlayIntent, onPreparedChange, onFormat, reveal = true, fitExploration = false, onLibrary, inheritTheme, safeArea }: {
   host?: FlowHost;
   runtimeSource?: FlowHost["runtimeSource"];
-  entry: string; revision: string; active: boolean; playbackEnabled?: boolean; mode: "flow" | "journey" | "background" | "exploration"; opening?: Promise<Production | null>; start?: number; onPlayingChange?: (playing: boolean) => void; onPlayIntent?: (play: boolean) => void; onPreparedChange?: (ready: boolean) => void; reveal?: boolean; fitExploration?: boolean;
+  entry: string; revision: string; active: boolean; playbackEnabled?: boolean; mode: "flow" | "journey" | "background" | "exploration";
+  /** The opening production's definition as JSON text, streamed with the page (see flow.server.ts). */
+  opening?: Promise<string | null>; start?: number; onPlayingChange?: (playing: boolean) => void; onPlayIntent?: (play: boolean) => void; onPreparedChange?: (ready: boolean) => void; reveal?: boolean; fitExploration?: boolean;
   onLibrary?: (id: string) => void;
   inheritTheme?: boolean;
   /** Reports the production's authored frame size once its definition is validated. */
@@ -110,6 +112,21 @@ export default function Player({ host, runtimeSource, entry, revision, active, p
   const [motion, setMotion] = useState(false);
   const [hidden, setHidden] = useState(false);
   const surface = useRef<HTMLDivElement>(null);
+  const seek = useRef<HTMLInputElement>(null);
+  const seekPainted = useRef<{ input: HTMLInputElement | null; time: number; duration: number }>({ input: null, time: -1, duration: -1 });
+  /** Writes the clock to the seek bar (uncontrolled), at most every 0.1 s of media time. */
+  const paintSeek = useCallback((clock: RuntimeSnapshot["clock"], force = false) => {
+    const input = seek.current;
+    const painted = seekPainted.current;
+    if (!input || (!force && painted.input === input && painted.duration === clock.durationInSeconds &&
+      Math.abs(clock.time - painted.time) < .1)) return;
+    painted.input = input;
+    painted.time = clock.time;
+    painted.duration = clock.durationInSeconds;
+    input.value = String(clock.time);
+    if (input.classList.contains("wp-seek-progress") && clock.durationInSeconds > 0)
+      input.style.backgroundSize = 100 * clock.time / clock.durationInSeconds + "% 3px, 100% 3px";
+  }, []);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const indicatorTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const flowSample = useRef<PlaybackSample>(undefined);
@@ -186,16 +203,20 @@ export default function Player({ host, runtimeSource, entry, revision, active, p
     setError(""); setAudioError(false); setAudioContextState(undefined); setSnapshot(null); setSceneBuffering(false); setBuffering(false); setFirstFrame(false); setPrepared(false); setReady(false); setVideoActive(false); setRuntime(null); setProductionData(null);
     acknowledgedFrame.current = undefined;
     const url = productionUrl(entry, revision) + (preview && background ? "?preview=1" : "");
-    const fetchProduction = () => read<Production>(mode === "journey" ? url + "?manifest" : url, abort.signal, "high");
+    // Unparsed: the validation worker parses the definition (see production-validation.ts).
+    const fetchProduction = () => readText(mode === "journey" ? url + "?manifest" : url, abort.signal, "high").then(rawJson);
     host?.warm();
     // Creating the shared AudioContext is a measurable synchronous cost on phones. Pay it in its own
     // task while the definition downloads, instead of inside the initialization task below.
     const earlyAudio = !background && !audioContext ? setTimeout(() => {
       if (!abort.signal.aborted) try { sharedPlaybackContext(); } catch { /* attachAudio reports it */ }
     }, 0) : undefined;
-    const candidate = host?.take(url, abort.signal) ?? openingSnapshot.current;
-    const streamed = attempt === 0 && candidate && !usedOpeningSnapshots.has(candidate) ? candidate : undefined;
-    if (streamed) usedOpeningSnapshots.add(streamed);
+    const taken = host?.take(url, abort.signal);
+    const candidate = taken ?? openingSnapshot.current;
+    const fresh = attempt === 0 && candidate && !usedOpeningSnapshots.has(candidate);
+    if (fresh) usedOpeningSnapshots.add(candidate);
+    const streamed: Promise<RawJson | null> | undefined = !fresh ? undefined
+      : taken ?? openingSnapshot.current!.then(json => typeof json === "string" ? rawJson(json) : null);
     const request = streamed ? streamed.catch(() => null).then(production => production ?? fetchProduction()) : fetchProduction();
     const diagnostic = (event: string, detail?: string) => {
       if (!abort.signal.aborted) playbackDiagnostic(event, { mode, entry, revision, attempt, detail });
@@ -281,10 +302,15 @@ export default function Player({ host, runtimeSource, entry, revision, active, p
       unsubscribe = r.subscribe(value => {
         sceneWindow.current?.update(value);
         position.current = value.clock.time;
+        // The seek bar follows the clock at about 10 Hz without rendering the player.
+        paintSeek(value.clock);
         const previous = lastPublished;
+        // While playing, the interface re-renders on discrete changes (status, scene, subtitles,
+        // interaction) and on each half second of the clock (the Journey time display, history
+        // sampling), not on every clock tick.
         if (previous && value.clock.status === "playing" && previous.clock.status === "playing" &&
           value.interaction?.version === previous.interaction?.version &&
-          Math.abs(value.clock.time - previous.clock.time) < .1 &&
+          Math.floor(value.clock.time * 2) === Math.floor(previous.clock.time * 2) &&
           value.scene?.scene.id === previous.scene?.scene.id &&
           value.subtitles.length === previous.subtitles.length &&
           value.subtitles.every((subtitle, i) => subtitle.cue === previous.subtitles[i].cue)) return;
@@ -391,7 +417,17 @@ export default function Player({ host, runtimeSource, entry, revision, active, p
     if (!runtime || !playing || !active || hidden) return;
     const audio = runtime.getAudioRuntime();
     let nextSample = performance.now() + 2000;
-    const timer = setInterval(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // Polls at 10 Hz only until the first audible output is detected; afterwards it wakes for
+    // the two-second samples alone.
+    const schedule = () => {
+      const waiting = !!audio && !muted && firstAudio.current !== runtime;
+      timer = setTimeout(check, waiting ? 100 : Math.max(100, nextSample - performance.now()));
+    };
+    const check = () => {
+      try { sample(); } finally { schedule(); }
+    };
+    const sample = () => {
       const clock = runtime.clock.getSnapshot();
       if (clock.status !== "playing") return;
       const scheduler = audio?.scheduler.getMetrics();
@@ -417,9 +453,10 @@ export default function Player({ host, runtimeSource, entry, revision, active, p
         audioCacheBytes: cache?.usedBytes, audioCacheHits: cache?.hits, audioCacheMisses: cache?.misses,
         audioCacheEvictions: cache?.evictions, outputLatencyMs: audio ? audio.mixer.context.outputLatency * 1000 : undefined,
       });
-    }, 100);
-    return () => clearInterval(timer);
-  }, [runtime, playing, active, hidden, videoActive, mode, entry]);
+    };
+    schedule();
+    return () => clearTimeout(timer);
+  }, [runtime, playing, active, hidden, videoActive, mode, entry, muted]);
   useEffect(() => {
     if (!waiting) return;
     const started = performance.now();
@@ -593,6 +630,12 @@ export default function Player({ host, runtimeSource, entry, revision, active, p
     return <>{parts}{subtitleCue.text.slice(end)}</>;
   }, [subtitleCue, openLibrary]);
   const clock = snapshot?.clock;
+  // After each render (its max may have changed, or the bar remounted), show the published position.
+  // The live clock is read: the published snapshot can trail it by up to half a second.
+  useLayoutEffect(() => {
+    const live = runtime && snapshot ? runtime.clock.getSnapshot() : clock;
+    if (live) paintSeek(live, true);
+  });
   // While a Journey scene buffers, the prerendered video holds its last frame, paused, instead of being
   // dropped (which revealed a stale or blank coded canvas). The clock is paused then, so sync is unchanged.
   const heldSnapshot = useRef<RuntimeSnapshot | null>(null);
@@ -655,9 +698,9 @@ export default function Player({ host, runtimeSource, entry, revision, active, p
         <button onClick={() => setMuted(true)}>Continue muted</button></div>}
     {error && !background && <div className="wp-player-status" role="alert">{error} <button onClick={() => visualModuleFailed.current ? window.location.reload() : retry(value => value + 1)}>Retry</button></div>}
     {!background && !error && !interactiveExploration && (mode !== "exploration" || productionData) && <div className={`wp-player-controls ${mode === "journey" && (playing || !!snapshot?.interaction?.checkpoint) && !controls ? "wp-controls-faded" : ""}`}>
-      <input className="wp-seek" aria-label="Playback position" type="range" min="0" max={clock?.durationInSeconds ?? 1}
-        step="0.05" value={clock?.time ?? 0} style={mode === "flow" && clock && clock.durationInSeconds > 0
-          ? { backgroundSize: 100 * clock.time / clock.durationInSeconds + "% 3px, 100% 3px" } : undefined} disabled={!ready} onChange={event => {
+      {/* Uncontrolled: paintSeek writes the position from the runtime subscription. */}
+      <input ref={seek} className={mode === "flow" ? "wp-seek wp-seek-progress" : "wp-seek"} aria-label="Playback position" type="range" min="0" max={clock?.durationInSeconds ?? 1}
+        step="0.05" defaultValue={0} disabled={!ready} onChange={event => {
           if (!runtime) return;
           flowSample.current = undefined;
           runtime.seek(Number(event.target.value));

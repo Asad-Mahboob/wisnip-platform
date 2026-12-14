@@ -2,10 +2,11 @@ import type { Production } from "../production";
 import { validateProduction } from "../production/validation";
 import type { Resource } from "../resources/types";
 import { validateResource } from "../resources/validation";
+import { isRawJson, type RawJson } from "./playback-request";
 
 type Issue = { path: string; message: string };
 type Kind = "production" | "resource";
-export type ValidationRequest = { id: number; kind: Kind; value: unknown };
+export type ValidationRequest = { id: number; kind: Kind; value?: unknown; json?: string };
 export type ValidationResponse = { id: number; value: Production | Resource } | { id: number; issues: Issue[] };
 
 type Pending = { kind: Kind; input: unknown; resolve(value: unknown): void; reject(error: Error): void };
@@ -22,6 +23,7 @@ function invalid(kind: Kind, issues: Issue[]) {
 
 /** The identical schema on this thread: the fallback when no worker can be used. */
 function validateHere(kind: Kind, input: unknown) {
+  if (isRawJson(input)) input = JSON.parse(input.json);
   if (kind === "production") {
     const result = validateProduction(input);
     if (!result.success) throw invalid(kind, result.issues);
@@ -91,7 +93,7 @@ function validateOffThread<T>(kind: Kind, input: unknown): Promise<T> {
     const id = ++sequence;
     pending.set(id, request);
     try {
-      target.postMessage({ id, kind, value: input } satisfies ValidationRequest);
+      target.postMessage((isRawJson(input) ? { id, kind, json: input.json } : { id, kind, value: input }) satisfies ValidationRequest);
     } catch {
       // A value that cannot be cloned is not JSON; let the schema report it here.
       pending.delete(id);
@@ -105,7 +107,7 @@ function validateOffThread<T>(kind: Kind, input: unknown): Promise<T> {
  * structured clone of the schema's output, equivalent to validateProduction's.
  * Falls back to this thread when workers are unavailable or fail.
  */
-export function validateProductionOffThread(input: unknown) {
+export function validateProductionOffThread(input: unknown | RawJson) {
   return validateOffThread<Production>("production", input);
 }
 

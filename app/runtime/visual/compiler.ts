@@ -57,6 +57,19 @@ export function sourceDigest(module: Pick<CodeModule, "language" | "source">): s
   return (hash >>> 0).toString(16).padStart(8, "0") + ":" + text.length.toString(36);
 }
 
+// Whether a module's precompiled output matches its source. The digest walks the whole source,
+// and startup asks twice per module (needsTranspiler, then compileVisual): it is computed once.
+const precompiledChecks = new WeakMap<CodeModule, { source: string; language: string; hash: string; valid: boolean }>();
+function hasValidPrecompiled(module: CodeModule): boolean {
+  if (!module.compiled) return false;
+  const known = precompiledChecks.get(module);
+  if (known && known.source === module.source && known.language === module.language && known.hash === module.compiled.hash)
+    return known.valid;
+  const valid = module.compiled.hash === sourceDigest(module);
+  precompiledChecks.set(module, { source: module.source, language: module.language, hash: module.compiled.hash, valid });
+  return valid;
+}
+
 const compilationCache = new Map<string, CompilationResult>();
 // Per-object cache: frame building calls compileVisual for every active visual
 // on every frame, so lookups must not rebuild or rehash the source string.
@@ -97,7 +110,7 @@ export function compileVisual(module: CodeModule): CompilationResult {
   const known = knownModule(module);
   if (known) return known;
 
-  if (module.compiled && module.compiled.hash === sourceDigest(module)) {
+  if (module.compiled && hasValidPrecompiled(module)) {
     return cacheModule(module, { success: true, code: module.compiled.code });
   }
 
@@ -121,7 +134,7 @@ export function compileVisual(module: CodeModule): CompilationResult {
 /** True when compiling this module would require the on-demand transpiler. */
 export function needsTranspiler(module: CodeModule): boolean {
   if (transpiler || knownModule(module)) return false;
-  if (module.compiled && module.compiled.hash === sourceDigest(module)) return false;
+  if (module.compiled && hasValidPrecompiled(module)) return false;
   return !compilationCache.has(`${module.language}:${module.source}`);
 }
 
