@@ -1,5 +1,5 @@
 import type { SafeArea } from "../runtime/visual/viewport";
-import type { FlowHost } from "./flow-host";
+import { FlowHost } from "./flow-host";
 import { samplePlayback, viewingLevel, type PlaybackSample } from "./flow-history";
 import { Skeleton } from "./skeleton";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
@@ -64,7 +64,7 @@ function readableSubtitle(style: JsonObject): CSSProperties {
   return { ...authored, fontSize: `max(var(--wp-subtitle-min, 1rem), ${authored.fontSize})` };
 }
 
-export default function Player({ host, runtimeSource, entry, revision, active, playbackEnabled = true, mode, opening, start = 0, onPlayingChange, onPlayIntent, onPreparedChange, onFormat, reveal = true, fitExploration = false, onLibrary, inheritTheme, safeArea }: {
+export default function Player({ host: suppliedHost, runtimeSource, entry, revision, active, playbackEnabled = true, mode, opening, start = 0, onPlayingChange, onPlayIntent, onPreparedChange, onFormat, reveal = true, fitExploration = false, onLibrary, inheritTheme, safeArea }: {
   host?: FlowHost;
   runtimeSource?: FlowHost["runtimeSource"];
   entry: string; revision: string; active: boolean; playbackEnabled?: boolean; mode: "flow" | "journey" | "background" | "exploration";
@@ -77,6 +77,9 @@ export default function Player({ host, runtimeSource, entry, revision, active, p
   /** Insets covered by the host's overlays (CSS pixels), for responsive productions. */
   safeArea?: SafeArea;
 }) {
+  const [localHost] = useState(() => new FlowHost());
+  const host = suppliedHost ?? localHost;
+  useEffect(() => () => localHost.dispose(), [localHost]);
   const { blocked: platformBlocked, muted, setMuted, open, user, preferences, preview, flowHistory } = usePlatform();
   const inLibrary = !!onLibrary;
   const blocked = platformBlocked && !inLibrary;
