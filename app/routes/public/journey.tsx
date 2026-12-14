@@ -1,7 +1,8 @@
 import { clustersEnabled } from "../../public/features";
 import { Skeleton } from "../../public/skeleton";
 import { data, Link, useSearchParams } from "react-router";
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
+import { FlowHost } from "../../public/flow-host";
 import { catalogue, forClient, interactions, publicRequest, uuid } from "../../public/data.server";
 import { catalogueIndex, resolveSlug } from "../../public/catalogue-index.server";
 import { readAuthorizedText } from "../../public/production.server";
@@ -12,7 +13,8 @@ import { artwork } from "../../public/links";
 import type { Route } from "./+types/journey";
 import { PublicErrorPage } from "../../public/error-page";
 
-const Player = lazy(() => import("../../public/player"));
+const loadPlayer = () => import("../../public/player");
+const Player = lazy(loadPlayer);
 export async function loader({ request, params, context }: Route.LoaderArgs) {
   const session = publicRequest(request, context);
   if (!session) throw new Response("Journey unavailable", { status: 404 });
@@ -93,6 +95,13 @@ export default function Journey({ loaderData }: Route.ComponentProps) {
   const image = artwork(journey, "banner") || artwork(journey);
   const playbackKey = episode && playable?.revisionId ? episode.id + playable.revisionId : null;
   const active = !!playbackKey && (watching === playbackKey || params.has("t"));
+  const [host] = useState(() => new FlowHost());
+  useEffect(() => {
+    if (!playbackKey) return;
+    void loadPlayer().catch(() => {});
+    host.warm();
+  }, [host, playbackKey]);
+  useEffect(() => () => host.dispose(), [host]);
   function watch() {
     if (!playbackKey) return;
     setWatching(playbackKey);
@@ -113,7 +122,7 @@ export default function Journey({ loaderData }: Route.ComponentProps) {
     <section id="watch" className="wp-journey-watch">
       {episode && <h2>{episode.metadata.title}</h2>}
       {episode && playable?.revisionId ? active ? <Suspense fallback={<Skeleton variant="video" label="Loading Journey"/>}>
-        <Player key={episode.id + playable.revisionId} entry={episode.id} revision={playable.revisionId} active mode="journey" start={start}/>
+        <Player host={host} key={episode.id + playable.revisionId} entry={episode.id} revision={playable.revisionId} active mode="journey" start={start}/>
       </Suspense> : <button className="wp-journey-watch-cover" onClick={watch}>{image && <img src={image} alt=""/>}<span>▶ {start > 0 ? "Resume watching" : "Play Journey"}</span></button> : <Empty>There is no playable release yet.</Empty>}
     </section>
     {transcript.lines.length > 0 && <details className="wp-flow-notes wp-journey-transcript">
