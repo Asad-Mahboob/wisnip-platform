@@ -26,6 +26,7 @@ export type RenderInput = {
   assetUrls: Record<string, string>;
   subtitles: string | null;
   inlineRuntime: { source: string; sha256: string };
+  extensionSources?: Record<string, string>;
 };
 
 declare global {
@@ -62,7 +63,7 @@ function View({ resources, language }: {
   const [frame, setFrame] = useState(-1);
   const snapshot = runtime.getSnapshot();
   return <>
-    <VisualPreview runtime={runtime} resources={resources ?? undefined} fixedQuality inlineRuntime={input.inlineRuntime}
+    <VisualPreview runtime={runtime} resources={resources ?? undefined} fixedQuality inlineRuntime={input.inlineRuntime} extensionSources={input.extensionSources}
       resolveAssetUrl={resolveAsset}
       onFrameRendered={(value) => {
         flushSync(() => setFrame(value));
@@ -84,8 +85,8 @@ function View({ resources, language }: {
 }
 
 window.wisnipRenderer = {
-  async open({ production, resources, assetUrls, subtitles, inlineRuntime }) {
-    input = { production, resources, assetUrls, subtitles, inlineRuntime };
+  async open({ production, resources, assetUrls, subtitles, inlineRuntime, extensionSources }) {
+    input = { production, resources, assetUrls, subtitles, inlineRuntime, extensionSources };
     const visualProduction = structuredClone(production);
     for (const scene of visualProduction.scenes) scene.audio = [];
     // Frame capture and export address the document's linear frames, so the author policy (every scene

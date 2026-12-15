@@ -84,8 +84,28 @@ export function compileVisualResources(
     }
 
     let code: string;
+    const format = resource.source.type === "data" ? resource.source.data.format : undefined;
 
-    if (resource.source.type === "data" && !resource.authoring) {
+    if (resource.source.type === "data" && format === "wisnip-animation") {
+      // A reusable clip: `import walk from "@wisnip/resource/<ref>"` gives the clip data.
+      code = "var data = JSON.parse(" + JSON.stringify(JSON.stringify(resource.source.data)) + ");" +
+        "module.exports = { __esModule: true, default: data.clip, clip: data.clip, document: data };";
+    } else if (resource.source.type === "data" && format === "wisnip-character") {
+      // A character: the default export is a ready-to-use stage component; `create(options)` makes
+      // instances for authored scenes. Animation dependencies become the character's clips.
+      const clipImports = Object.entries(resolved.dependencies)
+        .filter(([, dependency]) => dependency.resource.source.type === "data" && dependency.resource.source.data.format === "wisnip-animation")
+        .map(([alias]) => `@wisnip/dependency/${alias}`);
+      code = [
+        'var characters = require("@wisnip/characters");',
+        "var document = JSON.parse(" + JSON.stringify(JSON.stringify(resource.source.data)) + ");",
+        "var clips = {};",
+        ...clipImports.map((name) => `(function (m) { var clip = m.clip; clips[clip.name] = clip; })(require(${JSON.stringify(name)}));`),
+        "var Stage = characters.bindStage(document, clips);",
+        "module.exports = { __esModule: true, default: Stage, Stage: Stage, document: document, clips: clips,",
+        "  create: function (options) { options = options || {}; return characters.createCharacter(document, Object.assign({}, options, { clips: Object.assign({}, clips, options.clips) })); } };",
+      ].join("\n");
+    } else if (resource.source.type === "data" && !resource.authoring) {
       code =
         "module.exports = { " +
         "__esModule: true, default: JSON.parse(" +

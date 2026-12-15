@@ -410,6 +410,29 @@ const allowedModules: Record<string, unknown> = {
   }),
 };
 
+// ---------------------------------------------------------------------------
+// Extensions (runtime/visual/extensions.ts): platform modules the host sends only to sandboxes
+// whose production uses them. Each is evaluated once, with a require limited to the base
+// platform modules, and stays cached for the sandbox's lifetime (unlike authored modules, which
+// are evicted when no visible scene uses them).
+// ---------------------------------------------------------------------------
+const KNOWN_EXTENSIONS = new Set(["@wisnip/characters"]);
+const extensionCode = new Map<string, string>();
+const extensionCache = new Map<string, unknown>();
+
+function loadExtensionModule(name: string): unknown {
+  if (extensionCache.has(name)) return extensionCache.get(name);
+  const code = extensionCode.get(name)!;
+  const module: { exports: unknown } = { exports: {} };
+  const baseRequire = (dependency: string) => {
+    if (dependency === "react" || dependency === "react/jsx-runtime" || dependency === "three") return allowedModules[dependency];
+    throw new Error(`Extension ${name} cannot import ${dependency}.`);
+  };
+  new Function("require", "module", "exports", `"use strict";\n${code}`)(baseRequire, module, module.exports);
+  extensionCache.set(name, Object.freeze(module.exports));
+  return module.exports;
+}
+
 type VisualProps = VisualContext & {
   children?: React.ReactNode;
 };
@@ -453,6 +476,8 @@ function loadModule(moduleId: string): unknown {
     if (Object.prototype.hasOwnProperty.call(imports, name)) {
       return loadModule(imports[name]);
     }
+
+    if (extensionCode.has(name)) return loadExtensionModule(name);
 
     throw new Error(`Unsupported runtime import: ${name}`);
   }
@@ -902,6 +927,8 @@ function handleMessage(event: MessageEvent<VisualRuntimeMessage>): void {
 
       registeredModules.clear();
       moduleCache.clear();
+      extensionCode.clear();
+      extensionCache.clear();
       loadingModules.clear();
 
       window.removeEventListener("message", handleMessage);
@@ -921,6 +948,10 @@ function handleMessage(event: MessageEvent<VisualRuntimeMessage>): void {
     }
 
     modelStatus = "loading";
+
+    for (const extension of message.payload.extensions ?? []) {
+      if (KNOWN_EXTENSIONS.has(extension.name) && typeof extension.code === "string") extensionCode.set(extension.name, extension.code);
+    }
 
     void registerModels(message.payload)
       .then(() => {

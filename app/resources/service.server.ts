@@ -15,6 +15,13 @@ const missingFunction = (code?: string) => code === "PGRST202" || code === "4288
  * applied; before that, the original non-deduplicating RPC is used.
  */
 export async function saveResource(db: Database, resource: Resource, isNew: boolean): Promise<SavedResource> {
+  // Character and animation documents carry semantic rules beyond the generic resource schema.
+  // The validator loads on demand so ordinary saves and server cold starts don't pay for it.
+  if (resource.source.type === "data" && /^wisnip-(character|animation)$/.test(String((resource.source.data as { format?: unknown }).format))) {
+    const { semanticResourceIssues } = await import("../character/document");
+    const issues = semanticResourceIssues(resource);
+    if (issues.length) throw new Error("Invalid " + resource.kind + " document: " + issues.slice(0, 6).map((issue) => `${issue.path}: ${issue.message}`).join("; "));
+  }
   const v2 = await db.rpc("studio_save_resource_v2", { p_document: resource, p_new: isNew });
   if (!v2.error) {
     const saved = v2.data as { resourceId: string; revisionId: string; deduplicated: boolean };

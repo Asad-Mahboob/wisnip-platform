@@ -4,6 +4,7 @@ import type { JsonObject, JsonValue, CodeModule } from "../production";
 
 export const RESOURCE_KINDS = [
   "character",
+  "animation",
   "environment",
   "object",
   "model",

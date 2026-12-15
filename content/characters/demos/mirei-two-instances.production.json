@@ -1,0 +1,51 @@
+{
+  "format": "wisnip-production",
+  "version": 1,
+  "id": "4d2f6a8c-1e3b-4f5d-9a7c-2b4e6f8a1c01",
+  "title": "Mirei: two instances (resource portability test)",
+  "description": "Reuses the same Mirei character revision in authored scene code: two independent instances (one restyled through resource parameters) with different animation blends, expressions, gaze, IK reach, an attached prop and different render presets.",
+  "settings": {
+    "width": 1280,
+    "height": 720,
+    "fps": 30,
+    "mode": "timeline"
+  },
+  "resources": [
+    {
+      "id": "mirei",
+      "resourceId": "6f1c2a8e-5b7d-4e19-9c3a-2d8f4b6a1e01",
+      "revisionId": "6f1c2a8e-5b7d-4e19-9c3a-2d8f4b6a1e02",
+      "parameters": {}
+    },
+    {
+      "id": "mireiAlt",
+      "resourceId": "6f1c2a8e-5b7d-4e19-9c3a-2d8f4b6a1e01",
+      "revisionId": "6f1c2a8e-5b7d-4e19-9c3a-2d8f4b6a1e02",
+      "parameters": {
+        "hairColor": "#c9a36a",
+        "hairHighlight": "#fff0c2",
+        "eyeColor": "#3c8fd6",
+        "jacketColor": "#2f3a4f",
+        "skirtColor": "#7b2e3d"
+      }
+    }
+  ],
+  "scenes": [
+    {
+      "id": "duet",
+      "name": "Two instances",
+      "durationInFrames": 240,
+      "visuals": [],
+      "audio": [],
+      "subtitles": [],
+      "properties": {},
+      "code": {
+        "language": "jsx",
+        "source": "import { useLayoutEffect, useRef } from \"react\";\nimport * as THREE from \"three\";\nimport { createCharacter, estimateVisemes } from \"@wisnip/characters\";\nimport * as mirei from \"@wisnip/resource/mirei\";\nimport * as variant from \"@wisnip/resource/mireiAlt\";\n\n// Two instances of one character revision, controlled imperatively from production time.\nexport default function Duet({ width, height, time, quality, parameters }) {\n  const host = useRef(null);\n  const world = useRef(null);\n  useLayoutEffect(() => {\n    const renderer = new THREE.WebGLRenderer({ antialias: true });\n    renderer.setSize(width, height);\n    host.current.appendChild(renderer.domElement);\n    const scene = new THREE.Scene();\n    scene.background = new THREE.Color(\"#e8edf6\");\n    const camera = new THREE.PerspectiveCamera(30, width / height, 0.05, 50);\n    camera.position.set(0, 1.25, 4.1);\n    camera.lookAt(0, 0.95, 0);\n    const a = mirei.create({ quality });\n    // The variant reference carries restyling parameters; pass them through.\n    const b = createCharacter(variant.document, { quality, clips: variant.clips, parameters: { hairColor: \"#c9a36a\", hairHighlight: \"#fff0c2\", eyeColor: \"#3c8fd6\", jacketColor: \"#2f3a4f\", skirtColor: \"#7b2e3d\" }, seed: 7 });\n    a.setTransform({ position: [-0.55, 0, 0], rotation: [0, 18, 0] }).setCamera(camera);\n    b.setTransform({ position: [0.6, 0, 0.1], rotation: [0, -22, 0] }).setCamera(camera).applyRenderPreset(\"crisp\");\n    const orb = new THREE.Mesh(new THREE.IcosahedronGeometry(0.06, 2), new THREE.MeshBasicMaterial({ color: \"#ffd36b\" }));\n    const detach = b.attach(orb, \"rightHand\");\n    const ground = new THREE.Mesh(new THREE.CircleGeometry(3, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: \"#c6cfdd\" }));\n    scene.add(a.root, b.root, ground);\n    world.current = { renderer, scene, camera, a, b, orb };\n    return () => { detach(); orb.geometry.dispose(); orb.material.dispose(); ground.geometry.dispose(); ground.material.dispose();\n      a.dispose(); b.dispose(); renderer.dispose(); renderer.domElement.remove(); world.current = null; };\n  }, [width, height, quality?.level]);\n  useLayoutEffect(() => {\n    const w = world.current;\n    if (!w) return;\n    const line = { start: 2, duration: 3, text: \"Same character, two independent instances.\" };\n    // Instance A: idle crossfading into the reusable greeting resource clip, happy, looking at B.\n    const mix = Math.min(1, Math.max(0, (time - 1) / 0.6));\n    w.a.blendAnimations({ clip: \"idle\", time }, { clip: \"bright-greeting\", time: Math.max(0, time - 1) }, time < 3.2 ? mix : Math.max(0, 1 - (time - 3.2) / 0.6));\n    w.a.setExpression(time < 1 ? \"neutral\" : \"happy\").setGaze(w.b.getHeadCenter());\n    w.a.sampleDialogue([line], time);\n    // Instance B: walk in place on the lower body, holding the orb up with two-bone IK, looking at the camera.\n    w.b.sampleAnimation(\"idle\", time).sampleAnimation(\"walk\", time, { mask: \"lower\", weight: 0.5 });\n    w.b.setExpression(time > 4 ? \"surprised\" : \"curious\").setGaze(\"camera\");\n    const reach = new THREE.Vector3(0.95, 1.25 + 0.05 * Math.sin(time * 2), 0.45);\n    w.b.reach(\"rightHand\", reach, Math.min(1, time / 1.2));\n    w.a.update(time);\n    w.b.update(time);\n    w.renderer.render(w.scene, w.camera);\n  });\n  return <div ref={host} style={{ width, height }} />;\n}\n"
+      }
+    }
+  ],
+  "properties": {
+    "demonstration": "resource-character-workspace"
+  }
+}

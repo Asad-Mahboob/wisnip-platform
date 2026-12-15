@@ -136,10 +136,13 @@ async function openRenderSession(production: Production, viewport: { width: numb
   try {
     const loadRuntimeScript = (filename: string) =>
       readFile(resolve("public/runtime", filename)).catch(() => readFile(resolve("build/client/runtime", filename)));
-    const [hostScript, sandboxScript] = await Promise.all([
+    const [hostScript, sandboxScript, characterScript] = await Promise.all([
       loadRuntimeScript("export-renderer.js"),
       loadRuntimeScript("visual-runtime.js"),
+      JSON.stringify(production).includes("@wisnip/characters") || resources.some((resource) => resource.kind === "character")
+        ? loadRuntimeScript("character-runtime.js") : Promise.resolve(null),
     ]);
+    const extensionSources = characterScript ? { "@wisnip/characters": characterScript.toString("utf8") } : undefined;
     const source = inlineScriptSource(sandboxScript.toString("utf8"));
     const inlineRuntime = { source, sha256: createHash("sha256").update(source).digest("base64") };
     browser = await chromium.launch({ executablePath, headless: true, chromiumSandbox: true,
@@ -227,7 +230,7 @@ async function openRenderSession(production: Production, viewport: { width: numb
     await deadline(page.evaluate(async (input) => {
       if (!window.wisnipRenderer) throw new Error("Unable to initialize the export renderer.");
       await window.wisnipRenderer.open(JSON.parse(input));
-    }, JSON.stringify({ production: snapshot, resources, assetUrls, subtitles: options.subtitles, inlineRuntime })),
+    }, JSON.stringify({ production: snapshot, resources, assetUrls, subtitles: options.subtitles, inlineRuntime, extensionSources })),
     90_000, "Export renderer preparation timed out.").catch((error) => {
       throw diagnostics.length ? new Error(String(error instanceof Error ? error.message : error) + "\n" + diagnostics.join("\n")) : error;
     });

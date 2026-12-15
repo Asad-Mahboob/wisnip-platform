@@ -13,6 +13,8 @@ export type PreparedVisualModels = {
   aliases: Record<string, string>;
   overrides?: Record<string, ModelOverrides>;
   assets?: PreparedVisualAsset[];
+  /** Sandbox extension modules (see extensions.ts), evaluated once inside the sandbox. */
+  extensions?: { name: string; code: string }[];
 };
 
 const blobTypes = new Set([

@@ -1,0 +1,353 @@
+{
+  "format": "wisnip-resource",
+  "version": 1,
+  "id": "6f1c2a8e-5b7d-4e19-9c3a-2d8f4b6a1e01",
+  "revisionId": "6f1c2a8e-5b7d-4e19-9c3a-2d8f4b6a1e02",
+  "name": "Mirei Hoshikawa",
+  "kind": "character",
+  "target": "visual",
+  "description": "Original reference character for Wisnip's programmable anime pipeline: a curious, warm science-club student who guides viewers through questions. Fully procedural (no external meshes or textures).",
+  "source": {
+    "type": "data",
+    "data": {
+      "format": "wisnip-character",
+      "version": 1,
+      "notes": "Continuity: long indigo hair with a crimson ribbon at the back left, side locks framing the face, split fringe. Warm amber eyes. White blouse-jacket with a crimson bow, navy pleated skirt, charcoal tights, cocoa ankle shoes. Personality: curious, encouraging, a little shy when complimented. Signature gestures: two-handed greeting wave, hand to chin when thinking.",
+      "body": {
+        "height": 1.58,
+        "headScale": 1.06,
+        "shoulders": 0.96,
+        "hips": 1,
+        "waist": 0.95,
+        "chest": 0.95,
+        "limbs": 0.95,
+        "legLength": 1.04,
+        "armLength": 1
+      },
+      "skin": {
+        "color": "#fde6d8",
+        "shadow": "#eab0a2"
+      },
+      "face": {
+        "shape": "soft",
+        "eyeSize": 1.08,
+        "eyeSpacing": 0.98,
+        "eyeHeight": -0.1,
+        "eyeTilt": 0.1,
+        "iris": "#e39a3b",
+        "irisDark": "#6b2e14",
+        "pupil": 0.45,
+        "highlight": 1,
+        "lash": "#2b1a22",
+        "brow": "#3a2b45",
+        "browThickness": 0.9,
+        "mouthSize": 1,
+        "blush": "#ff8f8f"
+      },
+      "hair": {
+        "style": "long",
+        "bangs": "split",
+        "color": "#2f2a52",
+        "shadow": "#1b1736",
+        "highlight": "#8c84cc",
+        "length": 1.05,
+        "volume": 1.05
+      },
+      "outfit": {
+        "top": {
+          "style": "jacket",
+          "color": "#f6f4ef",
+          "shadow": "#bdb6cc",
+          "accent": "#c8324a"
+        },
+        "bottom": {
+          "style": "skirt",
+          "color": "#283a66",
+          "shadow": "#18223f"
+        },
+        "legs": {
+          "color": "#2c2832",
+          "shadow": "#18151c"
+        },
+        "shoes": {
+          "color": "#6a4232",
+          "shadow": "#3b231a"
+        },
+        "accessories": [
+          {
+            "type": "ribbon",
+            "color": "#c8324a"
+          },
+          {
+            "type": "hairclip",
+            "color": "#f2c14e"
+          }
+        ]
+      },
+      "rendering": {
+        "preset": "soft",
+        "bands": 2,
+        "softness": 0.08,
+        "shadowStrength": 0.7,
+        "rim": 0.55,
+        "rimColor": "#fff3e6",
+        "outline": 0.0035,
+        "outlineColor": "#2a1f2b",
+        "hairShine": 0.75,
+        "lightDirection": [
+          -0.45,
+          0.8,
+          0.6
+        ]
+      },
+      "secondary": {
+        "enabled": true,
+        "hairStiffness": 0.5,
+        "clothStiffness": 0.62,
+        "damping": 0.45,
+        "gravity": 1,
+        "wind": [
+          0,
+          0,
+          0
+        ]
+      },
+      "expressions": {
+        "curious": {
+          "browUp": 0.45,
+          "browInnerUp": 0.25,
+          "eyeWide": 0.3,
+          "smile": 0.25,
+          "gazeY": 0.1
+        },
+        "proud": {
+          "smile": 0.7,
+          "eyeSquint": 0.35,
+          "browDown": 0.1,
+          "blush": 0.2
+        }
+      },
+      "mouthShapes": {},
+      "clips": {
+        "look-around": {
+          "name": "look-around",
+          "duration": 3,
+          "loop": false,
+          "interpolation": "smooth",
+          "tracks": {
+            "head": [
+              [
+                0,
+                0,
+                0,
+                0
+              ],
+              [
+                0.6,
+                2,
+                35,
+                3
+              ],
+              [
+                1.4,
+                2,
+                35,
+                3
+              ],
+              [
+                2.1,
+                -4,
+                -30,
+                -2
+              ],
+              [
+                2.7,
+                -4,
+                -30,
+                -2
+              ],
+              [
+                3,
+                0,
+                0,
+                0
+              ]
+            ],
+            "chest": [
+              [
+                0,
+                0,
+                0,
+                0
+              ],
+              [
+                0.6,
+                0,
+                10,
+                0
+              ],
+              [
+                1.4,
+                0,
+                10,
+                0
+              ],
+              [
+                2.1,
+                0,
+                -8,
+                0
+              ],
+              [
+                3,
+                0,
+                0,
+                0
+              ]
+            ]
+          }
+        }
+      },
+      "attachments": {
+        "rightHand": {
+          "joint": "rightHand",
+          "offset": [
+            0,
+            -0.08,
+            0.02
+          ],
+          "rotation": [
+            0,
+            0,
+            0
+          ]
+        },
+        "leftHand": {
+          "joint": "leftHand",
+          "offset": [
+            0,
+            -0.08,
+            0.02
+          ],
+          "rotation": [
+            0,
+            0,
+            0
+          ]
+        },
+        "head": {
+          "joint": "head",
+          "offset": [
+            0,
+            0.22,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0
+          ]
+        },
+        "back": {
+          "joint": "chest",
+          "offset": [
+            0,
+            0.05,
+            -0.12
+          ],
+          "rotation": [
+            0,
+            0,
+            0
+          ]
+        }
+      },
+      "rig": {
+        "source": "procedural"
+      },
+      "bindings": {
+        "hairColor": "hair.color",
+        "hairHighlight": "hair.highlight",
+        "eyeColor": "face.iris",
+        "jacketColor": "outfit.top.color",
+        "skirtColor": "outfit.bottom.color",
+        "accentColor": "outfit.top.accent"
+      }
+    }
+  },
+  "parameters": [
+    {
+      "name": "hairColor",
+      "label": "Hair colour",
+      "description": "Base hair colour.",
+      "type": "color",
+      "defaultValue": "#2f2a52",
+      "required": false,
+      "constraints": {}
+    },
+    {
+      "name": "hairHighlight",
+      "label": "Hair highlight",
+      "description": "Angel-ring highlight colour.",
+      "type": "color",
+      "defaultValue": "#8c84cc",
+      "required": false,
+      "constraints": {}
+    },
+    {
+      "name": "eyeColor",
+      "label": "Eye colour",
+      "description": "Iris colour.",
+      "type": "color",
+      "defaultValue": "#e39a3b",
+      "required": false,
+      "constraints": {}
+    },
+    {
+      "name": "jacketColor",
+      "label": "Jacket colour",
+      "description": "Outer top colour.",
+      "type": "color",
+      "defaultValue": "#f6f4ef",
+      "required": false,
+      "constraints": {}
+    },
+    {
+      "name": "skirtColor",
+      "label": "Skirt colour",
+      "description": "Skirt colour.",
+      "type": "color",
+      "defaultValue": "#283a66",
+      "required": false,
+      "constraints": {}
+    },
+    {
+      "name": "accentColor",
+      "label": "Accent colour",
+      "description": "Bow and ribbon colour.",
+      "type": "color",
+      "defaultValue": "#c8324a",
+      "required": false,
+      "constraints": {}
+    }
+  ],
+  "dependencies": [
+    {
+      "resourceId": "8a4e6c1b-3f2d-4a7b-8e5c-9d1f2a3b4c01",
+      "revisionId": "8a4e6c1b-3f2d-4a7b-8e5c-9d1f2a3b4c02",
+      "alias": "greeting"
+    }
+  ],
+  "tags": [
+    "character",
+    "anime",
+    "reference",
+    "procedural",
+    "guide"
+  ],
+  "metadata": {
+    "category": "characters",
+    "provenance": "All geometry, shading and animation generated procedurally by Wisnip code in this repository (app/runtime/character). No external meshes, textures or motion data."
+  },
+  "createdAt": "2026-12-15T00:00:00.000Z"
+}

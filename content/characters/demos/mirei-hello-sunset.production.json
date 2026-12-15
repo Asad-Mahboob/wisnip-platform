@@ -1,0 +1,372 @@
+{
+  "format": "wisnip-production",
+  "version": 1,
+  "id": "3c9e1f5a-7b2d-4c8e-a1f3-5d7b9e2c4a01",
+  "title": "Mirei: Hello, Sunset (character demonstration)",
+  "description": "A 24-second programmable cinematic with Wisnip's reference anime character: a full-body walk-in and turn, a medium greeting, dialogue, and a sunset close-up with a change of expression. Everything is production JSON driving the character resource; no prerecorded video.",
+  "settings": {
+    "width": 1280,
+    "height": 720,
+    "fps": 30,
+    "mode": "timeline"
+  },
+  "resources": [
+    {
+      "id": "mirei",
+      "resourceId": "6f1c2a8e-5b7d-4e19-9c3a-2d8f4b6a1e01",
+      "revisionId": "6f1c2a8e-5b7d-4e19-9c3a-2d8f4b6a1e02",
+      "parameters": {}
+    }
+  ],
+  "scenes": [
+    {
+      "id": "arrival",
+      "name": "Arrival",
+      "durationInFrames": 210,
+      "visuals": [
+        {
+          "id": "arrival-character",
+          "name": "Mirei",
+          "enabled": true,
+          "startFrame": 0,
+          "durationInFrames": 210,
+          "resourceRefId": "mirei",
+          "properties": {
+            "lighting": "studio",
+            "performance": {
+              "origin": {
+                "position": [
+                  0.9,
+                  0,
+                  -3.2
+                ],
+                "yaw": -18
+              },
+              "layers": [
+                {
+                  "clip": "walk",
+                  "start": 0,
+                  "end": 3.5,
+                  "fadeIn": 0.2,
+                  "fadeOut": 0.45
+                },
+                {
+                  "clip": "turn-left",
+                  "start": 3.9,
+                  "fadeIn": 0.2,
+                  "fadeOut": 0.25
+                },
+                {
+                  "clip": "look-around",
+                  "start": 4.6,
+                  "mask": "upper",
+                  "fadeIn": 0.3,
+                  "fadeOut": 0.4
+                }
+              ],
+              "expressions": [
+                {
+                  "time": 0,
+                  "expression": "neutral"
+                },
+                {
+                  "time": 4.6,
+                  "expression": "curious",
+                  "blend": 0.5
+                }
+              ],
+              "gaze": [
+                {
+                  "time": 0,
+                  "target": "forward"
+                }
+              ],
+              "blink": {
+                "seed": 3
+              }
+            },
+            "camera": [
+              {
+                "time": 0,
+                "shot": "wide",
+                "angle": 14,
+                "elevation": 6,
+                "push": 0.18
+              },
+              {
+                "time": 3.6,
+                "shot": "full",
+                "angle": 70,
+                "ease": 1.2
+              }
+            ]
+          },
+          "children": []
+        }
+      ],
+      "audio": [],
+      "subtitles": [],
+      "properties": {}
+    },
+    {
+      "id": "greeting",
+      "name": "Greeting",
+      "durationInFrames": 210,
+      "visuals": [
+        {
+          "id": "greeting-character",
+          "name": "Mirei",
+          "enabled": true,
+          "startFrame": 0,
+          "durationInFrames": 210,
+          "resourceRefId": "mirei",
+          "properties": {
+            "lighting": "soft",
+            "performance": {
+              "origin": {
+                "position": [
+                  0,
+                  0,
+                  0
+                ],
+                "yaw": 0
+              },
+              "layers": [
+                {
+                  "clip": "bright-greeting",
+                  "start": 0.2,
+                  "fadeIn": 0.15,
+                  "fadeOut": 0.4
+                },
+                {
+                  "clip": "hand-on-chest",
+                  "start": 4.4,
+                  "fadeIn": 0.4
+                }
+              ],
+              "expressions": [
+                {
+                  "time": 0,
+                  "expression": "surprised",
+                  "blend": 0.2
+                },
+                {
+                  "time": 0.6,
+                  "expression": "happy",
+                  "blend": 0.4
+                },
+                {
+                  "time": 4.4,
+                  "expression": "proud",
+                  "blend": 0.6
+                }
+              ],
+              "gaze": [
+                {
+                  "time": 0,
+                  "target": "camera",
+                  "blend": 0.3
+                }
+              ],
+              "dialogue": [
+                {
+                  "start": 1.6,
+                  "duration": 2.6,
+                  "text": "Oh! Hello there, I didn't see you come in."
+                }
+              ],
+              "blink": {
+                "seed": 5
+              }
+            },
+            "camera": [
+              {
+                "time": 0,
+                "shot": "full",
+                "angle": -12,
+                "elevation": 4
+              },
+              {
+                "time": 2.4,
+                "shot": "medium",
+                "angle": -12,
+                "offset": [
+                  -0.12,
+                  0
+                ],
+                "ease": 0.8,
+                "push": 0.12
+              }
+            ]
+          },
+          "children": []
+        }
+      ],
+      "audio": [],
+      "subtitles": [
+        {
+          "id": "greeting-dialogue-en",
+          "language": "en",
+          "label": "English",
+          "cues": [
+            {
+              "id": "greeting-1.6",
+              "text": "Oh! Hello there, I didn't see you come in.",
+              "startFrame": 48,
+              "durationInFrames": 78
+            }
+          ],
+          "style": {}
+        }
+      ],
+      "properties": {}
+    },
+    {
+      "id": "sunset",
+      "name": "Sunset question",
+      "durationInFrames": 300,
+      "visuals": [
+        {
+          "id": "sunset-character",
+          "name": "Mirei",
+          "enabled": true,
+          "startFrame": 0,
+          "durationInFrames": 300,
+          "resourceRefId": "mirei",
+          "properties": {
+            "lighting": "sunset",
+            "performance": {
+              "origin": {
+                "position": [
+                  0,
+                  0,
+                  0
+                ],
+                "yaw": 20
+              },
+              "layers": [
+                {
+                  "clip": "think",
+                  "start": 0.3,
+                  "end": 4.6,
+                  "fadeIn": 0.6,
+                  "fadeOut": 0.6
+                },
+                {
+                  "clip": "nod",
+                  "start": 5.3
+                }
+              ],
+              "expressions": [
+                {
+                  "time": 0,
+                  "expression": "curious"
+                },
+                {
+                  "time": 2.2,
+                  "expression": "thinking",
+                  "blend": 0.6
+                },
+                {
+                  "time": 4.8,
+                  "expression": "surprised",
+                  "blend": 0.25
+                },
+                {
+                  "time": 5.8,
+                  "expression": "joy",
+                  "blend": 0.5
+                }
+              ],
+              "gaze": [
+                {
+                  "time": 0,
+                  "target": "camera"
+                },
+                {
+                  "time": 2.2,
+                  "target": [
+                    1.5,
+                    2.6,
+                    1.2
+                  ],
+                  "blend": 0.6
+                },
+                {
+                  "time": 4.8,
+                  "target": "camera",
+                  "blend": 0.3
+                }
+              ],
+              "dialogue": [
+                {
+                  "start": 0.9,
+                  "duration": 3.3,
+                  "text": "Have you ever wondered why the sky turns orange at sunset?"
+                },
+                {
+                  "start": 5.9,
+                  "duration": 2.1,
+                  "text": "Let's find out together!"
+                }
+              ],
+              "blink": {
+                "seed": 9
+              }
+            },
+            "camera": [
+              {
+                "time": 0,
+                "shot": "close",
+                "angle": 18,
+                "offset": [
+                  0.1,
+                  0
+                ]
+              },
+              {
+                "time": 4.8,
+                "shot": "close",
+                "angle": 6,
+                "offset": [
+                  0,
+                  0.04
+                ],
+                "ease": 0.9,
+                "push": 0.1
+              }
+            ]
+          },
+          "children": []
+        }
+      ],
+      "audio": [],
+      "subtitles": [
+        {
+          "id": "sunset-dialogue-en",
+          "language": "en",
+          "label": "English",
+          "cues": [
+            {
+              "id": "sunset-0.9",
+              "text": "Have you ever wondered why the sky turns orange at sunset?",
+              "startFrame": 27,
+              "durationInFrames": 99
+            },
+            {
+              "id": "sunset-5.9",
+              "text": "Let's find out together!",
+              "startFrame": 177,
+              "durationInFrames": 63
+            }
+          ],
+          "style": {}
+        }
+      ],
+      "properties": {}
+    }
+  ],
+  "properties": {
+    "demonstration": "resource-character-workspace"
+  }
+}

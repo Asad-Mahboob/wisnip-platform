@@ -11,7 +11,8 @@ import { AssetCache, AssetLoader } from "../../resources";
 
 import type { PreparedResources, AssetUrlResolver } from "../../resources";
 
-import { hasVisualBinary, prepareVisualModels } from "./model-preparation";
+import { hasVisualBinary, prepareVisualModels, type PreparedVisualModels } from "./model-preparation";
+import { loadExtension, requiredExtensions } from "./extensions";
 
 import { compileVisualResources } from "./resource-compiler";
 import { hasVisualTranspiler, loadVisualTranspiler, needsTranspiler, TranspilerUnavailableError } from "./compiler";
@@ -63,6 +64,8 @@ type VisualPreviewProps = {
   canRender?: (snapshot: RuntimeSnapshot) => boolean;
   fixedQuality?: boolean;
   inlineRuntime?: InlineRuntime;
+  /** Extension sources supplied by the host (offline export), instead of downloading them. */
+  extensionSources?: Record<string, string>;
   suspendRendering?: boolean;
   onResourceMessage?: (message: unknown) => void;
   publicInteractions?: boolean;
@@ -82,7 +85,7 @@ type VisualPreviewProps = {
 };
 
 export function VisualPreview(props: VisualPreviewProps) {
-  const { runtime, resources, resolveAssetUrl, onMetrics, onReady, onFrameRendered, fixedQuality, inlineRuntime, onResourceMessage, suspendRendering, publicInteractions, cachePublicAssets, sharedAssetCache, fitWidth, inheritTheme } = props;
+  const { runtime, resources, resolveAssetUrl, onMetrics, onReady, onFrameRendered, fixedQuality, inlineRuntime, extensionSources, onResourceMessage, suspendRendering, publicInteractions, cachePublicAssets, sharedAssetCache, fitWidth, inheritTheme } = props;
 
   const mount = useRef<HTMLDivElement>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
@@ -662,7 +665,16 @@ export function VisualPreview(props: VisualPreviewProps) {
       publishMetrics(true);
     }
 
-    async function downloadModels() {
+    async function downloadModels(): Promise<PreparedVisualModels | null> {
+      // Platform extensions (e.g. @wisnip/characters) download in parallel with binary assets.
+      const needed = requiredExtensions(production, compilation.resources?.modules);
+      const extensions = needed.length ? Promise.all(needed.map((name) => loadExtension(name, extensionSources))) : null;
+      const binaries = await downloadBinaries();
+      if (!extensions) return binaries;
+      return { ...(binaries ?? { models: [], aliases: Object.create(null) as Record<string, string> }), extensions: await extensions };
+    }
+
+    async function downloadBinaries() {
       if (!resources || !visualResources || !hasVisualBinary(visualResources)) return null;
       if (!resolveAssetUrl) throw new Error("Binary visual resources require an asset URL resolver.");
 
@@ -968,7 +980,7 @@ export function VisualPreview(props: VisualPreviewProps) {
       readyRef.current = false;
       runtime.setVisualReady(false);
     };
-  }, [props.host, runtime, production, compilation, resources, visualResources, resolveAssetUrl, fixedQuality, inlineRuntime, publicInteractions, cachePublicAssets, sharedAssetCache, fitWidth, height, studioSelection, inheritTheme, tier]);
+  }, [props.host, runtime, production, compilation, resources, visualResources, resolveAssetUrl, fixedQuality, inlineRuntime, extensionSources, publicInteractions, cachePublicAssets, sharedAssetCache, fitWidth, height, studioSelection, inheritTheme, tier]);
 
   return (
     <div
