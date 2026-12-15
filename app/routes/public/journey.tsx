@@ -5,7 +5,7 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import { FlowHost } from "../../public/flow-host";
 import { catalogue, forClient, interactions, publicRequest, uuid } from "../../public/data.server";
 import { catalogueIndex, resolveSlug } from "../../public/catalogue-index.server";
-import { readAuthorizedText } from "../../public/production.server";
+import { preloadProductionText, readAuthorizedText } from "../../public/production.server";
 import { breadcrumbs, learningResource, siteOrigin, summarize } from "../../public/seo.server";
 import { seoMeta } from "../../public/seo";
 import { Cards, Composer, Empty, Social, TextBlocks } from "../../public/ui";
@@ -19,6 +19,8 @@ export async function loader({ request, params, context }: Route.LoaderArgs) {
   const session = publicRequest(request, context);
   if (!session) throw new Response("Journey unavailable", { status: 404 });
   const { supabase, viewer, headers } = session;
+  // The featured episode's text is rendered: load the parser while the catalogue is read.
+  preloadProductionText();
   // Readable slug URLs are canonical; identifier URLs keep working.
   const legacyId = uuid.safeParse(params.id).success;
   const id = legacyId ? params.id
@@ -36,6 +38,13 @@ export async function loader({ request, params, context }: Route.LoaderArgs) {
     ? catalogue(supabase, ["flow"], { subject: subject ?? undefined, topic: topic ?? undefined, limit: 4 })
     : [];
   const query = new URL(request.url).searchParams;
+  // Crawlers and shared links see the requested (or first) episode, not a
+  // visitor's personal resume point, so the canonical content is stable.
+  const featured = items.find(item => item.id === query.get("episode")) ?? items[0];
+  const featuredRevision = featured && "production" in featured.metadata ? featured.metadata.production?.revisionId : null;
+  // Independent of the visitor's history and reactions, so read alongside them.
+  const textRequest = featured && featuredRevision
+    ? readAuthorizedText(supabase, featured.id, featuredRevision).catch(() => null) : null;
   const [history, reactions, related] = await Promise.all([
     viewer.then(user => user && items.length ? supabase.from("wisnip_history").select("entry_id,revision_id,seconds")
       .in("entry_id", items.map(item => item.id)).order("updated_at", { ascending: false }).limit(100) : null),
@@ -47,13 +56,8 @@ export async function loader({ request, params, context }: Route.LoaderArgs) {
   const saved = history?.data?.find(row => row.entry_id === episode?.id && row.revision_id === playable?.revisionId);
   const seconds = Number(query.get("t"));
   const start = seconds > 0 && seconds <= 86400 ? seconds : Number(saved?.seconds ?? 0);
-  // Crawlers and shared links see the requested (or first) episode, not a
-  // visitor's personal resume point, so the canonical content is stable.
-  const featured = items.find(item => item.id === query.get("episode")) ?? items[0];
   const episodePage = featured && featured !== items[0] ? featured : undefined;
-  const featuredRevision = featured && "production" in featured.metadata ? featured.metadata.production?.revisionId : null;
-  const text = featured && featuredRevision
-    ? await readAuthorizedText(supabase, featured.id, featuredRevision).catch(() => null) : null;
+  const text = await textRequest;
   const origin = siteOrigin(request);
   const base = "/journeys/" + journey.slug;
   const path = episodePage ? base + "?episode=" + episodePage.id : base;

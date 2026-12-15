@@ -2,11 +2,12 @@ import { pageSize } from "./pagination";
 import { data } from "react-router";
 import { catalogue, filters, forClient, interactions, publicRequest, uuid } from "./data.server";
 import { parsePublication, type Publication } from "../catalogue/published.server";
-import { readAuthorizedProductionDetails, readAuthorizedText } from "./production.server";
+import { preloadProductionText, readAuthorizedPreparedProduction, readAuthorizedText, type PreparedProduction } from "./production.server";
 import { breadcrumbs, learningResource, siteOrigin, summarize } from "./seo.server";
 import { catalogueIndex, resolveSlug } from "./catalogue-index.server";
 import { artwork } from "./links";
 import type { Seo } from "./seo";
+import { responseStarted, timedSync } from "../lib/server-timing.server";
 
 /** Server-rendered text equivalent of a Flow (narration and explanations). */
 export type FlowAbout = {
@@ -19,7 +20,7 @@ export type FlowAbout = {
 const flowDescription = "Explore ideas and how they work through short visual explanations, narration and interactive models on Wisnip.";
 
 async function aboutFlow(db: Parameters<typeof catalogue>[0], flow: Publication,
-  summary: Promise<Awaited<ReturnType<typeof readAuthorizedProductionDetails>> | null> | null) {
+  summary: Promise<PreparedProduction | null> | null) {
   if (!("summary" in flow.metadata)) return null;
   const { exploration } = flow.metadata;
   const [details, explore, index] = await Promise.all([
@@ -29,7 +30,7 @@ async function aboutFlow(db: Parameters<typeof catalogue>[0], flow: Publication,
     catalogueIndex(db).catch(() => null),
   ]);
   const narration = details?.text;
-  const ids = details?.production.properties.libraryEntryIds;
+  const ids = details?.properties.libraryEntryIds;
   const concepts = Array.isArray(ids) ? ids.flatMap(id => {
     const entry = typeof id === "string" ? index?.byId.get(id) : undefined;
     return entry?.kind === "library" ? [{ slug: entry.slug, title: entry.title }] : [];
@@ -66,6 +67,8 @@ export async function loadFlow(request: Request, prepareOpening = false, context
   const url = new URL(request.url);
   const filter = filters(url);
   let firstId = uuid.safeParse(url.searchParams.get("entry")).data;
+  // A pinned Flow renders its production's text: load the parser while the catalogue is read.
+  if (prepareOpening && (slug !== undefined || firstId)) preloadProductionText();
   // The taxonomy is independent of slug resolution and viewer discovery.
   const taxonomyRequest = session && prepareOpening ? loadTaxonomy(session.supabase) : Promise.resolve([]);
   // A missing slug or invalid cursor can terminate the loader before the join.
@@ -114,19 +117,23 @@ export async function loadFlow(request: Request, prepareOpening = false, context
     const entries = [...pinned, ...rows.slice(0, pageSize).map(row => parsePublication(row.snapshot))];
     const first = entries[0];
     const revision = first && "summary" in first.metadata ? first.metadata.summary?.revisionId : null;
+    const pinnedFlow = prepareOpening && firstId && first?.id === firstId ? first : null;
+    // A pinned Flow renders its text (transcript, notes, library links), so its preparation is on
+    // the page's critical path. Otherwise the opening production is used only by the streamed
+    // snapshot: it downloads now and is prepared after the first byte. Compilation is always
+    // after the first byte and arrives with the snapshot.
     const summary = prepareOpening && revision
-      ? readAuthorizedProductionDetails(supabase, first.id, revision, first).catch(() => null)
+      ? readAuthorizedPreparedProduction(supabase, first.id, revision, first, { deferred: !pinnedFlow }).catch(() => null)
       : null;
     let opening: OpeningFlow | null = null;
     if (summary && revision) {
       opening = { entry: first.id, revision,
-        snapshot: summary.then(details => {
-          const json = details ? JSON.stringify(details.production) : null;
+        snapshot: Promise.all([summary, responseStarted()]).then(([prepared]) => prepared?.executable() ?? null).then(details => {
+          const json = details ? timedSync("serialize", () => JSON.stringify(details.production)) : null;
           return json && Buffer.byteLength(json) <= 512 * 1024 ? json : null;
-        }),
+        }).catch(() => null),
       };
     }
-    const pinnedFlow = prepareOpening && firstId && first?.id === firstId ? first : null;
     const [reactions, described] = await Promise.all([
       user ? interactions(supabase, entries.map(entry => entry.id)) : [],
       pinnedFlow ? aboutFlow(supabase, pinnedFlow, summary) : null,

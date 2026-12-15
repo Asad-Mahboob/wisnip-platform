@@ -3,11 +3,14 @@ import { editionPreview } from "../../public/preview.server";
 import { validateProduction } from "../../production";
 import type { Resource } from "../../resources/types";
 import { validateResource } from "../../resources/validation";
-import { publicConfig, serverSupabase } from "../../lib/supabase.server";
+import { anonymousSupabase, publicConfig, serverSupabase } from "../../lib/supabase.server";
 import { catalogue, uuid, type PublicDb } from "../../public/data.server";
 import type { Route } from "./+types/production";
 import { readAuthorizedProduction } from "../../public/production.server";
-import { precompileResource } from "../../runtime/visual/precompile.server";
+// Only code resources need the compiler (TypeScript); it loads on the first one an instance serves.
+const prepareResource = async (resource: Resource) => resource.source.type === "code"
+  ? (await import("../../runtime/visual/precompile.server")).precompileResource(resource) : resource;
+import { appendServerTiming, recordFlag, timedSync } from "../../lib/server-timing.server";
 
 export async function loader({ request, params }: Route.LoaderArgs) {
   const { entry, revision } = params;
@@ -25,7 +28,12 @@ export async function loader({ request, params }: Route.LoaderArgs) {
     return Response.json(result.production, { headers });
   }
   const resource = query.get("resource");
-  const { supabase, headers } = serverSupabase(request);
+  // Signed asset URLs are issued with the visitor's session. Revision documents depend only on
+  // publication state (the RPCs are security definer and never consult the caller), so they are
+  // read without the visitor's cookies: never personalised, never setting a cookie, and therefore
+  // safe for Vercel's CDN to keep (see revisionResponse).
+  const personal = query.has("resolve") || (resource !== null && query.has("asset"));
+  const { supabase, headers } = personal ? serverSupabase(request) : anonymousSupabase();
   if (query.has("resolve")) return resolveResources(supabase, headers, entry, query);
   if (resource !== null) {
     if (!uuid.safeParse(resource).success) throw new Response(null, { status: 404 });
@@ -35,7 +43,7 @@ export async function loader({ request, params }: Route.LoaderArgs) {
     if (error) throw new Response(null, { status: 503 });
     const result = validateResource(document);
     if (!result.success || result.resource.id !== resource || result.resource.revisionId !== revision) throw new Response(null, { status: 404 });
-    if (!query.has("asset")) return revisionResponse(request, headers, "resource", revision, () => precompileResource(result.resource));
+    if (!query.has("asset")) return revisionResponse(request, headers, "resource", revision, () => prepareResource(result.resource));
     const source = result.resource.source;
     if (source.type !== "asset") throw new Response(null, { status: 404 });
     const signed = await supabase.storage.from(source.bucket).createSignedUrl(source.path, 300);
@@ -122,7 +130,7 @@ async function resolveResources(db: PublicDb, headers: Headers, entry: string, q
           results[key] = { status: 404 };
           return;
         }
-        resource = precompileResource(validated.resource);
+        resource = await prepareResource(validated.resource);
         const bytes = Buffer.byteLength(JSON.stringify(resource));
         if (bytes <= resourceBudget && !resourceDocuments.has(key)) {
           while (resourceBytes + bytes > resourceBudget || resourceDocuments.size >= 96) {
@@ -179,15 +187,17 @@ const cacheBudget = 16 * 1024 * 1024;
 let cachedBytes = 0;
 
 // The RPC must authorize the revision before any cached body or validator is used.
-function revisionResponse(request: Request, headers: Headers, kind: string, revision: string, read: () => unknown) {
+async function revisionResponse(request: Request, headers: Headers, kind: string, revision: string, read: () => unknown) {
   const key = kind + "-" + revision.toLowerCase();
   const etag = 'W/"wisnip-v1-' + key + '"';
   let response = revisions.get(key);
+  recordFlag("body", response ? "hit" : "miss");
   if (response) {
     revisions.delete(key);
     revisions.set(key, response);
   } else {
-    const body = JSON.stringify(read());
+    const value = await read();
+    const body = timedSync("serialize", () => JSON.stringify(value));
     const bytes = Buffer.byteLength(body);
     response = { body, bytes };
     if (bytes <= cacheBudget) {
@@ -202,11 +212,16 @@ function revisionResponse(request: Request, headers: Headers, kind: string, revi
   }
   // Revision bodies are immutable. The browser may reuse them for five
   // minutes (scene windows, replays, scrolling back) without a round trip;
-  // after that the publication's authorization is checked again. Never
-  // stored by shared caches.
+  // after that the publication's authorization is checked again.
   headers.set("Cache-Control", "private, max-age=300");
+  // Vercel's CDN may keep the same body for the same five minutes, so a cold function instance is
+  // not needed to serve a revision another visitor has just loaded. Only anonymous reads reach here
+  // (see loader): the body is identical for every caller. Errors (404 after unpublishing, 503) carry
+  // no cache headers and are never stored. The header is consumed by Vercel and not forwarded.
+  headers.set("Vercel-CDN-Cache-Control", "max-age=300");
   headers.set("ETag", etag);
   headers.set("Content-Type", "application/json");
+  appendServerTiming(headers);
   const validators = request.headers.get("If-None-Match")?.split(",").map(value => value.trim().replace(/^W\//, ""));
   if (validators?.includes(etag.slice(2)) || validators?.includes("*")) {
     return new Response(null, { status: 304, headers });

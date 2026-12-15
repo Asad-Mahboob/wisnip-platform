@@ -4,7 +4,7 @@ import { ChevronLeft } from "lucide-react";
 import type { Route } from "./+types/library-entry";
 import { catalogue, publicRequest, uuid } from "../../public/data.server";
 import { catalogueIndex, resolveSlug } from "../../public/catalogue-index.server";
-import { readAuthorizedText } from "../../public/production.server";
+import { preloadProductionText, readAuthorizedText } from "../../public/production.server";
 import { breadcrumbs, definedTerm, definitionLead, siteOrigin, summarize } from "../../public/seo.server";
 import { seoMeta } from "../../public/seo";
 import { Skeleton } from "../../public/skeleton";
@@ -19,6 +19,8 @@ export async function loader({ request, params }: Route.LoaderArgs) {
   const session = publicRequest(request);
   if (!session) throw new Response(null, { status: 404 });
   const { supabase, headers } = session;
+  // The entry's production text is rendered: load the parser while the catalogue is read.
+  preloadProductionText();
   let id: string;
   if (uuid.safeParse(params.slug).success) {
     // Identifier links (from productions and older shares) move permanently

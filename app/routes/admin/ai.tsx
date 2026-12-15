@@ -1,14 +1,15 @@
 import { useState } from "react";
 import { data, useRevalidator } from "react-router";
 import type { Route } from "./+types/ai";
-import { requireAiAccess } from "../../ai/server/policy.server";
-import { providerConnection } from "../../ai/server/runtime.server";
 import { effectiveCapabilities, isAvailable, unreliable } from "../../ai/models/router";
 import { CAPABILITY_KEYS, MODEL_ROLES } from "../../ai/types";
 import { formatDate, formatNumber } from "../../lib/format";
 import { adminButton, adminInput, adminPage, adminPrimary, adminSurface, Notice, PageHeading, Status } from "../../components/admin/management-ui";
 
 export async function loader({ request, context }: Route.LoaderArgs) {
+  // Loaded on demand so the AI runtime never joins public cold starts.
+  const [{ requireAiAccess }, { providerConnection }] = await Promise.all([
+    import("../../ai/server/policy.server"), import("../../ai/server/runtime.server")]);
   const { store, headers, supabase, user } = await requireAiAccess(request, context);
   headers.set("Cache-Control", "private, no-store");
   const [providers, models, jobs, usage] = await Promise.all([store.listProviders(), store.listModels(), store.listJobs({ limit: 30 }),

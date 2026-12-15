@@ -2,11 +2,12 @@ import { useState } from "react";
 import { data, Link, useRevalidator } from "react-router";
 import { z } from "zod";
 import type { Route } from "./+types/ai-skills";
-import { requireAiAccess } from "../../ai/server/policy.server";
-import { createGateway } from "../../ai/server/runtime.server";
 import { builtinSkills, SkillCatalog } from "../../ai/skills/catalog";
 import { buildSkillDocument, serializeSkillMarkdown, SkillFormatError } from "../../ai/skills/format";
-import { evaluateSkill, saveSkillEvaluation, type SkillEvaluation } from "../../ai/skills/evaluate.server";
+import type { SkillEvaluation } from "../../ai/skills/evaluate.server";
+// The AI runtime loads on demand so it never joins public cold starts.
+const requireAiAccess: typeof import("../../ai/server/policy.server").requireAiAccess = async (...args) =>
+  (await import("../../ai/server/policy.server")).requireAiAccess(...args);
 import { activateSkill, decideSkillVersion, exportSkillArchive, importSkillArchive, loadSkillState, proposeSkillVersion, setSkillEnabled } from "../../ai/skills/store.server";
 import { compactDiff, lineDiff } from "../../lib/diff";
 import { formatDate } from "../../lib/format";
@@ -110,6 +111,8 @@ export async function action({ request, context }: Route.ActionArgs) {
       case "evaluate": {
         const skill = catalog.get(body.slug);
         if (!skill) return data({ error: "Skill not found." }, { status: 404, headers });
+        const [{ evaluateSkill, saveSkillEvaluation }, { createGateway }] = await Promise.all([
+          import("../../ai/skills/evaluate.server"), import("../../ai/server/runtime.server")]);
         const evaluation = await evaluateSkill(createGateway(store), skill, body.task, { signal: AbortSignal.any([request.signal, AbortSignal.timeout(10 * 60_000)]) });
         await saveSkillEvaluation(supabase, evaluation);
         return data({ ok: true, evaluation }, { headers });

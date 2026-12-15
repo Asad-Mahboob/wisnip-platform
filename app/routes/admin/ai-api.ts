@@ -4,13 +4,15 @@
 import { z } from "zod";
 import type { Route } from "./+types/ai-api";
 import { sanitizeContext } from "../../ai/context";
-import { aiRuntime, providerConnection } from "../../ai/server/runtime.server";
-import { requireAiAccess } from "../../ai/server/policy.server";
 import { probeModel } from "../../ai/models/probe";
 import { listModels as listProviderModels } from "../../ai/providers/openai-compatible";
 import { effectiveCapabilities, isAvailable } from "../../ai/models/router";
 import type { AiStore, JobRow, MessageRow } from "../../ai/persistence/store";
-import { BENCHMARK_TASKS, mapWithConcurrency, runTask, saveBenchmarks } from "../../ai/models/benchmark.server";
+import { BENCHMARK_TASKS } from "../../ai/models/benchmark-tasks";
+// The AI runtime (LangGraph, Playwright frame rendering, TypeScript and three.js checks) loads on
+// first use. A static import would evaluate it in every server cold start, public pages included.
+const aiServer = () => Promise.all([import("../../ai/server/policy.server"), import("../../ai/server/runtime.server")])
+  .then(([policy, runtime]) => ({ ...policy, ...runtime }));
 import { classifyTurn } from "../../ai/intent";
 import { LEGACY_AI_MODES, FINISHED_STATUSES, RESUMABLE_STATUSES, MODEL_ROLES, type AiEvent, type ChatMessage, type ContentPart } from "../../ai/types";
 import { validatedMutationOrigin } from "../../lib/request-origin.server";
@@ -59,6 +61,7 @@ function jobSummary(job: JobRow) {
 }
 
 export async function loader({ request, context }: Route.LoaderArgs) {
+  const { requireAiAccess, aiRuntime, providerConnection } = await aiServer();
   const { headers, store, user } = await requireAiAccess(request, context);
   headers.set("Cache-Control", "private, no-store");
   const url = new URL(request.url);
@@ -85,14 +88,14 @@ export async function loader({ request, context }: Route.LoaderArgs) {
   }
   if (view === "events") {
     const resumeFrom = Number(request.headers.get("Last-Event-ID") ?? url.searchParams.get("after") ?? 0);
-    return eventStream(request, store, uuid.parse(url.searchParams.get("job")), resumeFrom, headers);
+    return eventStream(request, store, uuid.parse(url.searchParams.get("job")), resumeFrom, headers, aiRuntime().runner);
   }
   return json({ error: "Unknown view." }, headers, 400);
 }
 
 /** Replays persisted events after `after`, then streams live events until the job settles. */
-function eventStream(request: Request, store: AiStore, jobId: string, after: number, headers: Headers) {
-  const runner = aiRuntime().runner;
+function eventStream(request: Request, store: AiStore, jobId: string, after: number, headers: Headers,
+  runner: ReturnType<typeof import("../../ai/server/runtime.server").aiRuntime>["runner"]) {
   const encoder = new TextEncoder();
   let cleanup = () => {};
   const stream = new ReadableStream<Uint8Array>({
@@ -172,6 +175,7 @@ export function historyMessages(rows: MessageRow[]): ChatMessage[] {
 }
 
 export async function action({ request, context }: Route.ActionArgs) {
+  const { requireAiAccess, aiRuntime, providerConnection } = await aiServer();
   const { headers, store, user, supabase } = await requireAiAccess(request, context);
   headers.set("Cache-Control", "private, no-store");
   if (!validatedMutationOrigin(request)) return json({ error: "Invalid request origin." }, headers, 403);
@@ -318,6 +322,7 @@ export async function action({ request, context }: Route.ActionArgs) {
           .filter((m): m is NonNullable<typeof m> => !!m);
         const tasks = body.tasks ?? BENCHMARK_TASKS;
         const signal = AbortSignal.any([request.signal, AbortSignal.timeout(14 * 60_000)]);
+        const { mapWithConcurrency, runTask, saveBenchmarks } = await import("../../ai/models/benchmark.server");
         const results = (await mapWithConcurrency(chosen, 2, async (model) => {
           const provider = providers.find((p) => p.id === model.providerId);
           const connection = provider && providerConnection(provider);

@@ -13,9 +13,12 @@ import { Readable } from "node:stream";
 import type { Route } from "./+types/export-api";
 import { requireAdmin } from "../../lib/admin.server";
 import { validateProduction } from "../../production";
-import { renderMp4, type ExportArtifact, type ExportProgress } from "../../export/render.server";
+import type { ExportArtifact, ExportProgress } from "../../export/render.server";
 import { exportOptionsSchema, planVideoExport } from "../../export/settings";
-import { exportImages, imageExportSchema, planImageExport, saveImageResource, type ExportedFile } from "../../export/image-export.server";
+import type { ExportedFile } from "../../export/image-export.server";
+// The renderers (Playwright, headless Chromium control) load on the first export, never during
+// a public cold start.
+const imageExport = () => import("../../export/image-export.server");
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -84,7 +87,7 @@ export async function action({ request }: Route.ActionArgs) {
     try {
       const saved = [];
       for (const image of raster) {
-        const result = await saveImageResource(supabase, image, `${job.productionTitle ?? "Export"} — ${image.name.replace(/\.[a-z]+$/, "")}`,
+        const result = await (await imageExport()).saveImageResource(supabase, image, `${job.productionTitle ?? "Export"} — ${image.name.replace(/\.[a-z]+$/, "")}`,
           { exportedFrom: job.productionTitle ?? null });
         saved.push({ name: image.name, resourceId: result.resourceId, revisionId: result.revisionId });
       }
@@ -149,7 +152,10 @@ export async function action({ request }: Route.ActionArgs) {
     const body = JSON.parse(text);
     const result = validateProduction(body.production);
     if (!result.success) throw new Error("The export snapshot is invalid.");
-    if (body.type === "images") return startImageJob(user.id, supabase, result.production, imageExportSchema.parse(body.options), headers);
+    if (body.type === "images") {
+      const images = await imageExport();
+      return startImageJob(images, user.id, supabase, result.production, images.imageExportSchema.parse(body.options), headers);
+    }
     if (!process.env.WISNIP_EXPORT_FFMPEG) throw new Error("This server has no configured MP4 encoder.");
     const options = exportOptionsSchema.parse(body.options);
     const production = result.production;
@@ -172,6 +178,7 @@ export async function action({ request }: Route.ActionArgs) {
     void (async () => {
       try {
         const { resources, signedAssets } = await collectRenderResources(supabase, production, controller.signal);
+        const { renderMp4 } = await import("../../export/render.server");
         job.artifact = await renderMp4(production, options, resources, signedAssets,
           controller.signal, (progress) => { job.progress = progress; });
       } catch (error) {
@@ -193,9 +200,9 @@ export async function action({ request }: Route.ActionArgs) {
 }
 
 /** Image exports share the single render worker, job store, progress, cancellation and expiry with MP4 export. */
-function startImageJob(owner: string, supabase: Parameters<typeof collectRenderResources>[0], production: import("../../production").Production,
+function startImageJob(images: Awaited<ReturnType<typeof imageExport>>, owner: string, supabase: Parameters<typeof collectRenderResources>[0], production: import("../../production").Production,
   options: import("../../export/image-export.server").ImageExportOptions, headers: Headers) {
-  const plan = planImageExport(production, options);
+  const plan = images.planImageExport(production, options);
   if (active) return Response.json({ error: "The export worker is busy." }, { status: 409, headers });
   if (jobs.size >= 12) return Response.json({ error: "Export storage is busy. Try again after earlier jobs expire." }, { status: 409, headers });
   active = true;
@@ -210,7 +217,7 @@ function startImageJob(owner: string, supabase: Parameters<typeof collectRenderR
     let directory: string | undefined;
     try {
       const { resources, signedAssets } = await collectRenderResources(supabase, production, controller.signal);
-      const result = await exportImages(production, options, resources, signedAssets, controller.signal,
+      const result = await images.exportImages(production, options, resources, signedAssets, controller.signal,
         (done, of) => { job.progress = { phase: "rendering", rendered: done, total: of, metrics: { averageFrameMs: done ? Math.round((Date.now() - job.startedAt) / done) : undefined } }; });
       const delivered = result.archive ?? result.files[0];
       if (!delivered) throw new Error(result.errors[0] ?? "No images were captured.");

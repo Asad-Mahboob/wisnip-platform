@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { codeText, definitionLead, isoDuration, summarize, websiteJsonLd } from "../app/public/seo.server";
+import { definitionLead, isoDuration, summarize, websiteJsonLd } from "../app/public/seo.server";
+import { codeText } from "../app/public/production-text.server";
 import { instagramUrl } from "../app/public/seo";
 
 it("associates the official Instagram account with the Wisnip organization", () => {

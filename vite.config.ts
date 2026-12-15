@@ -12,6 +12,10 @@ export default defineConfig(({ command }) => {
     define: {
       __WISNIP_VISUAL_RUNTIME_HASH__: JSON.stringify(runtime ? createHash('sha256').update(runtime).digest('base64') : ''),
       __WISNIP_VISUAL_RUNTIME_URL__: JSON.stringify(asset ? '/' + asset : '/runtime/visual-runtime.js') },
+    // Bundled into the server build instead of loaded from node_modules at boot: Rollup keeps only
+    // the icons and code the server uses, and a cold start reads one chunk instead of thousands of
+    // files (lucide-react alone is ~1,600 icon modules, ~150 ms to load).
+    ssr: { noExternal: ["lucide-react", "zod", "@supabase/ssr", "@supabase/supabase-js", "@supabase/auth-js", "@supabase/postgrest-js", "@supabase/realtime-js", "@supabase/storage-js", "@supabase/functions-js", "cookie"] },
     plugins: [tailwindcss(), reactRouter(), {
       name: 'wisnip-visual-runtime-asset',
       generateBundle() {

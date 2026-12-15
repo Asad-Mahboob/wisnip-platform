@@ -1,4 +1,5 @@
 import { catalogue, type PublicDb } from "./data.server";
+import { recordFlag, timed } from "../lib/server-timing.server";
 
 export type IndexedEntry = {
   id: string; kind: string; slug: string; parentId: string | null; title: string; publishedAt: string | null;
@@ -48,7 +49,8 @@ async function load(db: PublicDb): Promise<IndexedEntry[]> {
 export async function catalogueIndex(db: PublicDb): Promise<CatalogueIndex> {
   const current = index;
   if (current && Date.now() - current.at < FRESH_MS) return current;
-  const pending = loading ??= load(db).then(entries => {
+  recordFlag("catalogue-index", current ? "stale" : loading ? "joined" : "miss");
+  const pending = loading ??= timed("catalogue-index", load(db)).then(entries => {
     const next: CatalogueIndex = {
       at: Date.now(), entries,
       byId: new Map(entries.map(entry => [entry.id, entry])),

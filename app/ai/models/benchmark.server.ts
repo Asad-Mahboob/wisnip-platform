@@ -11,8 +11,8 @@ import { ProviderError, toProviderError } from "../providers/errors";
 import { checkSceneCode, lintSceneRuntime } from "../tools/scene-code.server";
 import type { ModelReliability, ModelRole } from "../types";
 
-export type BenchmarkTask = "chat" | "science" | "storytelling" | "json" | "tools" | "code" | "canvas" | "glsl" | "instruction" | "recovery" | "context" | "long-output" | "vision" | "audio";
-export const BENCHMARK_TASKS: BenchmarkTask[] = ["chat", "science", "storytelling", "json", "tools", "code", "canvas", "glsl", "instruction", "recovery", "context", "long-output", "vision", "audio"];
+import type { BenchmarkTask } from "./benchmark-tasks";
+export { BENCHMARK_TASKS, type BenchmarkTask } from "./benchmark-tasks";
 /** Which routing role a task measures. */
 export const TASK_ROLE: Record<BenchmarkTask, ModelRole> = { chat: "fast", science: "reasoning", storytelling: "writing", json: "planning", tools: "reasoning", code: "coding", canvas: "coding", glsl: "coding", instruction: "evaluation", recovery: "reasoning", context: "fast", "long-output": "coding", vision: "vision", audio: "vision" };
 

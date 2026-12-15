@@ -3,7 +3,9 @@ import { data, Link, useRevalidator, useSearchParams } from "react-router";
 import { z } from "zod";
 import type { Route } from "./+types/creative-standards";
 import { decideReference, getReference, proposeReference, type ReferenceKind, type ReferenceStatus } from "../../ai/creative/references.server";
-import { requireAiAccess } from "../../ai/server/policy.server";
+// The AI runtime loads on demand so it never joins public cold starts.
+const requireAiAccess: typeof import("../../ai/server/policy.server").requireAiAccess = async (...args) =>
+  (await import("../../ai/server/policy.server")).requireAiAccess(...args);
 import { loadWorkingProduction } from "../../production/service.server";
 import { formatDate } from "../../lib/format";
 import { validatedMutationOrigin } from "../../lib/request-origin.server";
