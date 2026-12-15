@@ -11,6 +11,17 @@ const flow = () => {
 };
 
 describe("responsive viewport", () => {
+  it("accepts resolution overrides only from the resource preview host", () => {
+    const previewResolution = { mode: "ultra" as const, dpr: 2 };
+    const settings = { ...flow().settings, previewResolution };
+    const stage = { width: 720, height: 900 };
+    expect(stageViewport(settings, stage)).not.toHaveProperty("previewResolution");
+    expect(authoredViewport(settings)).not.toHaveProperty("previewResolution");
+    for (const factor of [0.5, 1.25]) {
+      const view = stageViewport(settings, stage, { width: 720 * factor, height: 900 * factor }, undefined, previewResolution);
+      expect(view).toMatchObject({ ...stage, displayScale: factor, previewResolution });
+    }
+  });
   it("keeps fixed productions on their authored canvas", () => {
     const fixed = createProduction("Fixed", { width: 1920, height: 1080 });
     expect(stageSize(fixed.settings, { width: 393, height: 789 })).toEqual({ width: 1920, height: 1080 });

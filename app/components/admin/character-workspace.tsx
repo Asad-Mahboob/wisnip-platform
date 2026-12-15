@@ -1,3 +1,4 @@
+import { PreviewResolutionSelect, usePreviewResolution } from "./preview-resolution";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { clipInfo, clipIssues, PROCEDURAL_CLIPS, type AnimationClipData } from "../../character/clips";
 import {
@@ -219,12 +220,18 @@ export function CharacterWorkspace({ resource, revisions, apply, locked }: {
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
+  const resolution = usePreviewResolution();
+  const playhead = useRef(0);
   const key = JSON.stringify(resource);
   useEffect(() => {
     let cancelled = false;
     const controller = new AbortController();
     let runtime: ProductionRuntime | undefined;
     let unsubscribe: (() => void) | undefined;
+    // Never expose a disposed session to the timeline during preparation.
+    setSession(null);
+    setPlaying(false);
+    setReport(null);
     setError("");
     const timer = setTimeout(() => {
       void (async () => {
@@ -245,19 +252,22 @@ export function CharacterWorkspace({ resource, revisions, apply, locked }: {
           const resources = runtime.getPreparedResources();
           if (!resources) throw new Error("Resource preparation failed.");
           unsubscribe = runtime.subscribe((snapshot) => { setTime(snapshot.clock.time); setPlaying(snapshot.clock.status === "playing"); });
-          setSession((previous) => {
-            // Keep the playhead across document edits.
-            const at = previous?.runtime.getSnapshot().clock.time ?? 0;
-            if (at > 0) runtime!.seek(at);
-            return { runtime: runtime!, resources };
-          });
+          if (playhead.current > 0) runtime.seek(playhead.current);
+          setSession({ runtime, resources });
         } catch (caught) {
           if (!cancelled) setError(caught instanceof Error ? caught.message : String(caught));
           runtime?.dispose();
         }
       })();
     }, 300);
-    return () => { cancelled = true; controller.abort(); clearTimeout(timer); unsubscribe?.(); runtime?.dispose(); };
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      if (runtime && unsubscribe) playhead.current = runtime.getSnapshot().clock.time;
+      unsubscribe?.();
+      controller.abort();
+      runtime?.dispose();
+    };
   }, [key, quality]);
 
   // ---- Preview performance -------------------------------------------------------------------
@@ -548,6 +558,7 @@ export function CharacterWorkspace({ resource, revisions, apply, locked }: {
           {LIGHTING.map((name) => <option key={name} value={name}>{name} light</option>)}</select>
         <select className={btn} aria-label="Level of detail" value={quality} onChange={(event) => setQuality(event.target.value as typeof quality)}>
           <option value="auto">LOD: adaptive</option><option value="high">LOD: high</option><option value="medium">LOD: medium</option><option value="low">LOD: low</option></select>
+        <PreviewResolutionSelect value={resolution} className={btn} />
         <button type="button" className={btn} onClick={() => setReset((value) => value + 1)}>Reset view</button>
         <button type="button" className={btn} onClick={() => { void viewport.current?.requestFullscreen?.(); }}>Fullscreen</button>
         <button type="button" className={btn + (panels.right ? active : "")} aria-pressed={panels.right} onClick={() => setPanels((value) => ({ ...value, right: !value.right }))}>Inspector</button>
@@ -561,7 +572,7 @@ export function CharacterWorkspace({ resource, revisions, apply, locked }: {
         {panels.left && wide && <Separator label="Resize hierarchy" value={panels.leftWidth} min={160} max={420} onChange={(value) => setPanels((current) => ({ ...current, leftWidth: value }))} />}
         <div className={"flex min-w-0 flex-col gap-2 " + (wide ? "min-h-0" : "order-1 col-span-2")}>
           <div ref={viewport} className={"relative min-h-0 overflow-hidden rounded bg-black " + (wide ? "flex-1" : "h-[clamp(20rem,48dvh,32rem)] shrink-0")} aria-label="Character viewport (drag to orbit, shift-drag to pan, wheel to zoom)">
-            {session ? <VisualPreview runtime={session.runtime} resources={session.resources} resolveAssetUrl={resolveLibraryAsset} resourceInput={resourceInput}
+            {session ? <VisualPreview previewResolution={resolution.settings} runtime={session.runtime} resources={session.resources} resolveAssetUrl={resolveLibraryAsset} resourceInput={resourceInput}
               onResourceMessage={(message) => { const next = readReport(message); if (next) setReport(next); }} />
               : <p className="p-4 text-sm text-muted" role="status">{error || "Preparing the character runtime…"}</p>}
             {error && session && <p role="alert" className="absolute inset-x-0 bottom-0 bg-black/70 p-2 text-xs text-red-300">{error}</p>}

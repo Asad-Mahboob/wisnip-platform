@@ -1,3 +1,4 @@
+import { PreviewResolutionSelect, usePreviewResolution } from "./preview-resolution";
 import { modelInspectionSchema, type ModelInspection, type ModelOverride } from "../../resources/model-overrides";
 import type { ResourceComponent } from "../../resources/authoring";
 import { fetchLibraryRevision, resolveLibraryAsset } from "../../studio/resource-library";
@@ -179,6 +180,7 @@ export function ResourcePreview({
     [playing, setPlaying] = useState(false);
   const host = useRef<HTMLDivElement>(null);
   const active = useRef<ProductionRuntime | null>(null);
+  const resolution = usePreviewResolution();
   const key = JSON.stringify(resource);
   const revisionKey = JSON.stringify(revisions);
   useEffect(() => {
@@ -297,7 +299,7 @@ export function ResourcePreview({
         className="relative w-full min-w-0 overflow-hidden bg-black aspect-video"
       >
         {session ? (
-          <VisualPreview
+          <VisualPreview previewResolution={resolution.settings}
             runtime={session.runtime}
             resources={session.resources}
             resolveAssetUrl={resolveLibraryAsset}
@@ -336,6 +338,7 @@ export function ResourcePreview({
         )}
       </div>
       <div className="flex flex-wrap gap-2">
+        <PreviewResolutionSelect value={resolution} className={btn} />
         <button
           type="button"
           className={btn}

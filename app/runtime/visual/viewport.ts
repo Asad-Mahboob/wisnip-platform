@@ -1,3 +1,4 @@
+import type { PreviewResolution } from "./resolution";
 import type { ProductionSettings, ResponsiveSettings } from "../../production/types";
 
 /**
@@ -37,6 +38,8 @@ export type VisualViewport = {
   displayWidth: number;
   displayHeight: number;
   displayScale: number;
+  /** Set only by the resource authoring host, never by a production document. */
+  previewResolution?: { mode: PreviewResolution; dpr: number };
 };
 
 export const noSafeArea: SafeArea = Object.freeze({ top: 0, right: 0, bottom: 0, left: 0 });
@@ -70,6 +73,7 @@ export function stageViewport(
   stage: { width: number; height: number },
   box?: { width: number; height: number },
   insets?: SafeArea,
+  previewResolution?: VisualViewport["previewResolution"],
 ): VisualViewport {
   const fits = !!box && box.width > 0 && box.height > 0;
   const scale = fits ? Math.min(box.width / stage.width, box.height / stage.height) : 1;
@@ -93,6 +97,9 @@ export function stageViewport(
     displayWidth: Math.round(stage.width * scale),
     displayHeight: Math.round(stage.height * scale),
     displayScale: Math.round(scale * 1e4) / 1e4,
+    // An opaque frame can report a different DPR. Only the resource editor
+    // supplies this host measurement. Production settings never supply it.
+    ...(previewResolution ? { previewResolution } : {}),
   };
 }
 

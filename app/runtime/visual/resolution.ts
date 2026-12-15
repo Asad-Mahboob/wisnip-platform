@@ -18,3 +18,14 @@ export function resolutionScale(adaptive: boolean, governorFactor: number, rende
 export function scaledResolution(width: number, height: number, scale: number) {
   return { scale, width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
 }
+
+export type PreviewResolution = "adaptive" | "standard" | "high" | "ultra";
+
+/** Resource editor only. Convert the fitted CSS rectangle to physical pixels once.
+ * Bound supersampling on fullscreen and high-density displays, preserving aspect. */
+export function previewBufferScale(mode: PreviewResolution, width: number, height: number,
+  displayScale: number, dpr: number, renderScale: number): number {
+  const multiplier = mode === "adaptive" ? renderScale : mode === "ultra" ? 2 : mode === "high" ? 1.5 : 1;
+  return Math.max(1 / Math.min(width, height), Math.min(displayScale * dpr * multiplier,
+    4096 / Math.max(width, height), Math.sqrt(8_000_000 / (width * height))));
+}

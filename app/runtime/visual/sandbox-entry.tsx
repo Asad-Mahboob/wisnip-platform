@@ -12,7 +12,7 @@ import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 
 import * as THREE from "three";
-import { resolutionScale, scaledResolution } from "./resolution";
+import { previewBufferScale, resolutionScale, scaledResolution } from "./resolution";
 
 import {
   registerModels,
@@ -47,6 +47,7 @@ type GovernorQuality = { renderScale: number; effects: boolean };
 let governorQuality: GovernorQuality | undefined;
 let displayScale = 1;
 let governorFactor = 1;
+let authoringPreview = false;
 type GovernedEntry = { renderer: THREE.WebGLRenderer; apply: () => void; detachedAt: number | null; connected: boolean };
 const governedRenderers = new Set<GovernedEntry>();
 const disposedRenderers = new WeakSet<THREE.WebGLRenderer>();
@@ -217,10 +218,13 @@ function releaseDetachedContexts(now: number) {
   }
 }
 
-function updateGovernor(quality: GovernorQuality | undefined, scale: number | undefined): void {
+function updateGovernor(quality: GovernorQuality | undefined, scale: number | undefined, viewport: VisualContext["viewport"]): void {
   if (quality) governorQuality = quality;
   if (typeof scale === "number" && Number.isFinite(scale) && scale > 0) displayScale = scale;
-  const next = computeGovernorFactor();
+  const preview = viewport?.previewResolution;
+  authoringPreview = !!preview;
+  const next = preview ? previewBufferScale(preview.mode, viewport.width, viewport.height, displayScale,
+    preview.dpr, quality?.renderScale ?? 1) : computeGovernorFactor();
   const now = performance.now();
   releaseDetachedContexts(now);
   for (const entry of governedRenderers) {
@@ -249,17 +253,21 @@ class GovernedWebGLRenderer extends THREE.WebGLRenderer {
     const governed = wisnipQuality !== false;
     super({
       ...options,
-      antialias: !!options.antialias && !(governed && governorQuality && !governorQuality.effects),
+      // MSAA is immutable. Honour the preview renderers' request from the first
+      // context, including adaptive mode, so switching scales preserves orbit and pose.
+      antialias: !!options.antialias && !(governed && !authoringPreview && governorQuality && !governorQuality.effects),
     });
     if (!governed) return;
     const setPixelRatio = this.setPixelRatio;
     const dispose = this.dispose;
     let cancelFirstDraw: (() => void) | undefined;
     let requested = this.getPixelRatio();
+    // The editor already accounts for DPR, including stages which request their own.
+    const ratioForDisplay = () => authoringPreview ? governorFactor : requested * governorFactor;
     const entry: GovernedEntry = {
       renderer: this,
       apply: () => {
-        const ratio = requested * governorFactor;
+        const ratio = ratioForDisplay();
         if (this.getPixelRatio() !== ratio) setPixelRatio.call(this, ratio);
       },
       detachedAt: null,
@@ -268,7 +276,7 @@ class GovernedWebGLRenderer extends THREE.WebGLRenderer {
     this.setPixelRatio = (value: number) => {
       if (value === undefined) return;
       requested = value;
-      setPixelRatio.call(this, requested * governorFactor);
+      setPixelRatio.call(this, ratioForDisplay());
     };
     this.dispose = () => {
       governedRenderers.delete(entry);
@@ -1007,7 +1015,7 @@ function handleMessage(event: MessageEvent<VisualRuntimeMessage>): void {
   const { sequence, width, height, visuals } = message.payload;
   const frameView = visuals[0]?.context.interaction;
   if (frameView && (!interactionView || frameView.version !== interactionView.version)) publishInteraction(frameView);
-  updateGovernor(visuals[0]?.context.quality, message.payload.displayScale);
+  updateGovernor(visuals[0]?.context.quality, message.payload.displayScale, visuals[0]?.context.viewport);
 
   try {
     if (modelStatus === "loading" || modelStatus === "error") {
@@ -1015,7 +1023,7 @@ function handleMessage(event: MessageEvent<VisualRuntimeMessage>): void {
     }
 
     assignResolution(visuals, scaledResolution(width, height,
-      resolutionScale(!!message.payload.adaptive, governorFactor, governorQuality?.renderScale)));
+      authoringPreview ? governorFactor : resolutionScale(!!message.payload.adaptive, governorFactor, governorQuality?.renderScale)));
     placeFrame(message.payload.scene ?? "", visuals);
     const active = new Set<string>();
 

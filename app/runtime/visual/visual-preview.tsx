@@ -63,6 +63,7 @@ type VisualPreviewProps = {
   onFrameRendered?: (frame: number) => void;
   canRender?: (snapshot: RuntimeSnapshot) => boolean;
   fixedQuality?: boolean;
+  previewResolution?: VisualViewport["previewResolution"];
   inlineRuntime?: InlineRuntime;
   /** Extension sources supplied by the host (offline export), instead of downloading them. */
   extensionSources?: Record<string, string>;
@@ -271,9 +272,11 @@ export function VisualPreview(props: VisualPreviewProps) {
   const scale = !box ? 1 : fitWidth ? box.width / width : Math.min(box.width / stage.width, box.height / stage.height);
   displayScale.current = scale;
   const insets = props.safeArea;
-  const viewport = useMemo(() => stageViewport(production.settings, stage, fitWidth ? undefined : box, insets),
+  const viewport = useMemo(() => {
+    return stageViewport(production.settings, stage, fitWidth ? undefined : box, insets, props.previewResolution);
+  },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [production.settings, stage, fitWidth, box?.width, box?.height, insets?.top, insets?.right, insets?.bottom, insets?.left]);
+    [props.previewResolution, production.settings, stage, fitWidth, box?.width, box?.height, insets?.top, insets?.right, insets?.bottom, insets?.left]);
   const viewportRef = useRef<VisualViewport>(viewport);
   viewportRef.current = viewport;
   const refreshViewport = useRef<(() => void) | null>(null);
@@ -285,7 +288,7 @@ export function VisualPreview(props: VisualPreviewProps) {
       frame.height = String(viewport.height);
     }
     refreshViewport.current?.();
-  }, [viewKey]);
+  }, [viewKey, props.previewResolution]);
 
   useEffect(() => {
     readyRef.current = false;
@@ -930,7 +933,7 @@ export function VisualPreview(props: VisualPreviewProps) {
     const unsubscribeQuality = runtime.quality.subscribe(() => {
       // Persist automatic decisions so the next production starts at the
       // level this device actually sustained.
-      if (!fixedQuality && runtime.quality.getMode() === "auto") rememberQuality(tier, runtime.quality.getQuality().level);
+      if (!viewportRef.current.previewResolution && !fixedQuality && runtime.quality.getMode() === "auto") rememberQuality(tier, runtime.quality.getQuality().level);
       render(runtime.getSnapshot());
     });
     const resetQuality = () => {
