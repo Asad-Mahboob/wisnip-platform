@@ -156,8 +156,8 @@ try {
       capture.current = null;
       await cdp.send("Page.stopScreencast");
     }
-    if (position >= duration - 0.5) break;
     if (position !== lastPosition) { lastPosition = position; stuckSince = Date.now(); }
+    if (position >= duration - 0.5) break;
     if (Date.now() > deadline || Date.now() - stuckSince > 120000) break;
     await new Promise(r => setTimeout(r, 100));
   }

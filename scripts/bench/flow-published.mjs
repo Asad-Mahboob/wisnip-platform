@@ -5,6 +5,7 @@ import { chromium } from "playwright-core";
 import { writeFileSync, mkdirSync } from "node:fs";
 const phase = process.argv[2],
   dir = "node_modules/.cache/flow-" + phase;
+const feed = process.argv.includes("--feed");
 mkdirSync(dir, { recursive: true });
 const port = phase === "before" ? 4521 : 4522;
 const origin = "http://127.0.0.1:" + port;
@@ -26,27 +27,25 @@ for (let attempt = 0; attempt < 100; attempt++) {
   await new Promise((r) => setTimeout(r, 200));
 }
 if (process.env.FLOW_LIGHTHOUSE) {
-  try {
+  for (let trial = 0; trial < (feed ? 5 : 1); trial++) {
     for (const form of ["mobile", "desktop"]) {
       execFileSync(
         process.execPath,
         [
           process.env.FLOW_LIGHTHOUSE,
-          origin + "/flow/nature-of-matter",
+          origin + (feed ? "/flow" : "/flow/nature-of-matter"),
           "--only-categories=performance",
           "--quiet",
           "--chrome-flags=--headless --no-first-run",
           "--output=json",
-          "--output-path=" + dir + "/" + form + ".lh.json",
+          "--output-path=" + dir + "/" + form + (feed ? trial : "") + ".lh.json",
           ...(form === "desktop" ? ["--preset=desktop"] : []),
         ],
         { windowsHide: true, stdio: "inherit", timeout: 130000 },
       );
     }
-  } finally {
-    server.kill();
   }
-  process.exit(0);
+  if (!feed) process.exit(0);
 }
 const browser = await chromium.launch({
   executablePath:
@@ -123,8 +122,8 @@ try {
     }
   } else
     for (const width of [393, 1366])
-      for (const slug of ["nature-of-matter", "the-weight-of-the-light"])
-        for (let trial = 0; trial < 3; trial++) {
+      for (const slug of feed ? ["feed"] : ["nature-of-matter", "the-weight-of-the-light"])
+        for (let trial = 0; trial < (feed ? 5 : 3); trial++) {
           const mobile = width === 393,
             context = await browser.newContext({
               viewport: { width, height: mobile ? 852 : 840 },
@@ -160,13 +159,18 @@ try {
             ).observe({ type: "longtask" });
             window.acks = [];
             window.nextAdvance = 0;
+            window.firstAdvance = null;
             addEventListener("message", (e) => {
               if (
                 e.data?.type === "wisnip:rendered" &&
                 e.source ===
                   document.querySelector(".wp-flow-frame iframe")?.contentWindow
-              )
+              ) {
                 acks.push(performance.now());
+                if (!e.data.handover && window.firstAdvance === null &&
+                    Number(document.querySelector('.wp-flow-frame .wp-seek')?.value) > 0.01)
+                  window.firstAdvance = acks.at(-1);
+              }
               if (e.data?.type === "wisnip:rendered" && !e.data.handover) {
                 const card = document.querySelectorAll(".wp-flow-frame")[1];
                 if (
@@ -198,11 +202,11 @@ try {
                   "devtools.timeline,v8,blink.user_timing,gpu,disabled-by-default-v8.cpu_profiler",
               });
             }
-            await page.goto(origin + "/flow/" + slug, {
+            await page.goto(origin + (feed ? "/flow" : "/flow/" + slug), {
               waitUntil: "domcontentloaded",
             });
             await page
-              .waitForFunction(() => acks.length > 2, null, { timeout: 18000 })
+              .waitForFunction(() => acks.length > 2, null, { timeout: feed ? 12000 : 18000 })
               .catch(() => {});
             await page.waitForTimeout(3600);
             if (tracing) {
@@ -225,6 +229,7 @@ try {
               ].map((s) => document.querySelector(s)?.getBoundingClientRect()),
               tasks,
               acks,
+              firstAdvance: window.firstAdvance,
               diagnostics: window.wisnipPlaybackDiagnostics?.(),
               frames: [...document.querySelectorAll("iframe")].map((f) =>
                 f.closest(".wp-flow-frame") ? "summary" : "other",
@@ -240,6 +245,7 @@ try {
               paint: performance.getEntriesByType("paint"),
               ttfb: performance.getEntriesByType("navigation")[0].responseStart,
               title: document.title,
+              entry: document.querySelector(".wp-flow-row")?.innerText.slice(0, 100),
             }));
             data.requests = requests;
             data.metrics = Object.fromEntries(

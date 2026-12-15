@@ -8,6 +8,7 @@
 // Frames count only when the sandbox acknowledges a visible, drawn frame.
 //
 //   node scripts/bench/public-startup.mjs [--kinds svg,canvas,raw,three] [--trials 3]
+// Add --reference <build root> for alternating, sequential trials of the same catalogue.
 import "dotenv/config";
 import { chromium } from "playwright-core";
 import { catalogue, fixtureHelpers, narrate, narrationResource } from "./public-fixture.mjs";
@@ -31,10 +32,14 @@ const results = [];
 for (const kind of kinds) {
   const data = catalogue({ narration });
   const flows = [0, 1, 2].map(i => { const link = data.production(production(kind, i)); return data.publish("flow", kind + " flow " + i, { summary: link, exploration: null }, [link]); });
-  const server = await data.start({ port: Number(arg("port", 4421)), buildRoot: arg("build-root", undefined) });
+  const port = Number(arg("port", 4421));
+  const candidate = await data.start({ port, buildRoot: arg("build-root", undefined) });
+  const referenceRoot = arg("reference");
+  const reference = referenceRoot && await data.start({ port: port + 1, buildRoot: referenceRoot });
   const browser = await chromium.launch({ executablePath: process.env.WISNIP_EXPORT_CHROMIUM, ignoreDefaultArgs: ["--mute-audio"], args: ["--autoplay-policy=no-user-gesture-required"] });
   try {
-    for (let trial = 0; trial < trials; trial++) {
+    const targets = reference ? [reference, candidate] : [candidate];
+    for (let trial = 0; trial < trials; trial++) for (const server of trial % 2 ? [...targets].reverse() : targets) {
       const context = await browser.newContext({ viewport: { width: 1300, height: 860 } });
       const page = await context.newPage();
       page.setDefaultTimeout(30000);
@@ -73,16 +78,17 @@ for (const kind of kinds) {
       await page.evaluate(() => window.scrollTo(0, 0));
       await page.reload();
       const warm = await measure(flows[0].id, 0);
-      results.push({ kind, trial, cold, warm, prepared: { advancing: prepared.advancing } });
+      const build = server === reference ? "reference" : "candidate";
+      results.push({ kind, trial, build, cold, warm, prepared: { advancing: prepared.advancing } });
       console.log(JSON.stringify(results.at(-1), (k, v) => typeof v === "number" ? Math.round(v) : v));
       await context.close();
     }
-  } finally { await browser.close(); server.stop(); }
+  } finally { await browser.close(); candidate.stop(); reference?.stop(); }
 }
 const median = values => { const v = values.toSorted((a, b) => a - b); return Math.round(v[Math.floor(v.length / 2)]); };
-for (const kind of kinds) {
-  const rows = results.filter(r => r.kind === kind);
-  console.log(JSON.stringify({ summary: kind, coldFirst: median(rows.map(r => r.cold.first)), coldAdvancing: median(rows.map(r => r.cold.advancing)),
+for (const kind of kinds) for (const build of new Set(results.map(r => r.build))) {
+  const rows = results.filter(r => r.kind === kind && r.build === build);
+  console.log(JSON.stringify({ summary: kind, build, coldFirst: median(rows.map(r => r.cold.first)), coldAdvancing: median(rows.map(r => r.cold.advancing)),
     warmFirst: median(rows.map(r => r.warm.first)), warmAdvancing: median(rows.map(r => r.warm.advancing)), preparedAdvancing: median(rows.map(r => r.prepared.advancing ?? Infinity)), preparedFailures: rows.filter(r => r.prepared.advancing === null).length,
     worstCold: Math.round(Math.max(...rows.map(r => r.cold.first))) }));
 }
