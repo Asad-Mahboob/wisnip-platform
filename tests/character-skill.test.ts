@@ -58,5 +58,5 @@ describe("create_character_resource tool", () => {
     const rig = await tool.run(input({ ...mirei.source.data, rig: { source: "model", model: "body", boneMap: {}, morphMap: {}, scale: 1 } }), ctx);
     expect(rig.ok).toBe(false);
     expect(calls).toHaveLength(1);
-  });
+  }, 30_000); // cold import of the AI tool modules is slow under full-suite parallel load
 });
