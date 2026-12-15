@@ -136,7 +136,8 @@ export function loft(builder: SkinnedBuilder, rings: Ring[], options: LoftOption
     const base = ringIndex * segments;
     for (let s = 0; s < segments; s++) {
       const i0 = base + s, i1 = base + ((s + 1) % segments);
-      if (end) local.triangle(i0, i1, c); else local.triangle(i1, i0, c);
+      // Reverse the shared edge relative to the side triangle.
+      if (!end) local.triangle(i0, i1, c); else local.triangle(i1, i0, c);
     }
   };
   if (options.capStart) cap(0, false);

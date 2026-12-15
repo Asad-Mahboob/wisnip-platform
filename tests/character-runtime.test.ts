@@ -1,3 +1,4 @@
+import { loft, SkinnedBuilder } from "../app/runtime/character/geometry";
 import { readFileSync } from "node:fs";
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
@@ -197,4 +198,15 @@ describe("automatic clavicle", () => {
     const joints = { leftUpperArm: [0, 0, 45], rightUpperArm: [0, 0, -30] } as Parameters<typeof autoClavicle>[0];
     expect(autoClavicle(joints)).toBe(joints);
   });
+});
+
+it("winds both loft caps outwards", () => {
+  const builder = new SkinnedBuilder();
+  loft(builder, [{ center: [0, 0, 0], rx: 1, rz: 1 }, { center: [0, 1, 0], rx: 1, rz: 1 }],
+    { segments: 8, capStart: true, capEnd: true, weights: () => [[0, 1]] });
+  const geometry = builder.build();
+  const normals = geometry.getAttribute("normal");
+  expect(normals.getY(normals.count - 2)).toBeCloseTo(-1);
+  expect(normals.getY(normals.count - 1)).toBeCloseTo(1);
+  geometry.dispose();
 });

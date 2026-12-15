@@ -449,7 +449,7 @@ export function buildProceduralCharacter(document: CharacterDocument, lod: Lod):
       const tangent = norm(sub(points[Math.min(steps, i + 1)], points[Math.max(0, i - 1)]));
       const outward = norm(sub(p, C));
       const side = norm(cross(tangent, outward));
-      const taper = s < 0.15 ? 0.75 + s * 1.6 : long ? (1 - s ** 2.2) * 0.98 + 0.02 : (1 - s) ** 0.85 * 1.12;
+      const taper = s < 0.15 ? 0.75 + s * 1.6 : long ? (1 - s ** 2.2) * 0.98 + 0.02 : (1 - s ** 2) ** 0.85;
       const curl = curlTip * smoothstep(0.65, 1, s);
       return { center: add(p, mul(outward, -curl * R)), rx: Math.max(0.0008, width * taper), rz: Math.max(0.0006, thickness * (0.4 + 0.6 * taper)),
         side, shape: (theta: number) => 1 - 0.25 * Math.abs(Math.sin(theta)) };
@@ -486,7 +486,7 @@ export function buildProceduralCharacter(document: CharacterDocument, lod: Lod):
       const theta = theta0 + (thetaTip - theta0) * t;
       path.push(scalp(phi, theta, 0.05 * (1 - t) + 0.02 + (t > 0.7 ? 0.035 * (t - 0.7) / 0.3 : 0)));
     }
-    clump(path, 0.17 * R * (1 + 0.15 * random(i)), 0.045 * R, headWeights, i, 0.03);
+    clump(path, 0.22 * R * (1 + 0.15 * random(i)), 0.045 * R, headWeights, i, 0.03);
   }
 
   // Crown and back clumps.
