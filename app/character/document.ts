@@ -123,7 +123,10 @@ export function semanticResourceIssues(resource: { kind: string; source: { type:
   if (format === CHARACTER_FORMAT) {
     if (resource.kind !== "character") return [{ path: "kind", message: "Character documents require the character kind." }];
     const result = validateCharacterDocument(resource.source.data);
-    return result.success ? [] : result.issues.map((issue) => ({ path: "source.data." + issue.path, message: issue.message }));
+    if (!result.success) return result.issues.map((issue) => ({ path: "source.data." + issue.path, message: issue.message }));
+    if (result.document.rig.source === "model")
+      return [{ path: "source.data.rig.source", message: "Model (GLB) rigs are described by the schema but the runtime backend is not implemented yet; use the procedural rig." }];
+    return [];
   }
   if (format === ANIMATION_FORMAT) {
     if (resource.kind !== "animation") return [{ path: "kind", message: "Animation documents require the animation kind." }];

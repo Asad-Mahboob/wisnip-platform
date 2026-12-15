@@ -907,6 +907,13 @@ function handleMessage(event: MessageEvent<VisualRuntimeMessage>): void {
     return;
   }
 
+  if (message?.type === "wisnip:resource-input") {
+    // Plain data only (structured clone from the host); exposed to preview code as an event.
+    (globalThis as { wisnipResourceInput?: unknown }).wisnipResourceInput = message.value;
+    window.dispatchEvent(new CustomEvent("wisnip:resource-input", { detail: message.value }));
+    return;
+  }
+
   if (message?.type === "wisnip:studio-selection" && studioSelection) {
     selectedVisual = message.id;
     document.getElementById("root")?.querySelectorAll<HTMLElement>("[data-wisnip-visual-id]").forEach(node =>

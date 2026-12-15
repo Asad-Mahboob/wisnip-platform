@@ -22,15 +22,18 @@ const AI_MAX = 760;
 
 function pageContext(pathname: string, search: string, title: string): AiPageContext {
   const params = new URLSearchParams(search);
-  const id = params.get("id") ?? params.get("item");
+  // The resource workspace identifies the open resource with ?resource= (and its revision).
+  const id = params.get("id") ?? params.get("item") ?? (pathname === "/admin/resources" ? params.get("resource") : null);
+  const revision = pathname === "/admin/resources" ? params.get("revision") : null;
   const review = /^\/admin\/production-review\/([A-Za-z0-9-]{1,64})$/.exec(pathname);
   const entity = review ? { type: "production", id: review[1] }
     : id && pathname === "/admin/studio" ? { type: "production", id }
     : id && pathname === "/admin/resources" ? { type: "resource", id }
     : id && /^\/admin\/(flow|journeys|library|subjects|topics|editions)$/.test(pathname) ? { type: "catalogue", id }
     : undefined;
-  const kept = [...params].filter(([key]) => ["id", "item", "section"].includes(key));
-  return { path: pathname + (kept.length ? "?" + new URLSearchParams(kept) : ""), title, entity };
+  const kept = [...params].filter(([key]) => ["id", "item", "section", "resource", "revision"].includes(key));
+  const selection = entity?.type === "resource" && revision ? [{ type: "resource-revision", id: revision }] : undefined;
+  return { path: pathname + (kept.length ? "?" + new URLSearchParams(kept) : ""), title, entity, selection };
 }
 
 export async function loader({ request, context }: Route.LoaderArgs) {

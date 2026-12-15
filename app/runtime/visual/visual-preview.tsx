@@ -68,6 +68,8 @@ type VisualPreviewProps = {
   extensionSources?: Record<string, string>;
   suspendRendering?: boolean;
   onResourceMessage?: (message: unknown) => void;
+  /** Workspace state sent to resource preview code as a `wisnip:resource-input` window event. */
+  resourceInput?: unknown;
   publicInteractions?: boolean;
   cachePublicAssets?: boolean;
   sharedAssetCache?: AssetCache;
@@ -99,6 +101,13 @@ export function VisualPreview(props: VisualPreviewProps) {
     if (studioSelection) iframeRef.current?.contentWindow?.postMessage(
       { type: "wisnip:studio-selection", id: props.selectedVisual } satisfies VisualRuntimeMessage, "*");
   }, [studioSelection, props.selectedVisual]);
+
+  const resourceInput = useRef(props.resourceInput);
+  resourceInput.current = props.resourceInput;
+  useEffect(() => {
+    if (props.resourceInput !== undefined) iframeRef.current?.contentWindow?.postMessage(
+      { type: "wisnip:resource-input", value: props.resourceInput } satisfies VisualRuntimeMessage, "*");
+  }, [props.resourceInput]);
 
   const readyRef = useRef(false);
 
@@ -751,6 +760,7 @@ export function VisualPreview(props: VisualPreviewProps) {
 
         clearTimeoutTimer();
         if (studioSelection) send({ type: "wisnip:studio-selection", id: selection.current.id });
+        if (resourceInput.current !== undefined) send({ type: "wisnip:resource-input", value: resourceInput.current });
         announceActivity.current?.();
         if (themeSurface) {
           syncTheme();

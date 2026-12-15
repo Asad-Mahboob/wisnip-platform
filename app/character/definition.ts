@@ -126,6 +126,7 @@ export function characterCapabilities(document: CharacterDocument): CharacterCap
   let visemes = [...VISEMES] as Viseme[];
   if (document.rig.source === "model") {
     const rig = document.rig;
+    unsupported.push({ capability: "runtime:model-rig", reason: "The GLB rig backend is not implemented yet; this report only describes the mapping." });
     joints = JOINTS.filter((joint) => rig.boneMap[joint]);
     for (const joint of JOINTS) if (!rig.boneMap[joint]) unsupported.push({ capability: `joint:${joint}`, reason: "Not mapped to a model bone." });
     faceChannels = FACE_CHANNELS.filter((channel) => channel === "gazeX" || channel === "gazeY" || rig.morphMap[channel]?.length);

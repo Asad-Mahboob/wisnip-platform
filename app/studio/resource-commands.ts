@@ -17,6 +17,13 @@ export function insertLibraryResource(
   const visual = placement === "visual" ? {
     ...createVisual(revision.name, scene.durationInFrames),
     resourceRefId: reference.id,
+    // A character data resource renders through its stage: start with an idle full-body shot that
+    // authors (or the assistant) then direct through performance, camera and lighting properties.
+    ...(revision.kind === "character" && revision.sourceType === "data" ? { properties: {
+      performance: { base: "idle", gaze: [{ time: 0, target: "camera" }] },
+      camera: [{ time: 0, shot: "full" }],
+      lighting: "studio",
+    } } : {}),
   } : null;
   const audio = placement === "audio" ? createAudio(
     { type: "resource", resourceRefId: reference.id },

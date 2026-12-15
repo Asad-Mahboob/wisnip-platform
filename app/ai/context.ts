@@ -3,7 +3,7 @@
 import type { AiPageContext } from "./types";
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
-const KEEP_QUERY = new Set(["id", "item", "section", "scene", "entry", "tab"]);
+const KEEP_QUERY = new Set(["id", "item", "section", "scene", "entry", "tab", "resource", "revision"]);
 const EMAIL = /[^\s@]+@[^\s@]+\.[^\s@]+/g;
 
 const clean = (value: unknown, max: number) =>

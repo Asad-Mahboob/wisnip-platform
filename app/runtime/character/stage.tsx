@@ -57,6 +57,9 @@ export type StageProperties = {
     grid?: boolean; skeleton?: boolean; wireframe?: boolean; outlines?: boolean;
     expression?: string | null; face?: FaceState | null; pose?: Pose["joints"] | null; preset?: string | null;
     gaze?: "camera" | Euler | null; lighting?: CharacterLighting | null;
+    quality?: "low" | "medium" | "high";
+    /** Changing this value resets the interactive orbit. */
+    reset?: number;
   };
 };
 
@@ -69,10 +72,11 @@ const smooth = (x: number) => { const t = Math.max(0, Math.min(1, x)); return t 
 const SHOT_HEIGHT: Record<ShotName, number> = { wide: 3.2, full: 1.22, medium: 0.62, close: 0.36, "extreme-close": 0.2 };
 
 /** Camera placement for a shot of `subject`; deterministic given the subject's pose. */
-export function frameShot(subject: CharacterInstance, key: CameraKey, aspect: number) {
-  const height = subject.document.body.height * subject.root.scale.y;
-  const head = subject.getHeadCenter();
-  const base = subject.getJointWorldPosition("hips").setY(subject.root.position.y);
+export function frameShot(subject: CharacterInstance, key: CameraKey, aspect: number, time: number) {
+  const anchors = subject.framing(time);
+  const height = anchors.height;
+  const head = anchors.head;
+  const base = anchors.base;
   const fov = key.fov ?? (key.shot === "close" || key.shot === "extreme-close" ? 24 : 30);
   const frame = SHOT_HEIGHT[key.shot] * (key.shot === "wide" || key.shot === "full" ? height : height / 1.6);
   const target = key.shot === "wide" || key.shot === "full" ? base.clone().setY(base.y + height * 0.5)
@@ -81,8 +85,7 @@ export function frameShot(subject: CharacterInstance, key: CameraKey, aspect: nu
   const vertical = (fov * Math.PI) / 180;
   const fit = Math.max(frame, (frame * 0.75) / Math.max(0.3, aspect));
   const distance = (fit / 2) / Math.tan(vertical / 2) * 1.05;
-  const facing = new THREE.Vector3(0, 0, 1).applyQuaternion(subject.getBone("hips").getWorldQuaternion(new THREE.Quaternion()));
-  const yaw = Math.atan2(facing.x, facing.z) + ((key.angle ?? 0) * Math.PI) / 180;
+  const yaw = anchors.yaw + ((key.angle ?? 0) * Math.PI) / 180;
   const elevation = ((key.elevation ?? (key.shot === "wide" ? 8 : 3)) * Math.PI) / 180;
   const position = new THREE.Vector3(Math.sin(yaw) * Math.cos(elevation), Math.sin(elevation), Math.cos(yaw) * Math.cos(elevation))
     .multiplyScalar(distance).add(target);
@@ -99,7 +102,7 @@ function resolveCamera(keys: CameraKey[], time: number, cast: CharacterInstance[
   while (index + 1 < sorted.length && sorted[index + 1].time <= time) index++;
   const key = sorted[index];
   const subject = cast[Math.min(cast.length - 1, Math.max(0, key.subject ?? 0))];
-  const shot = frameShot(subject, key, aspect);
+  const shot = frameShot(subject, key, aspect, time);
   const elapsed = Math.max(0, time - key.time);
   if (key.push) {
     const next = sorted[index + 1]?.time ?? key.time + 6;
@@ -109,7 +112,7 @@ function resolveCamera(keys: CameraKey[], time: number, cast: CharacterInstance[
   const ease = key.ease ?? 0;
   if (ease > 0 && index > 0 && elapsed < ease) {
     const previous = sorted[index - 1];
-    const from = frameShot(cast[Math.min(cast.length - 1, Math.max(0, previous.subject ?? 0))], previous, aspect);
+    const from = frameShot(cast[Math.min(cast.length - 1, Math.max(0, previous.subject ?? 0))], previous, aspect, time);
     const mix = smooth(elapsed / ease);
     shot.position.copy(from.position.lerp(shot.position, mix));
     shot.lookAt.copy(from.lookAt.lerp(shot.lookAt, mix));
@@ -145,7 +148,7 @@ function contactShadow() {
 type World = {
   renderer: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.PerspectiveCamera; ortho: THREE.OrthographicCamera;
   cast: CharacterInstance[]; shadows: THREE.Mesh[]; background: THREE.Mesh; ground: THREE.Mesh; grid: THREE.GridHelper | null;
-  skeleton: THREE.SkeletonHelper | null; orbit: { yaw: number; pitch: number; zoom: number; pan: THREE.Vector2 };
+  skeleton: THREE.SkeletonHelper | null; orbit: { yaw: number; pitch: number; zoom: number; pan: THREE.Vector2 }; resetKey?: number;
 };
 
 function disposeObject(object: THREE.Object3D) {
@@ -155,6 +158,22 @@ function disposeObject(object: THREE.Object3D) {
     const material = mesh.material as THREE.Material | THREE.Material[] | undefined;
     if (Array.isArray(material)) material.forEach((item) => item.dispose()); else material?.dispose();
   });
+}
+
+type LiveInput = { inspect?: StageProperties["inspect"]; performance?: Performance | null; lighting?: LightingPreset };
+const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
+
+/**
+ * Workspace state sent by the host (`wisnip:resource-input`). Only plain records of the expected
+ * shape are accepted; anything else is ignored, so a stale or foreign message cannot break a frame.
+ */
+export function readLiveInput(value: unknown = (globalThis as { wisnipResourceInput?: unknown }).wisnipResourceInput): LiveInput {
+  if (!isRecord(value)) return {};
+  const input: LiveInput = {};
+  if (isRecord(value.inspect)) input.inspect = value.inspect as StageProperties["inspect"];
+  if (value.performance === null || isRecord(value.performance)) input.performance = value.performance as Performance | null;
+  if (typeof value.lighting === "string" && Object.hasOwn(LIGHTING, value.lighting)) input.lighting = value.lighting as LightingPreset;
+  return input;
 }
 
 /** Binds a character document (and its clips) into a stage component: the default export of character resources. */
@@ -170,9 +189,19 @@ export function CharacterStage({ width, height, time, properties = {}, parameter
 }) {
   const host = useRef<HTMLDivElement>(null);
   const world = useRef<World | null>(null);
-  const props = properties as StageProperties;
+  const authored = properties as StageProperties;
+  // Live workspace input refines the authored inspection state (only when the stage inspects).
+  const live = authored.inspect ? readLiveInput() : {};
+  const props: StageProperties = authored.inspect ? {
+    ...authored,
+    ...(live.lighting ? { lighting: live.lighting } : {}),
+    ...("performance" in live ? { performance: live.performance ?? undefined } : {}),
+    inspect: { ...authored.inspect, ...live.inspect },
+  } : authored;
   const castKey = JSON.stringify((props.cast ?? []).map((member) => member.parameters ?? null));
-  const level = quality?.level === "low" ? "low" : quality?.level === "medium" ? "medium" : "high";
+  // An explicit workspace LOD wins; otherwise follow the runtime's adaptive quality level.
+  const requested = authored.inspect?.quality ?? quality?.level;
+  const level = requested === "low" ? "low" : requested === "medium" ? "medium" : "high";
   const parameterKey = JSON.stringify(parameters ?? {});
   const interactive = !!props.inspect;
 
@@ -245,6 +274,13 @@ export function CharacterStage({ width, height, time, properties = {}, parameter
     const w = world.current;
     if (!w) return;
     const draw = () => {
+      const drawStart = performance.now();
+      const current = readLiveInput();
+      const props: StageProperties = authored.inspect ? {
+        ...authored, ...(current.lighting ? { lighting: current.lighting } : {}),
+        ...("performance" in current ? { performance: current.performance ?? undefined } : {}),
+        inspect: { ...authored.inspect, ...current.inspect },
+      } : authored;
       const inspect = props.inspect;
       const lighting = LIGHTING[props.lighting ?? "studio"] ?? LIGHTING.studio;
       const [top, bottom] = props.background ?? lighting.sky;
@@ -273,10 +309,13 @@ export function CharacterStage({ width, height, time, properties = {}, parameter
       const aspect = width / height;
       let cameraObject: THREE.Camera = w.camera;
       const main = w.cast[0];
-      main.update(time);
       if (inspect) {
+        if (inspect.reset !== undefined && inspect.reset !== w.resetKey) {
+          w.resetKey = inspect.reset;
+          w.orbit = { yaw: 0, pitch: 0, zoom: 1, pan: new THREE.Vector2() };
+        }
         const target = inspect.target ?? "full";
-        const head = main.getHeadCenter();
+        const head = main.framing(time).head;
         const center = target === "face" ? head : target === "upper" ? head.clone().setY(head.y - 0.22) : new THREE.Vector3(0, main.document.body.height * 0.5, 0);
         const span = target === "face" ? 0.32 : target === "upper" ? 0.75 : main.document.body.height * 1.2;
         const yaw = ((inspect.yaw ?? 0) + w.orbit.yaw) * Math.PI / 180;
@@ -302,7 +341,6 @@ export function CharacterStage({ width, height, time, properties = {}, parameter
         if (inspect.skeleton && !w.skeleton) { w.skeleton = new THREE.SkeletonHelper(main.root); w.scene.add(w.skeleton); }
         if (w.skeleton) w.skeleton.visible = !!inspect.skeleton;
       } else {
-        for (const character of w.cast.slice(1)) character.update(time);
         const keys = props.camera?.length ? props.camera : [{ time: 0, shot: "full" as const }];
         const shot = resolveCamera(keys, time, w.cast, aspect);
         w.camera.fov = shot.fov; w.camera.aspect = aspect; w.camera.updateProjectionMatrix();
@@ -315,17 +353,32 @@ export function CharacterStage({ width, height, time, properties = {}, parameter
       for (const [index, character] of w.cast.entries()) {
         character.setLighting({ direction: keyFrom.toArray() as Euler, key: lighting.key, ambient: lighting.ambient, rimColor: lighting.rimColor, rim: lighting.rim });
         if (index === 0 && inspect?.lighting) character.setLighting(inspect.lighting);
-        if (index === 0 && inspect) character.update(time);
+        // One evaluation per frame, after the camera is placed (gaze-at-camera uses this frame's camera).
+        character.update(time);
         const hips = character.getJointWorldPosition("hips");
         w.shadows[index].position.set(hips.x, character.root.position.y + 0.002, hips.z);
         w.shadows[index].scale.setScalar(character.root.scale.x);
       }
+      const renderStart = performance.now();
       w.renderer.render(w.scene, cameraObject);
+      if (inspect) {
+        // Workspace diagnostics (measured in this sandbox), via the resource authoring channel.
+        const info = w.renderer.info.render;
+        window.parent.postMessage({ type: "wisnip:resource-authoring", action: "character-diagnostics",
+          diagnostics: { ...main.diagnostics(), renderedTriangles: info.triangles, renderedCalls: info.calls,
+            updateMs: Math.round((renderStart - drawStart) * 100) / 100, renderMs: Math.round((performance.now() - renderStart) * 100) / 100,
+            programs: w.renderer.info.programs?.length ?? 0, geometries: w.renderer.info.memory.geometries },
+          capabilities: main.capabilities(), dialogue: main.state?.dialogue ?? null, time }, "*");
+      }
     };
     draw();
     if (!interactive) return;
     window.addEventListener("wisnip-character-redraw", draw);
-    return () => window.removeEventListener("wisnip-character-redraw", draw);
+    window.addEventListener("wisnip:resource-input", draw);
+    return () => {
+      window.removeEventListener("wisnip-character-redraw", draw);
+      window.removeEventListener("wisnip:resource-input", draw);
+    };
   });
 
   return <div ref={host} style={{ width, height, position: "relative", overflow: "hidden" }} />;

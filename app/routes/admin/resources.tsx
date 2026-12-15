@@ -7,7 +7,7 @@ import { MEDIA_BUCKET } from "../../resources/media.server";
 import { ResourceComponents } from "../../components/admin/resource-components";
 import { createComponent } from "../../resources/authoring";
 import { duplicateResource } from "../../resources/create";
-import { Form, data, useNavigation, useSubmit } from "react-router";
+import { Form, data, useNavigate, useNavigation, useSubmit, type ShouldRevalidateFunctionArgs } from "react-router";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { fetchLibraryRevision, loadLibrary, type LibraryRevision } from "../../studio/resource-library";
 import { listLibraryRevisions } from "../../resources/admin-library.server";
@@ -20,11 +20,24 @@ import { parseResource, validateResource } from "../../resources/validation";
 import { RESOURCE_KINDS, type Resource } from "../../resources/types";
 const ResourcePreview = lazy(() => import("../../components/admin/resource-preview")
   .then(module => ({ default: module.ResourcePreview })));
+// Character and animation documents open in the character workspace (loaded only for them).
+const CharacterWorkspace = lazy(() => import("../../components/admin/character-workspace"));
+const isCharacterDocument = (resource: Resource | null) => resource?.source.type === "data" &&
+  ["wisnip-character", "wisnip-animation"].includes(String((resource.source.data as { format?: unknown }).format));
+
+// Opening a resource records it in the URL (?resource=&revision=) for links and the assistant's page
+// context. That alone must not reload the library.
+export function shouldRevalidate({ currentUrl, nextUrl, formMethod, defaultShouldRevalidate }: ShouldRevalidateFunctionArgs) {
+  if (formMethod || currentUrl.pathname !== nextUrl.pathname) return defaultShouldRevalidate;
+  const strip = (url: URL) => { const params = new URLSearchParams(url.search); params.delete("resource"); params.delete("revision"); return params.toString(); };
+  return strip(currentUrl) !== strip(nextUrl) && defaultShouldRevalidate;
+}
 export async function loader({ request, context }: Route.LoaderArgs) {
   const { supabase, headers } = await requireAdmin(request, context);
   const revisions = (await listLibraryRevisions(supabase, null, request.signal))
     .map(({ id, revisionId, name, kind, archived }) => ({ id, revisionId, name, kind, archived }));
-  return data({ revisions, selectedResource: new URL(request.url).searchParams.get("resource"),
+  const params = new URL(request.url).searchParams;
+  return data({ revisions, selectedResource: params.get("resource"), selectedRevision: params.get("revision"),
     archivedIds: [...new Set(revisions.filter(row => row.archived).map(row => row.id))] }, { headers });
 }
 export async function action({ request }: Route.ActionArgs) {
@@ -118,6 +131,14 @@ export default function Resources({
   const [scopedDraft, setScopedDraft] = useState<string | null>(null);
   const [componentPending, setComponentPending] = useState(false);
   const submit = useSubmit();
+  const navigate = useNavigate();
+  function syncUrl(resource: { id: string; revisionId: string } | null) {
+    const params = new URLSearchParams(window.location.search);
+    if (resource) { params.set("resource", resource.id); params.set("revision", resource.revisionId); }
+    else { params.delete("resource"); params.delete("revision"); }
+    const search = params.toString() ? "?" + params : "";
+    if (search !== window.location.search) navigate({ search }, { replace: true, preventScrollReset: true });
+  }
   function clearEditing() {
     readController.current?.abort();
     setReading(false);
@@ -159,6 +180,7 @@ export default function Resources({
     const text = JSON.stringify(r, null, 2);
     setSavedText(text);
     setDraft(text);
+    syncUrl(r);
   }
   async function openRevision(r: { id: string; revisionId: string }) {
     if (draft !== savedText && !window.confirm("Discard unsaved resource edits and open this revision?")) return;
@@ -176,8 +198,14 @@ export default function Resources({
       if (!controller.signal.aborted) setReading(false);
     }
   }
-  function fresh() {
+  function fresh(template?: Resource) {
     clearEditing();
+    syncUrl(null);
+    if (template) {
+      setBase(""); setIdentity(""); setSavedText(""); setKind(template.kind); setMode("Visual");
+      setDraft(JSON.stringify(template, null, 2));
+      return;
+    }
     setBase("");
     setIdentity("");
     setSavedText("");
@@ -218,6 +246,7 @@ export default function Resources({
   const resource = parsed.success ? parsed.resource : null;
   const scopeText = !resource ? "" : scope === "source"
     ? resource.source.type === "code" ? resource.source.code.source : ""
+    : scope === "data" ? resource.source.type === "data" ? JSON.stringify(resource.source.data, null, 2) : ""
     : JSON.stringify(resource[scope as "parameters" | "metadata" | "dependencies"], null, 2);
   function applyScope() {
     if (scopedDraft === null) return;
@@ -227,6 +256,7 @@ export default function Resources({
       if (base && (next.id !== identity || next.revisionId !== base))
         throw new Error("Resource and revision identities cannot change.");
       if (scope === "source") next.source.code.source = scopedDraft;
+      else if (scope === "data") next.source.data = JSON.parse(scopedDraft);
       else if (scope !== "json") next[scope] = JSON.parse(scopedDraft);
       if (apply(next)) setScopedDraft(null);
     } catch (error) {
@@ -242,7 +272,8 @@ export default function Resources({
   }, [draft, savedText, scopedDraft, componentPending]);
   useEffect(() => {
     const selected = loaderData.revisions.find((revision) => revision.id === loaderData.selectedResource);
-    if (selected) void openRevision(selected);
+    if (selected) void openRevision({ id: selected.id, revisionId: loaderData.selectedRevision && /^[a-f0-9-]{36}$/i.test(loaderData.selectedRevision)
+      ? loaderData.selectedRevision : selected.revisionId });
   }, [loaderData.selectedResource]);
   useEffect(() => {
     if (actionData?.saved) open(actionData.saved);
@@ -325,6 +356,7 @@ export default function Resources({
             clearEditing();
             setBase("");
             setIdentity("");
+            syncUrl(null);
             setDraft(JSON.stringify(copied, null, 2));
           }}>Duplicate resource</button>}
           {identity && <button type="button" className={btn} disabled={busy || scopedDraft !== null || componentPending} onClick={() => {
@@ -379,9 +411,27 @@ export default function Resources({
               <SearchCombobox label="Category" value={kind} empty="All categories"
                 options={RESOURCE_KINDS.map((item) => [item, item])}
                 onSelect={(value) => setKind(value as Resource["kind"])} />
-              <button type="button" className={btn} disabled={scopedDraft !== null || componentPending} onClick={fresh}>
+              <button type="button" className={btn} disabled={scopedDraft !== null || componentPending} onClick={() => fresh()}>
                 + New resource
               </button>
+              <button type="button" className={btn} disabled={scopedDraft !== null || componentPending} onClick={() => {
+                void import("../../character/definition").then(({ createCharacterDocument }) => {
+                  const next = createResource("Untitled character", "character", { type: "data", data: createCharacterDocument() as never });
+                  next.tags = ["character", "anime"];
+                  next.parameters = [
+                    { name: "hairColor", label: "Hair colour", description: "Overrides hair.color.", type: "color", defaultValue: "#3b2a4a", required: false, constraints: {} },
+                    { name: "outfitColor", label: "Outfit colour", description: "Overrides outfit.top.color.", type: "color", defaultValue: "#f3f1ec", required: false, constraints: {} },
+                    { name: "eyeColor", label: "Eye colour", description: "Overrides face.iris.", type: "color", defaultValue: "#3f7fd6", required: false, constraints: {} },
+                  ] as never;
+                  fresh(next);
+                });
+              }}>+ New character</button>
+              <button type="button" className={btn} disabled={scopedDraft !== null || componentPending} onClick={() => {
+                const next = createResource("Untitled animation", "animation", { type: "data", data: { format: "wisnip-animation", version: 1,
+                  clip: { name: "untitled", duration: 2, loop: false, interpolation: "smooth", tracks: { spine: [[0, 0, 0, 0], [1, 6, 0, 0], [2, 0, 0, 0]] } } } as never });
+                next.tags = ["character", "animation"];
+                fresh(next);
+              }}>+ New animation</button>
               <button
                 type="button"
                 className={btn}
@@ -391,6 +441,7 @@ export default function Resources({
                   setBase("");
                   setIdentity("");
                   setDraft("");
+                  syncUrl(null);
                   setMode("Split");
                 }}
               >
@@ -450,6 +501,7 @@ export default function Resources({
                     value={scope} onChange={(event) => setScope(event.target.value)}>
                     <option value="json">Resource JSON</option>
                     {resource?.source.type === "code" && <option value="source">Executable source</option>}
+                    {resource?.source.type === "data" && <option value="data">Data document</option>}
                     {resource && <>
                       <option value="parameters">Parameters</option>
                       <option value="dependencies">Dependencies</option>
@@ -489,7 +541,12 @@ export default function Resources({
                 (mode === "Code" ? "hidden" : "")
               }
             >
-              {reading && !resource ? <AdminPlaceholder variant="preview" label="Loading resource preview" /> : valid && parsed.success ? (
+              {reading && !resource ? <AdminPlaceholder variant="preview" label="Loading resource preview" /> : valid && parsed.success && isCharacterDocument(parsed.resource) ? (
+                <Suspense fallback={<AdminPlaceholder variant="preview" label="Loading character workspace" />}>
+                  <CharacterWorkspace resource={parsed.resource} revisions={savedResource} apply={apply}
+                    locked={scopedDraft !== null || componentPending || busy} />
+                </Suspense>
+              ) : valid && parsed.success ? (
                 <Suspense fallback={<AdminPlaceholder variant="preview" label="Loading resource preview" />}><ResourcePreview
                   resource={parsed.resource}
                   revisions={savedResource}

@@ -40,6 +40,8 @@ export type VisualRuntimeMessage =
  | { type: "wisnip:register"; modules: VisualModuleRegistration[] }
  | { type: "wisnip:render"; payload: VisualFrameRequest }
  | { type: "wisnip:studio-selection"; id?: string }
+ /** Host-side workspace state for resource previews (the reverse of wisnip:resource-authoring). */
+ | { type: "wisnip:resource-input"; value: unknown }
  | { type: "wisnip:presentation-theme"; theme: PresentationTheme }
  | { type: "wisnip:activity"; active: boolean }
  | { type: "wisnip:interaction"; view: InteractionView | null }

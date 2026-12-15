@@ -78,6 +78,7 @@ export class CharacterInstance {
   private autoBlink = true;
   private disposed = false;
   private lastSample: PerformanceSample | null = null;
+  private sampleCache: { performance: Performance; time: number; sample: PerformanceSample } | null = null;
   private lastUpdateMs = 0;
   private renderSettings: CharacterDocument["rendering"];
 
@@ -326,6 +327,35 @@ export class CharacterInstance {
     return out.fromArray(this.geometry.rig.head.center).sub(this.bindPositions.get("head")!).applyMatrix4(head.matrixWorld);
   }
 
+  private sampleAt(time: number): PerformanceSample {
+    const cache = this.sampleCache;
+    if (cache && cache.performance === this.performance && cache.time === time) return cache.sample;
+    const sample = samplePerformance(this.performance!, time, this.sampleOptions());
+    this.sampleCache = { performance: this.performance!, time, sample };
+    return sample;
+  }
+
+  /**
+   * World-space framing anchors at `time` from the performance placement and the rest pose,
+   * without posing the skeleton. Cameras frame from these before `update`, so gaze at the camera
+   * sees this frame's camera (deterministic when seeking) and shots don't jitter with head bob.
+   */
+  framing(time: number) {
+    let position: Euler = [this.body.position.x, this.body.position.y, this.body.position.z];
+    let yaw = this.body.rotation.y / DEG;
+    if (this.performance) { const sample = this.sampleAt(time); position = sample.position; yaw = sample.yaw; }
+    this.root.updateWorldMatrix(true, false);
+    const local = new THREE.Matrix4().compose(new THREE.Vector3(...position), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw * DEG), new THREE.Vector3(1, 1, 1));
+    const world = this.root.matrixWorld.clone().multiply(local);
+    const facing = new THREE.Vector3(0, 0, 1).transformDirection(world);
+    return {
+      base: new THREE.Vector3().applyMatrix4(world),
+      head: new THREE.Vector3(...this.geometry.rig.head.center).applyMatrix4(world),
+      yaw: Math.atan2(facing.x, facing.z),
+      height: this.document.body.height * this.root.scale.y,
+    };
+  }
+
   get headRadius() { return this.geometry.rig.head.radius * this.root.scale.x; }
 
   /** The most recent performance sample (dialogue text, viseme source, placement). */
@@ -382,7 +412,7 @@ export class CharacterInstance {
     let reach: Reach | undefined;
     let gaze: PerformanceSample["gaze"] = null;
     if (this.performance) {
-      const sample = samplePerformance(this.performance, time, this.sampleOptions());
+      const sample = this.sampleAt(time);
       this.lastSample = sample;
       pose = sample.pose; face = sample.face; position = sample.position; yaw = sample.yaw; reach = sample.reach; gaze = sample.gaze;
     }

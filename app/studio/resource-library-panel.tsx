@@ -68,7 +68,7 @@ export function ResourceLibrary({
           </select>}
           {revision && <>
             <button className={control} onClick={() => onInsert(revision, "reference")}>Add reference</button>
-            {revision.sourceType === "code" && revision.target !== "audio" &&
+            {(revision.sourceType === "code" || (revision.kind === "character" && revision.sourceType === "data")) && revision.target !== "audio" &&
               <button className={control} onClick={() => onInsert(revision, "visual")}>Add visual</button>}
             {revision.mimeType?.startsWith("audio/") && revision.target !== "visual" &&
               <button className={control} onClick={() => onInsert(revision, "audio")}>Add audio</button>}
