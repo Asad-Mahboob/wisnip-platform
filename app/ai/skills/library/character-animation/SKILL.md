@@ -1,31 +1,139 @@
 ---
 name: character-animation
-description: "Constructing, rigging and animating characters in Wisnip: procedural characters from primitives and curves with hierarchical joints, prepared GLB models via @wisnip/models (bones, poses, animation clips driven deterministically by time), expressive animation principles, lip and gesture timing with narration, and keeping characters consistent across scenes and episodes as reusable resources. Use when a production needs a character, mascot, creature, guide or anthropomorphic element."
-compatibility: three 0.187 in the Wisnip sandbox; @wisnip/models for prepared GLB resources
+description: "Programmable anime characters in Wisnip: character resources (format wisnip-character) rendered by @wisnip/characters with semantic joints, IK, clips, layered performances, expressions, gaze, dialogue with authored or estimated visemes, cel shading and deterministic secondary motion; reusable animation resources; directing a character through visual properties or scene code; prepared GLB models via @wisnip/models; continuity across productions. Use when a production needs a character, mascot, guide, presenter or anthropomorphic element."
+compatibility: three 0.187 in the Wisnip sandbox; @wisnip/characters (loaded on demand); @wisnip/models for prepared GLB resources
 metadata:
-  version: "1.0.0"
+  version: "2.0.0"
   stages: "creative,resources,program,correct"
-  triggers: "character,mascot,creature,rig,bone,skeleton,pose,walk,gesture,face,expression,anime,guide,narrator character,model,glb"
+  triggers: "character,mascot,creature,rig,bone,skeleton,pose,walk,gesture,face,expression,anime,guide,narrator character,presenter,lip sync,viseme,model,glb"
   depends: "threejs-runtime,cinematic-storytelling"
 ---
 
-# Characters: construction, rigging and animation
+# Programmable anime characters
 
-## Two routes
-1. **Prepared model resource (GLB).** Attach a `model` resource to the production; in code `import { instantiateModel, hasModel } from "@wisnip/models"` and call `instantiateModel(alias)` once at construction. It returns `{ root, nodes, bones, animations, mixer, getBone(name), setBoneRotation(name, x, y, z), resetPose() }`. Add `root` to your scene. Drive clips deterministically: at construction `mixer.clipAction(animations[0]).play()`, then per frame `mixer.setTime(time)` (never `mixer.update(delta)` accumulated across frames), or set bone rotations from `time`. Check `hasModel(alias)` and render a graceful placeholder if the model is not prepared.
-2. **Procedural character (code resource).** Build a hierarchy of `Group` joints (hips → spine → chest → neck → head; shoulders → upper arm → forearm → hand; thighs → shins → feet). Parts are capsules, spheres, lathe and tube geometry; faces are `CanvasTexture` decals or simple meshes for eyes/brows/mouth. Animate joint rotations as pure functions of `time`.
+Wisnip has a character runtime, `@wisnip/characters`. Prefer it to hand-built primitive figures. It is downloaded only by productions that use it, so a character costs nothing elsewhere.
 
-## Make it reusable
-Package a character as a `character` code resource exporting `create(THREE, options)` → `{ object, pose(name, weight), update(time, controls), dispose() }` and a default export. Scenes import it by alias so every scene and episode shares the same proportions, palette and silhouette. Record its continuity notes (colours, proportions, personality, signature gestures) in the resource description.
+## 1. Find or create the character resource
+- `search_resources` with kind `character`, then `get_resource` (character and animation documents are returned whole). Reuse an existing character before creating one; keep its continuity notes (`document.notes`).
+- To create one, use `create_character_resource` with `kind: "character"` and a document whose `format` is `"wisnip-character"`. To revise one, pass `resourceId` and `baseRevisionId`. The document is validated, and errors come back with paths. Omitted sections take defaults. Fields:
+  - `body` { height 1.1–2.3 m, headScale 0.7–1.5, shoulders, hips, waist (0.7–1.4), chest 0.6–1.5, limbs 0.7–1.4, legLength 0.8–1.25, armLength 0.85–1.2 }
+  - `skin` { color, shadow }
+  - `face` { shape soft|sharp|round, eyeSize 0.6–1.6, eyeSpacing 0.7–1.3, eyeHeight −1–1, eyeTilt −1–1, iris, irisDark, pupil 0.2–1, highlight 0–1, lash, brow, browThickness 0.4–2, mouthSize 0.5–1.6, blush }
+  - `hair` { style long|bob|ponytail|short, bangs straight|split|side, color, shadow, highlight, length 0.5–1.6, volume 0.7–1.4 }
+  - `outfit` { top {style jacket|blouse|hoodie, color, shadow, accent}, bottom {style skirt|shorts|trousers, color, shadow}, legs, shoes, accessories [{type ribbon|scarf|hairclip, color}] }
+  - `rendering` { preset soft|crisp|flat|dramatic, bands 2–4, softness, shadowStrength, rim, rimColor, outline 0–0.02, outlineColor, hairShine, lightDirection }
+  - `secondary` { enabled, hairStiffness, clothStiffness, damping, gravity, wind }
+  - `expressions` { name: face channels }, `clips` { name: clip }, `attachments` { name: { joint, offset, rotation } }
+  - `rig` must be `{ "source": "procedural" }`. GLB rigs are refused until their backend exists.
+  - `bindings` { parameterName: "hair.color" }, plus matching resource `parameters` (color/number), so each production reference can restyle the character.
+  - Colours are `#rrggbb`. Designs must be original.
+- Animation resources use `kind: "animation"` and `{ format: "wisnip-animation", version: 1, clip }`. When a character resource depends on an animation resource, its clip is available to that character by the clip's `name`.
 
-## Animation principles
-Squash and stretch on contact, anticipation before major moves, follow-through on hair/cloth/tails (lagged secondary rotation), overlapping action between joints, arcs rather than straight lines, ease in/out, holds with subtle breathing (≈ 0.25 Hz chest scale ±1.5 %) and blinks (every 3–5 s, 4–6 frames). Staging: a readable silhouette against the background.
+## 2. Clip, pose and face vocabulary (exact names)
+- **Joints:**
+  - torso and head: hips, spine, chest, neck, head;
+  - arms: left/right Shoulder, UpperArm, LowerArm, Hand (`leftUpperArm`…);
+  - legs: left/right UpperLeg, LowerLeg, Foot.
+  - Angles are Euler XYZ in degrees, relative to the bind pose, and clamped to joint limits. The character faces +Z and its left is +X.
+  - Spine/chest +X bends forward. Upper arm or thigh −X swings forward. Knee +X. Elbow −X. Left arm +Z raises it sideways; the right arm uses −Z.
+- **Procedural clips:**
+  - locomotion: idle, walk (≈1.1 m/s root motion), run;
+  - turns: turn-left, turn-right, turn-around;
+  - gestures: wave, nod, shake-head, point, shrug, hand-on-chest (IK), think (IK), bow.
+- **Clip data:**
+  - `{ name, duration, loop, interpolation smooth|linear|step, tracks: { joint: [[t, x, y, z], …] }, root?: [[t, x, y, z]…], rootYaw?: [[t, deg]…], face?: { channel: [[t, v]…] } }`;
+  - keys are sorted by time.
+- **Masks:** full, upper, lower, head, arms, legs.
+- **Face channels:**
+  - eyes: blinkLeft, blinkRight, eyeWide, eyeSquint, eyeHappy;
+  - brows: browUp, browDown, browInnerUp, browAngry;
+  - mouth: smile, frown, mouthOpen, mouthWide, mouthRound, mouthPout;
+  - other: blush, gazeX, gazeY.
+  - Values run 0–1 (gaze −1–1).
+- **Expressions:** neutral, happy, joy, sad, surprised, angry, thinking, shy, determined, plus the character's own.
+- **Visemes:** aa, ih, ou, ee, oh, nn.
 
-## Style
-Cel shading: `MeshToonMaterial` with a 3–4 step gradient map, inverted-hull outlines (back faces, `MeshBasicMaterial`, scale 1.02–1.04), rim light for separation. Anime-inspired expression: large readable eyes, simplified mouth shapes, impact and speed-line effects in 2D overlays. Original designs only.
+## 3. Directing a character without code (preferred for most scenes)
+Attach the resource (`attach_resource`), then add a visual with `resourceRefId` set to that alias. Studio's "Add visual" does the same. The resource's default export is a stage component, and the visual's `properties` direct it:
+```json
+{
+  "performance": {
+    "origin": { "position": [0, 0, 0], "yaw": 0 },
+    "base": "idle",
+    "layers": [{ "clip": "walk", "start": 0, "end": 3, "fadeIn": 0.2, "fadeOut": 0.4 },
+               { "clip": "wave", "start": 3.4, "mask": "upper", "fadeIn": 0.3 }],
+    "expressions": [{ "time": 0, "expression": "neutral" }, { "time": 3.4, "expression": "happy", "blend": 0.4 }],
+    "gaze": [{ "time": 0, "target": "forward" }, { "time": 3.4, "target": "camera", "blend": 0.3 }],
+    "dialogue": [{ "start": 3.6, "duration": 2.2, "text": "Hello there!" }],
+    "blink": { "seed": 3 }
+  },
+  "camera": [{ "time": 0, "shot": "wide", "angle": 15, "push": 0.15 }, { "time": 3.2, "shot": "medium", "angle": -10, "ease": 0.8 }],
+  "lighting": "studio",
+  "cast": [{ "position": [1, 0, 0], "yaw": -20, "parameters": { "hairColor": "#c9a36a" }, "performance": { "base": "idle" } }]
+}
+```
+- **Layer fields:** clip, start, end?, speed, offset, weight, fadeIn, fadeOut, mask, additive, rootMotion (default true).
+  - Root motion accumulates from the `origin` and persists after the layer ends.
+- **Gaze targets:** "camera", "forward" or a world point [x, y, z]. Also available: `path` [{ time, position, yaw }].
+- **Shots:**
+  - sizes: wide, full, medium, close, extreme-close;
+  - key fields: subject (cast index), angle (degrees around the subject), elevation, fov, offset [x, y] (frame fractions), ease (seconds; 0 = cut), push (slow push-in fraction).
+- **Lighting presets:** studio, soft, sunset, night, dramatic. Optional `background` [top, bottom] colours; `ground: false` hides the floor.
+- **Lip sync:**
+  - With no `visemes`, mouth shapes are *estimated* by distributing the text over the line's duration. This is not phoneme-aligned. Say so if asked, and never call it phoneme lip sync.
+  - For accurate sync, author `visemes: [{ time, viseme, weight? }]` (times relative to the line).
+  - Kokoro narration has no phoneme timestamps. Align each line's `start`/`duration` with the measured narration timing.
+- Everything is a pure function of scene time. Seeking and export reproduce each frame exactly, secondary motion included.
 
-## Sync with narration
-Gesture on stressed words; mouth openness can follow an envelope derived from the narration's timing (no audio analysis is available at render time — derive from word timings or cue boundaries).
+## 4. Scene-code API (`import … from "@wisnip/characters"`)
+For custom staging, multiple characters with interaction, props or IK.
 
-## Consistency checks
-Render the character at the first frame of each scene it appears in and compare silhouettes, colours and scale side by side (contact sheet).
+The resource import `import * as mirei from "<alias>"` gives `{ default: Stage, Stage, document, clips, create(options) }`. Resource parameters are applied when you pass them in `create({ parameters })`.
+
+**Construction:** `createCharacter(document, { parameters?, quality?: "low"|"medium"|"high", clips?, seed? })` returns an instance. Add `instance.root` to your scene.
+
+Instance methods (chainable unless noted):
+
+| Group | Methods |
+| --- | --- |
+| Placement and timeline | `setTransform({ position?, rotation?: [x,y,z] degrees, scale? })` · `setPerformance(performance \| null)` (same schema as section 3) |
+| Imperative animation, per frame (pending until the next `update`) | `sampleAnimation(clip, time, { weight?, mask?, additive?, rootMotion? })` (in place unless `rootMotion: true`) · `blendAnimations({clip, time}, {clip, time}, mix, mask?)` · `setPose(joints \| null, { weight?, additive?, mask? })` |
+| Face | `setExpression(name \| channels \| null, weight?)` · `setFaceChannels(channels \| null)` · `setAutoBlink(enabled)` · `sampleDialogue(lines, time)` |
+| Gaze | `setGaze(point \| "camera" \| null)` · `setCamera(camera)` (required for "camera" gaze) |
+| IK and attachments | `reach("leftHand" \| "rightHand" \| "leftFoot" \| "rightFoot", point \| null, weight?)` (two-bone IK with joint limits) · `attach(object3D, pointName)` (returns a function that detaches the object) (points from `document.attachments`, e.g. rightHand, leftHand, head, back) |
+| Rendering | `applyRenderPreset(name \| partial rendering)` · `setLighting({ direction?, key?, ambient?, rimColor?, rim? })` · `setDebug({ wireframe?, outlines? })` |
+| Queries | `getBone(joint)` · `getJointWorldPosition(joint)` · `getHeadCenter()` · `framing(time)` → { base, head, yaw, height } (use it to frame cameras *before* `update`) · `headRadius` · `state` (last performance sample: dialogue text and viseme source) · `capabilities()` · `diagnostics()` |
+| Lifecycle | `update(time)` once per frame, after posing the camera · `dispose()` (shared geometry is freed with its last instance) |
+
+Other exports:
+- `CharacterStage` (props: width, height, time, properties, quality, document, clips), `bindStage(document, clips)`, `frameShot`;
+- `samplePerformance`, `performanceDuration`, `sampleClip`, `clipInfo`, `PROCEDURAL_CLIPS`;
+- `EXPRESSIONS`, `FACE_CHANNELS`, `VISEMES`, `estimateVisemes`, `sampleDialogue`;
+- `JOINTS`, `JOINT_LIMITS`, `blendPoses`, `clampPose`, `RENDER_PRESETS`, `createCharacterDocument`, `characterCapabilities`, `geometryCacheDiagnostics`.
+
+Rules:
+- Build the renderer and instances in a layout effect keyed on size and `quality?.level`, and dispose them in its cleanup.
+- Each frame: pose cameras, call `update(time)`, then render.
+- Do not use THREE.Clock, Date.now, requestAnimationFrame or accumulated deltas.
+
+## 5. Quality, cost and limits (state these honestly)
+- **Cost:**
+  - About 18k triangles at high LOD, 11k medium, 6.6k low. Outline: about 10 draw calls per character, 59 bones, 15 spring chains.
+  - Instances of the same document and LOD share geometry.
+  - `quality.level` from the runtime selects the LOD automatically.
+- **Faces** are shader-drawn and cannot be replaced by textures. Hands are simple mitten-like shapes, so avoid extreme close-ups of hands.
+- **Raised arms:** very high arm raises (> ~110°) stretch the shoulder skinning. Keep waves around 90–105°.
+- **No GLB rigs yet:** model-rigged characters (GLB with a bone map) are not supported. For a prepared GLB, use `@wisnip/models`: `instantiateModel(alias)` returns `{ root, bones, animations, mixer, getBone, setBoneRotation, resetPose }`. Drive it with `mixer.setTime(time)`.
+- **Check your work:** render frames with `render_production_frames` and inspect the face, hands, hair and silhouette at each shot size before calling a character scene finished.
+
+## 6. Animation principles
+- Anticipation before big moves. A small dip before a hop is exactly what the `bright-greeting` resource does.
+- Overlapping action: layer an upper-body gesture over a walk with a mask.
+- Holds: idle breathing and blinks run automatically.
+- Gesture on stressed words, and turn the gaze to the camera when addressing the viewer.
+- Readable silhouettes: three-quarter angles for dialogue, profile for walking, and cut on action.
+
+## 7. Continuity across productions
+- Reference the same resource revision in every production. Restyle only through parameters (bound properties); never fork the document for a costume change.
+- Record personality, palette and signature gestures in `document.notes`.
+- Compare first frames across scenes in a contact sheet.

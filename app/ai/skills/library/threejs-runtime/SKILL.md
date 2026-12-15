@@ -16,7 +16,7 @@ metadata:
 - Props (destructure every one you use — an undeclared name crashes the scene):
   `frame, time, globalFrame, globalTime, fps, width, height, durationInFrames, playing, properties, parameters, quality, children`.
   `quality = { level: "low"|"medium"|"high"|"ultra", renderScale, particleScale, shadowMapSize, effects }`.
-- Allowed imports only: `react`, `react/jsx-runtime`, `three`, `@wisnip/assets` (`getAssetUrl`), `@wisnip/authoring` (`OrbitControls`, `TransformControls`), `@wisnip/models` (`instantiateModel`, `hasModel`, `getModelDiagnostics`) and the production's resource aliases.
+- Allowed imports only: `react`, `react/jsx-runtime`, `three`, `@wisnip/assets` (`getAssetUrl`), `@wisnip/authoring` (`OrbitControls`, `TransformControls`), `@wisnip/models` (`instantiateModel`, `hasModel`, `getModelDiagnostics`), `@wisnip/characters` (programmable anime characters, loaded on demand; see the character-animation skill) and the production's resource aliases.
 - **Not available:** `three/addons/*` (no `EffectComposer`, `GLTFLoader`, `FontLoader`/`TextGeometry`, `RoomEnvironment`), `fetch`, workers, `eval`/`new Function`, `Date.now`, `performance.now`, external URLs (CSP allows only `data:`/`blob:` images and fonts). Use DOM/SVG overlays for text, `@wisnip/models` for prepared GLB resources, and `getAssetUrl(alias)` for prepared image assets.
 - **Deterministic:** every visual state is a pure function of `frame`/`time`. No `requestAnimationFrame` loops, `setInterval`, `THREE.Clock`, CSS animations or unseeded `Math.random` in timeline scenes. Use a seeded PRNG (see reference).
 

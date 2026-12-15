@@ -5,7 +5,7 @@ import type { CodeModule } from "../../production/types";
 import * as THREE_EXPORTS from "three";
 import { transpileVisual } from "../../runtime/visual/typescript-transpiler";
 
-export const SANDBOX_MODULES = ["react", "react/jsx-runtime", "react/jsx-dev-runtime", "three", "@wisnip/assets", "@wisnip/authoring", "@wisnip/models", "@wisnip/interaction"];
+export const SANDBOX_MODULES = ["react", "react/jsx-runtime", "react/jsx-dev-runtime", "three", "@wisnip/assets", "@wisnip/authoring", "@wisnip/models", "@wisnip/interaction", "@wisnip/characters"];
 
 /**
  * Minimal contract always given to models that write scene code. The full, versioned guidance
@@ -15,6 +15,7 @@ export const SCENE_CODE_CONTRACT = `Scene code contract (Wisnip Visual Runtime):
 - One ES module whose default export is a React component. Props: { frame, time, globalFrame, globalTime, fps, width, height,
   durationInFrames, playing, properties, parameters, quality, children }. Destructure every prop you use; undeclared names crash the scene.
 - Allowed imports only: ${SANDBOX_MODULES.join(", ")}, and resource aliases declared by the production. No three/addons, network, workers or eval.
+- @wisnip/characters: programmable anime characters (createCharacter, CharacterStage, samplePerformance…); see the character-animation skill. Loaded on demand only by productions that import it.
 - @wisnip/interaction (Interactive Timelines only): const ix = useInteraction(); ix.state, ix.checkpoint, ix.region, ix.canSet(key), ix.set({...}), ix.submit(), ix.playSound(id). Writes are validated by the host.
 - Timeline scenes are pure functions of frame/time (deterministic export): no Date.now, performance.now, THREE.Clock, requestAnimationFrame loops or unseeded randomness.
 - three.js objects are built imperatively in effects (renderer created once per size, rendered in an effect keyed on the frame, disposed on cleanup); never as React elements.

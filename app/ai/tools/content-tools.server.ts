@@ -3,7 +3,7 @@ import { z } from "zod";
 import { drafts, kinds, type Draft, type Kind } from "../../catalogue/model";
 import { changeCatalogueState, publishCatalogueEntry, saveCatalogueEntry } from "../../catalogue/service.server";
 import { readCatalogue } from "../../catalogue/store.server";
-import { createResource, RESOURCE_KINDS, validateResource } from "../../resources";
+import { createResource, createResourceRevision, RESOURCE_KINDS, validateResource } from "../../resources";
 import { listLibraryRevisions } from "../../resources/admin-library.server";
 import { loadResourceDocument, saveResource } from "../../resources/service.server";
 import { mutateProduction } from "./production-tools.server";
@@ -36,8 +36,11 @@ export const resourceTools = [
       const parsed = validateResource(await loadResourceDocument(ctx.db, input.resourceId, input.revisionId));
       if (!parsed.success) return { ok: false, summary: "The resource revision is invalid." };
       const r = parsed.resource;
+      // Character and animation documents are returned whole so they can be reviewed and revised.
+      const format = r.source.type === "data" ? String((r.source.data as { format?: unknown }).format ?? "") : "";
       return { ok: true, summary: `${r.kind} "${r.name}"`, data: { ...r, source: r.source.type === "code" ? r.source
-        : r.source.type === "asset" ? { type: "asset", mimeType: r.source.mimeType, byteSize: r.source.byteSize } : { type: "data" } } };
+        : r.source.type === "asset" ? { type: "asset", mimeType: r.source.mimeType, byteSize: r.source.byteSize }
+        : /^wisnip-(character|animation)$/.test(format) ? r.source : { type: "data" } } };
     },
   }),
   defineTool({
@@ -62,6 +65,35 @@ export const resourceTools = [
       const saved = await saveResource(ctx.db, parsed.resource, true);
       ctx.emit({ type: "artifact", kind: "resource", name: input.name, summary: input.kind });
       return { ok: true, summary: `Created resource "${input.name}".`, data: saved };
+    },
+  }),
+  defineTool({
+    name: "create_character_resource", risk: "draft", capability: "ai.use",
+    description: "Create (or revise, with baseRevisionId) a programmable anime character (format wisnip-character) or a reusable animation clip (format wisnip-animation) as a data resource. Load the character-animation skill first for the document format. The document is validated; productions use a character with attach_resource and either a visual whose properties direct its stage (performance, camera, lighting) or scene code importing @wisnip/characters.",
+    input: z.strictObject({
+      kind: z.enum(["character", "animation"]), name: z.string().trim().min(1).max(120), description: z.string().max(4000).default(""),
+      document: z.record(z.string(), z.any()), tags: z.array(z.string().max(40)).max(20).default([]),
+      parameters: z.array(z.strictObject({ name: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/), label: z.string().max(80),
+        type: z.enum(["color", "number"]), defaultValue: z.union([z.string(), z.number()]) })).max(32).default([]),
+      resourceId: uuid.optional(), baseRevisionId: uuid.optional(),
+    }),
+    async run(input, ctx) {
+      const { semanticResourceIssues } = await import("../../character/document");
+      const base = input.resourceId && input.baseRevisionId ? validateResource(await loadResourceDocument(ctx.db, input.resourceId, input.baseRevisionId)) : null;
+      if (base && (!base.success || base.resource.kind !== input.kind)) return { ok: false, summary: "The base revision is not a resource of this kind." };
+      let resource = createResource(input.name, input.kind, { type: "data", data: input.document as never });
+      if (base?.success) resource = { ...createResourceRevision(base.resource), name: input.name, source: { type: "data", data: input.document as never } };
+      resource.description = input.description;
+      resource.tags = input.tags;
+      resource.parameters = input.parameters.map((parameter) => ({ ...parameter, description: "", required: false, constraints: {} })) as never;
+      resource.metadata = { ...(base?.success ? base.resource.metadata : {}), createdBy: "ai", job: ctx.jobId };
+      const parsed = validateResource(resource);
+      if (!parsed.success) return { ok: false, summary: "Invalid resource: " + JSON.stringify(parsed.issues).slice(0, 800) };
+      const issues = semanticResourceIssues(parsed.resource);
+      if (issues.length) return { ok: false, summary: "Invalid " + input.kind + " document:\n" + issues.slice(0, 12).map((issue) => `${issue.path}: ${issue.message}`).join("\n") };
+      const saved = await saveResource(ctx.db, parsed.resource, !base);
+      ctx.emit({ type: "artifact", kind: "resource", name: input.name, summary: input.kind });
+      return { ok: true, summary: `${base ? "Revised" : "Created"} ${input.kind} "${input.name}".`, data: saved };
     },
   }),
   defineTool({

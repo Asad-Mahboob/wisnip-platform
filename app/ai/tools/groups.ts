@@ -40,7 +40,7 @@ const GROUP_OF: Record<string, ToolGroup> = {
   // review
   review_production: "review", export_production_images: "review", start_production_pipeline: "review",
   // content
-  search_resources: "content", get_resource: "content", create_code_resource: "content", attach_resource: "content", archive_resource: "content",
+  search_resources: "content", get_resource: "content", create_code_resource: "content", create_character_resource: "content", attach_resource: "content", archive_resource: "content",
   list_catalogue: "content", get_catalogue_entry: "content", save_catalogue_draft: "content", archive_catalogue_entry: "content",
   // release / admin
   publish_production_revision: "release", archive_production: "release", publish_catalogue_entry: "release",
