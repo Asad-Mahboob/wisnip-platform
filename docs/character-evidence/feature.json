@@ -1,0 +1,461 @@
+{
+  "/flow": [
+    {
+      "path": "/flow",
+      "transferSize": 4479,
+      "encodedBodySize": 4179
+    },
+    {
+      "path": "/assets/wisnip-logo-CYsbwz5Z.webp",
+      "transferSize": 15300,
+      "encodedBodySize": 15000
+    },
+    {
+      "path": "/assets/root-ccyZhCm1.css",
+      "transferSize": 9169,
+      "encodedBodySize": 8869
+    },
+    {
+      "path": "/assets/platform-BIO2FW3q.css",
+      "transferSize": 21234,
+      "encodedBodySize": 20934
+    },
+    {
+      "path": "/assets/layout-DEQVBoTk.css",
+      "transferSize": 1407,
+      "encodedBodySize": 1107
+    },
+    {
+      "path": "/assets/entry.client-Bw__6-bq.js",
+      "transferSize": 59027,
+      "encodedBodySize": 58727
+    },
+    {
+      "path": "/assets/jsx-runtime-D424m51z.js",
+      "transferSize": 46801,
+      "encodedBodySize": 46501
+    },
+    {
+      "path": "/assets/index-DOMV0o_X.js",
+      "transferSize": 1856,
+      "encodedBodySize": 1556
+    },
+    {
+      "path": "/assets/root-Dwy1dOgC.js",
+      "transferSize": 1119,
+      "encodedBodySize": 819
+    },
+    {
+      "path": "/assets/layout-BWrg214d.js",
+      "transferSize": 742,
+      "encodedBodySize": 442
+    },
+    {
+      "path": "/assets/preload-helper-ckwbz45p.js",
+      "transferSize": 909,
+      "encodedBodySize": 609
+    },
+    {
+      "path": "/assets/layout-B9mRzTcJ.js",
+      "transferSize": 17090,
+      "encodedBodySize": 16790
+    },
+    {
+      "path": "/assets/information-DBCp6lNT.js",
+      "transferSize": 1794,
+      "encodedBodySize": 1494
+    },
+    {
+      "path": "/assets/createLucideIcon-DTgXyAW5.js",
+      "transferSize": 1912,
+      "encodedBodySize": 1612
+    },
+    {
+      "path": "/assets/search-COkXsPT6.js",
+      "transferSize": 514,
+      "encodedBodySize": 214
+    },
+    {
+      "path": "/assets/clapperboard-BJa3FYTu.js",
+      "transferSize": 705,
+      "encodedBodySize": 405
+    },
+    {
+      "path": "/assets/settings-DhCiaQ6S.js",
+      "transferSize": 789,
+      "encodedBodySize": 489
+    },
+    {
+      "path": "/assets/x-DizIFOE5.js",
+      "transferSize": 499,
+      "encodedBodySize": 199
+    },
+    {
+      "path": "/assets/flow-GCHKfzsw.js",
+      "transferSize": 6650,
+      "encodedBodySize": 6350
+    },
+    {
+      "path": "/assets/flow-host-DrqwkSeE.js",
+      "transferSize": 2751,
+      "encodedBodySize": 2451
+    },
+    {
+      "path": "/assets/links-B1zFG6i7.js",
+      "transferSize": 890,
+      "encodedBodySize": 590
+    },
+    {
+      "path": "/assets/ui-BvuBThsZ.js",
+      "transferSize": 4143,
+      "encodedBodySize": 3843
+    },
+    {
+      "path": "/assets/error-page-CJWAlWVa.js",
+      "transferSize": 1103,
+      "encodedBodySize": 803
+    },
+    {
+      "path": "/assets/compass-DTtcCJcc.js",
+      "transferSize": 591,
+      "encodedBodySize": 291
+    },
+    {
+      "path": "/assets/sliders-horizontal-CDNftrvJ.js",
+      "transferSize": 1097,
+      "encodedBodySize": 797
+    },
+    {
+      "path": "/assets/sandbox-document-D9TZ_iDB.js",
+      "transferSize": 1067,
+      "encodedBodySize": 767
+    },
+    {
+      "path": "/assets/play-Cuqia9Kn.js",
+      "transferSize": 535,
+      "encodedBodySize": 235
+    },
+    {
+      "path": "/assets/chevron-right-CQBi8CQ0.js",
+      "transferSize": 475,
+      "encodedBodySize": 175
+    },
+    {
+      "path": "/assets/message-circle-BxicYAtD.js",
+      "transferSize": 823,
+      "encodedBodySize": 523
+    },
+    {
+      "path": "/assets/grid-2x2-DI8JJJMJ.js",
+      "transferSize": 590,
+      "encodedBodySize": 290
+    },
+    {
+      "path": "/assets/inter-latin-wght-normal-Dx4kXJAl.woff2",
+      "transferSize": 48556,
+      "encodedBodySize": 48256
+    },
+    {
+      "path": "/assets/player-DUXLScYe.js",
+      "transferSize": 12260,
+      "encodedBodySize": 11960
+    },
+    {
+      "path": "/assets/layout-DEQVBoTk.css",
+      "transferSize": 0,
+      "encodedBodySize": 1107
+    },
+    {
+      "path": "/assets/platform-BIO2FW3q.css",
+      "transferSize": 0,
+      "encodedBodySize": 20934
+    },
+    {
+      "path": "/assets/shader-warmup-Bg6dFLHn.js",
+      "transferSize": 22246,
+      "encodedBodySize": 21946
+    },
+    {
+      "path": "/assets/prepared-MXPZ8f7G.js",
+      "transferSize": 7824,
+      "encodedBodySize": 7524
+    },
+    {
+      "path": "/assets/schemas--tpt2FcL.js",
+      "transferSize": 29340,
+      "encodedBodySize": 29040
+    },
+    {
+      "path": "/assets/authoring-DO9dThgl.js",
+      "transferSize": 1651,
+      "encodedBodySize": 1351
+    },
+    {
+      "path": "/assets/validation-DEshq1qQ.js",
+      "transferSize": 1864,
+      "encodedBodySize": 1564
+    },
+    {
+      "path": "/assets/iso-BvPOJvmt.js",
+      "transferSize": 393,
+      "encodedBodySize": 93
+    },
+    {
+      "path": "/assets/asset-loader-ChZygJRA.js",
+      "transferSize": 2141,
+      "encodedBodySize": 1841
+    },
+    {
+      "path": "/assets/interaction-overlay-6IwuUbe1.js",
+      "transferSize": 1577,
+      "encodedBodySize": 1277
+    },
+    {
+      "path": "/assets/studio-mixer-CQvqTHd7.js",
+      "transferSize": 1762,
+      "encodedBodySize": 1462
+    },
+    {
+      "path": "/assets/volume-x-BHyFC5Y-.js",
+      "transferSize": 702,
+      "encodedBodySize": 402
+    },
+    {
+      "path": "/assets/volume-2-qcUN82sh.js",
+      "transferSize": 735,
+      "encodedBodySize": 435
+    },
+    {
+      "path": "/assets/subtitle-designer-Co13NAJu.js",
+      "transferSize": 1732,
+      "encodedBodySize": 1432
+    },
+    {
+      "path": "/assets/precompiled-Bv7ZbgP_.js",
+      "transferSize": 845,
+      "encodedBodySize": 545
+    },
+    {
+      "path": "/assets/yield-DmPRBlA1.js",
+      "transferSize": 450,
+      "encodedBodySize": 150
+    },
+    {
+      "path": "/assets/pause-B5l1c3y-.js",
+      "transferSize": 556,
+      "encodedBodySize": 256
+    },
+    {
+      "path": "/assets/visual-preview-CYKUjO0E.js",
+      "transferSize": 13059,
+      "encodedBodySize": 12759
+    },
+    {
+      "path": "/assets/compiler-GonFagRW.js",
+      "transferSize": 1180,
+      "encodedBodySize": 880
+    },
+    {
+      "path": "/assets/viewport-D_HJVo6d.js",
+      "transferSize": 1323,
+      "encodedBodySize": 1023
+    },
+    {
+      "path": "/favicon.svg",
+      "transferSize": 6768,
+      "encodedBodySize": 6468
+    },
+    {
+      "path": "/favicon.ico",
+      "transferSize": 3463,
+      "encodedBodySize": 3163
+    },
+    {
+      "path": "/assets/production-validation.worker-DHwSsVWj.js",
+      "transferSize": 34865,
+      "encodedBodySize": 34565
+    },
+    {
+      "path": "/_vercel/speed-insights/script.js",
+      "transferSize": 300,
+      "encodedBodySize": 0
+    },
+    {
+      "path": "/_vercel/insights/script.js",
+      "transferSize": 300,
+      "encodedBodySize": 0
+    },
+    {
+      "path": "/__manifest",
+      "transferSize": 1116,
+      "encodedBodySize": 816
+    }
+  ],
+  "/journeys": [
+    {
+      "path": "/journeys",
+      "transferSize": 4521,
+      "encodedBodySize": 4221
+    },
+    {
+      "path": "/assets/wisnip-logo-CYsbwz5Z.webp",
+      "transferSize": 15300,
+      "encodedBodySize": 15000
+    },
+    {
+      "path": "/assets/root-ccyZhCm1.css",
+      "transferSize": 9169,
+      "encodedBodySize": 8869
+    },
+    {
+      "path": "/assets/platform-BIO2FW3q.css",
+      "transferSize": 21234,
+      "encodedBodySize": 20934
+    },
+    {
+      "path": "/assets/layout-DEQVBoTk.css",
+      "transferSize": 1407,
+      "encodedBodySize": 1107
+    },
+    {
+      "path": "/assets/entry.client-Bw__6-bq.js",
+      "transferSize": 59027,
+      "encodedBodySize": 58727
+    },
+    {
+      "path": "/assets/jsx-runtime-D424m51z.js",
+      "transferSize": 46801,
+      "encodedBodySize": 46501
+    },
+    {
+      "path": "/assets/index-DOMV0o_X.js",
+      "transferSize": 1856,
+      "encodedBodySize": 1556
+    },
+    {
+      "path": "/assets/root-Dwy1dOgC.js",
+      "transferSize": 1119,
+      "encodedBodySize": 819
+    },
+    {
+      "path": "/assets/layout-BWrg214d.js",
+      "transferSize": 742,
+      "encodedBodySize": 442
+    },
+    {
+      "path": "/assets/layout-B9mRzTcJ.js",
+      "transferSize": 17090,
+      "encodedBodySize": 16790
+    },
+    {
+      "path": "/assets/preload-helper-ckwbz45p.js",
+      "transferSize": 909,
+      "encodedBodySize": 609
+    },
+    {
+      "path": "/assets/information-DBCp6lNT.js",
+      "transferSize": 1794,
+      "encodedBodySize": 1494
+    },
+    {
+      "path": "/assets/createLucideIcon-DTgXyAW5.js",
+      "transferSize": 1912,
+      "encodedBodySize": 1612
+    },
+    {
+      "path": "/assets/search-COkXsPT6.js",
+      "transferSize": 514,
+      "encodedBodySize": 214
+    },
+    {
+      "path": "/assets/clapperboard-BJa3FYTu.js",
+      "transferSize": 705,
+      "encodedBodySize": 405
+    },
+    {
+      "path": "/assets/settings-DhCiaQ6S.js",
+      "transferSize": 789,
+      "encodedBodySize": 489
+    },
+    {
+      "path": "/assets/x-DizIFOE5.js",
+      "transferSize": 499,
+      "encodedBodySize": 199
+    },
+    {
+      "path": "/assets/journeys-B1eSfHY6.js",
+      "transferSize": 1897,
+      "encodedBodySize": 1597
+    },
+    {
+      "path": "/assets/ui-BvuBThsZ.js",
+      "transferSize": 4143,
+      "encodedBodySize": 3843
+    },
+    {
+      "path": "/assets/links-B1zFG6i7.js",
+      "transferSize": 890,
+      "encodedBodySize": 590
+    },
+    {
+      "path": "/assets/error-page-CJWAlWVa.js",
+      "transferSize": 1103,
+      "encodedBodySize": 803
+    },
+    {
+      "path": "/assets/play-Cuqia9Kn.js",
+      "transferSize": 535,
+      "encodedBodySize": 235
+    },
+    {
+      "path": "/assets/chevron-right-CQBi8CQ0.js",
+      "transferSize": 475,
+      "encodedBodySize": 175
+    },
+    {
+      "path": "/assets/message-circle-BxicYAtD.js",
+      "transferSize": 823,
+      "encodedBodySize": 523
+    },
+    {
+      "path": "/assets/grid-2x2-DI8JJJMJ.js",
+      "transferSize": 590,
+      "encodedBodySize": 290
+    },
+    {
+      "path": "/assets/compass-DTtcCJcc.js",
+      "transferSize": 591,
+      "encodedBodySize": 291
+    },
+    {
+      "path": "/assets/inter-latin-wght-normal-Dx4kXJAl.woff2",
+      "transferSize": 48556,
+      "encodedBodySize": 48256
+    },
+    {
+      "path": "/favicon.svg",
+      "transferSize": 6768,
+      "encodedBodySize": 6468
+    },
+    {
+      "path": "/favicon.ico",
+      "transferSize": 3463,
+      "encodedBodySize": 3163
+    },
+    {
+      "path": "/_vercel/speed-insights/script.js",
+      "transferSize": 300,
+      "encodedBodySize": 0
+    },
+    {
+      "path": "/_vercel/insights/script.js",
+      "transferSize": 300,
+      "encodedBodySize": 0
+    },
+    {
+      "path": "/__manifest",
+      "transferSize": 1116,
+      "encodedBodySize": 816
+    }
+  ]
+}

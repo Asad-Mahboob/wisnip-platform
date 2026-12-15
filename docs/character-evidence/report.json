@@ -1,0 +1,299 @@
+{
+  "hello-sunset": {
+    "ms": 17371,
+    "errors": [],
+    "frames": [
+      {
+        "frame": 15,
+        "renderMs": 2722,
+        "stats": {
+          "meanLuminance": 188.01,
+          "luminanceStdDev": 19.97,
+          "distinctColors": 12,
+          "dominantShare": 0.5136,
+          "edgeDensity": 0.0054,
+          "transparentShare": 0,
+          "verdict": "ok"
+        },
+        "drawCalls": 13,
+        "shaderErrors": []
+      },
+      {
+        "frame": 60,
+        "renderMs": 295,
+        "stats": {
+          "meanLuminance": 187.42,
+          "luminanceStdDev": 20.77,
+          "distinctColors": 12,
+          "dominantShare": 0.5251,
+          "edgeDensity": 0.0069,
+          "transparentShare": 0,
+          "verdict": "ok"
+        },
+        "drawCalls": 13,
+        "shaderErrors": []
+      },
+      {
+        "frame": 105,
+        "renderMs": 246,
+        "stats": {
+          "meanLuminance": 186.96,
+          "luminanceStdDev": 21.44,
+          "distinctColors": 12,
+          "dominantShare": 0.534,
+          "edgeDensity": 0.0075,
+          "transparentShare": 0,
+          "verdict": "ok"
+        },
+        "drawCalls": 13,
+        "shaderErrors": []
+      },
+      {
+        "frame": 150,
+        "renderMs": 316,
+        "stats": {
+          "meanLuminance": 184.71,
+          "luminanceStdDev": 33.82,
+          "distinctColors": 25,
+          "dominantShare": 0.4447,
+          "edgeDensity": 0.0167,
+          "transparentShare": 0,
+          "verdict": "ok"
+        },
+        "drawCalls": 13,
+        "shaderErrors": []
+      },
+      {
+        "frame": 180,
+        "renderMs": 322,
+        "stats": {
+          "meanLuminance": 184.77,
+          "luminanceStdDev": 33.87,
+          "distinctColors": 26,
+          "dominantShare": 0.4441,
+          "edgeDensity": 0.0173,
+          "transparentShare": 0,
+          "verdict": "ok"
+        },
+        "drawCalls": 13,
+        "shaderErrors": []
+      },
+      {
+        "frame": 230,
+        "renderMs": 1812,
+        "stats": {
+          "meanLuminance": 195.45,
+          "luminanceStdDev": 37.44,
+          "distinctColors": 28,
+          "dominantShare": 0.47,
+          "edgeDensity": 0.0199,
+          "transparentShare": 0,
+          "verdict": "ok"
+        },
+        "drawCalls": 26,
+        "shaderErrors": []
+      },
+      {
+        "frame": 260,
+        "renderMs": 276,
+        "stats": {
+          "meanLuminance": 195.67,
+          "luminanceStdDev": 37.25,
+          "distinctColors": 25,
+          "dominantShare": 0.4685,
+          "edgeDensity": 0.0203,
+          "transparentShare": 0,
+          "verdict": "ok"
+        },
+        "drawCalls": 13,
+        "shaderErrors": []
+      },
+      {
+        "frame": 300,
+        "renderMs": 403,
+        "stats": {
+          "meanLuminance": 194.94,
+          "luminanceStdDev": 50.36,
+          "distinctColors": 28,
+          "dominantShare": 0.3169,
+          "edgeDensity": 0.0334,
+          "transparentShare": 0,
+          "verdict": "ok"
+        },
+        "drawCalls": 12,
+        "shaderErrors": []
+      },
+      {
+        "frame": 345,
+        "renderMs": 439,
+        "stats": {
+          "meanLuminance": 196.64,
+          "luminanceStdDev": 54.11,
+          "distinctColors": 33,
+          "dominantShare": 0.2558,
+          "edgeDensity": 0.0389,
+          "transparentShare": 0,
+          "verdict": "ok"
+        },
+        "drawCalls": 12,
+        "shaderErrors": []
+      },
+      {
+        "frame": 400,
+        "renderMs": 449,
+        "stats": {
+          "meanLuminance": 196.22,
+          "luminanceStdDev": 53.68,
+          "distinctColors": 31,
+          "dominantShare": 0.2667,
+          "edgeDensity": 0.0432,
+          "transparentShare": 0,
+          "verdict": "ok"
+        },
+        "drawCalls": 12,
+        "shaderErrors": []
+      },
+      {
+        "frame": 470,
+        "renderMs": 2433,
+        "stats": {
+          "meanLuminance": 107.83,
+          "luminanceStdDev": 52.93,
+          "distinctColors": 59,
+          "dominantShare": 0.2043,
+          "edgeDensity": 0.0619,
+          "transparentShare": 0,
+          "verdict": "ok"
+        },
+        "drawCalls": 24,
+        "shaderErrors": []
+      },
+      {
+        "frame": 520,
+        "renderMs": 655,
+        "stats": {
+          "meanLuminance": 111.73,
+          "luminanceStdDev": 53.18,
+          "distinctColors": 51,
+          "dominantShare": 0.2041,
+          "edgeDensity": 0.0557,
+          "transparentShare": 0,
+          "verdict": "ok"
+        },
+        "drawCalls": 12,
+        "shaderErrors": []
+      },
+      {
+        "frame": 600,
+        "renderMs": 695,
+        "stats": {
+          "meanLuminance": 103.6,
+          "luminanceStdDev": 53.96,
+          "distinctColors": 61,
+          "dominantShare": 0.2159,
+          "edgeDensity": 0.066,
+          "transparentShare": 0,
+          "verdict": "ok"
+        },
+        "drawCalls": 12,
+        "shaderErrors": []
+      },
+      {
+        "frame": 690,
+        "renderMs": 670,
+        "stats": {
+          "meanLuminance": 105.54,
+          "luminanceStdDev": 56.17,
+          "distinctColors": 52,
+          "dominantShare": 0.2032,
+          "edgeDensity": 0.0597,
+          "transparentShare": 0,
+          "verdict": "ok"
+        },
+        "drawCalls": 12,
+        "shaderErrors": []
+      }
+    ]
+  },
+  "two-instances": {
+    "ms": 8420,
+    "errors": [],
+    "frames": [
+      {
+        "frame": 0,
+        "renderMs": 2976,
+        "stats": {
+          "meanLuminance": 210.92,
+          "luminanceStdDev": 52.31,
+          "distinctColors": 27,
+          "dominantShare": 0.616,
+          "edgeDensity": 0.0363,
+          "transparentShare": 0,
+          "verdict": "ok"
+        },
+        "drawCalls": 22,
+        "shaderErrors": []
+      },
+      {
+        "frame": 45,
+        "renderMs": 399,
+        "stats": {
+          "meanLuminance": 209.77,
+          "luminanceStdDev": 53.79,
+          "distinctColors": 31,
+          "dominantShare": 0.616,
+          "edgeDensity": 0.0348,
+          "transparentShare": 0,
+          "verdict": "ok"
+        },
+        "drawCalls": 22,
+        "shaderErrors": []
+      },
+      {
+        "frame": 90,
+        "renderMs": 334,
+        "stats": {
+          "meanLuminance": 210.23,
+          "luminanceStdDev": 53.28,
+          "distinctColors": 27,
+          "dominantShare": 0.6182,
+          "edgeDensity": 0.0376,
+          "transparentShare": 0,
+          "verdict": "ok"
+        },
+        "drawCalls": 22,
+        "shaderErrors": []
+      },
+      {
+        "frame": 150,
+        "renderMs": 339,
+        "stats": {
+          "meanLuminance": 209.98,
+          "luminanceStdDev": 53.61,
+          "distinctColors": 29,
+          "dominantShare": 0.6162,
+          "edgeDensity": 0.0361,
+          "transparentShare": 0,
+          "verdict": "ok"
+        },
+        "drawCalls": 22,
+        "shaderErrors": []
+      },
+      {
+        "frame": 210,
+        "renderMs": 345,
+        "stats": {
+          "meanLuminance": 210.67,
+          "luminanceStdDev": 52.82,
+          "distinctColors": 25,
+          "dominantShare": 0.6211,
+          "edgeDensity": 0.0343,
+          "transparentShare": 0,
+          "verdict": "ok"
+        },
+        "drawCalls": 22,
+        "shaderErrors": []
+      }
+    ]
+  }
+}

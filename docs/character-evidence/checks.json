@@ -1,0 +1,122 @@
+[
+  {
+    "name": "/flow loads",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "/flow excludes character assets",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "/journeys loads",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "/journeys excludes character assets",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "workspace opens a character from ?resource=",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "URL records the open revision (assistant page context)",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "viewport renders through the sandbox and reports diagnostics",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "character runtime downloaded on demand for the character",
+    "ok": true,
+    "detail": "http://127.0.0.1:4451/assets/character-runtime-e9eb475983ec58bebee6.js"
+  },
+  {
+    "name": "laptop viewport fits",
+    "ok": true,
+    "detail": "{\"x\":483,\"y\":252,\"width\":454,\"height\":254}"
+  },
+  {
+    "name": "assistant viewport fits",
+    "ok": true,
+    "detail": "{\"x\":241,\"y\":284,\"width\":611,\"height\":384}"
+  },
+  {
+    "name": "mobile viewport fits",
+    "ok": true,
+    "detail": "{\"x\":21,\"y\":402,\"width\":348,\"height\":405.109375}"
+  },
+  {
+    "name": "double speed halves clip duration",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "timeline holds while paused",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "dialogue preview labels text-estimated lip sync",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "inspector edit records an undo step",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "undo restores original colour",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "cancel replacement preserves dirty character",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "Code/Split view shows the edited data document",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "Save revision stores a new validated revision",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "workspace reports semantic validation issues",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "server refuses an invalid character document",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "animation resource previews on the default character",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "Studio inserts Mirei from the saved character revision",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "no uncaught page errors",
+    "ok": true,
+    "detail": ""
+  }
+]

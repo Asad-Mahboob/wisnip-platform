@@ -1,0 +1,418 @@
+[
+  {
+    "throttle": "1x",
+    "case": "1x high 960x540",
+    "createMs": 127.1,
+    "firstFrameMs": 938.2,
+    "disposeMs": 2.5,
+    "update": {
+      "median": 1.8,
+      "p95": 2.6,
+      "max": 5.9
+    },
+    "render": {
+      "median": 56.9,
+      "p95": 60.7,
+      "max": 64
+    },
+    "frame": {
+      "median": 58.6,
+      "p95": 62.6,
+      "max": 65.8
+    },
+    "firstVisualMs": 1065.3,
+    "advancingMs": 1123.6,
+    "over33ms": 90,
+    "frames": 90,
+    "fps": 17,
+    "triangles": 36680,
+    "calls": 10,
+    "memory": {
+      "before": {
+        "geometries": 0,
+        "textures": 0,
+        "programs": 0
+      },
+      "loaded": {
+        "geometries": 10,
+        "textures": 1,
+        "programs": 5
+      },
+      "after": {
+        "geometries": 0,
+        "textures": 0,
+        "programs": 0
+      }
+    },
+    "replayMemory": {
+      "geometries": 0,
+      "textures": 0,
+      "programs": 0
+    },
+    "heap": 13870596
+  },
+  {
+    "throttle": "1x",
+    "case": "1x medium 960x540",
+    "createMs": 93.3,
+    "firstFrameMs": 558.1,
+    "disposeMs": 2.1,
+    "update": {
+      "median": 1.8,
+      "p95": 2.5,
+      "max": 3.2
+    },
+    "render": {
+      "median": 41,
+      "p95": 44.4,
+      "max": 49.5
+    },
+    "frame": {
+      "median": 42.6,
+      "p95": 46.4,
+      "max": 51.1
+    },
+    "firstVisualMs": 651.4,
+    "advancingMs": 686.1,
+    "over33ms": 90,
+    "frames": 90,
+    "fps": 23.5,
+    "triangles": 22104,
+    "calls": 10,
+    "memory": {
+      "before": {
+        "geometries": 0,
+        "textures": 0,
+        "programs": 0
+      },
+      "loaded": {
+        "geometries": 10,
+        "textures": 1,
+        "programs": 5
+      },
+      "after": {
+        "geometries": 0,
+        "textures": 0,
+        "programs": 0
+      }
+    },
+    "replayMemory": {
+      "geometries": 0,
+      "textures": 0,
+      "programs": 0
+    },
+    "heap": 9110660
+  },
+  {
+    "throttle": "1x",
+    "case": "1x low 640x360",
+    "createMs": 66.1,
+    "firstFrameMs": 589,
+    "disposeMs": 2.4,
+    "update": {
+      "median": 1.2,
+      "p95": 2,
+      "max": 4.1
+    },
+    "render": {
+      "median": 17.9,
+      "p95": 20.4,
+      "max": 21.3
+    },
+    "frame": {
+      "median": 19.1,
+      "p95": 22,
+      "max": 22.5
+    },
+    "firstVisualMs": 655.1,
+    "advancingMs": 674.4,
+    "over33ms": 0,
+    "frames": 90,
+    "fps": 52,
+    "triangles": 13352,
+    "calls": 10,
+    "memory": {
+      "before": {
+        "geometries": 0,
+        "textures": 0,
+        "programs": 0
+      },
+      "loaded": {
+        "geometries": 10,
+        "textures": 1,
+        "programs": 5
+      },
+      "after": {
+        "geometries": 0,
+        "textures": 0,
+        "programs": 0
+      }
+    },
+    "replayMemory": {
+      "geometries": 0,
+      "textures": 0,
+      "programs": 0
+    },
+    "heap": 9682104
+  },
+  {
+    "throttle": "1x",
+    "case": "4x medium 960x540",
+    "createMs": 92.2,
+    "firstFrameMs": 807.5,
+    "disposeMs": 2.6,
+    "update": {
+      "median": 6.2,
+      "p95": 7.7,
+      "max": 9.5
+    },
+    "render": {
+      "median": 142.9,
+      "p95": 150.4,
+      "max": 157.1
+    },
+    "frame": {
+      "median": 149.8,
+      "p95": 157.7,
+      "max": 163.4
+    },
+    "firstVisualMs": 899.7,
+    "advancingMs": 1013.7,
+    "over33ms": 90,
+    "frames": 90,
+    "fps": 6.7,
+    "triangles": 88416,
+    "calls": 40,
+    "memory": {
+      "before": {
+        "geometries": 0,
+        "textures": 0,
+        "programs": 0
+      },
+      "loaded": {
+        "geometries": 10,
+        "textures": 4,
+        "programs": 5
+      },
+      "after": {
+        "geometries": 0,
+        "textures": 0,
+        "programs": 0
+      }
+    },
+    "replayMemory": {
+      "geometries": 0,
+      "textures": 0,
+      "programs": 0
+    },
+    "heap": 13252276
+  },
+  {
+    "throttle": "4x",
+    "case": "1x high 960x540",
+    "createMs": 555.2,
+    "firstFrameMs": 940.4,
+    "disposeMs": 13.3,
+    "update": {
+      "median": 9.2,
+      "p95": 16.9,
+      "max": 20.5
+    },
+    "render": {
+      "median": 54.8,
+      "p95": 62.3,
+      "max": 87
+    },
+    "frame": {
+      "median": 64.5,
+      "p95": 75.9,
+      "max": 88.4
+    },
+    "firstVisualMs": 1495.6,
+    "advancingMs": 1560.5,
+    "over33ms": 90,
+    "frames": 90,
+    "fps": 15.3,
+    "triangles": 36680,
+    "calls": 10,
+    "memory": {
+      "before": {
+        "geometries": 0,
+        "textures": 0,
+        "programs": 0
+      },
+      "loaded": {
+        "geometries": 10,
+        "textures": 1,
+        "programs": 5
+      },
+      "after": {
+        "geometries": 0,
+        "textures": 0,
+        "programs": 0
+      }
+    },
+    "replayMemory": {
+      "geometries": 0,
+      "textures": 0,
+      "programs": 0
+    },
+    "heap": 18151640
+  },
+  {
+    "throttle": "4x",
+    "case": "1x medium 960x540",
+    "createMs": 335.3,
+    "firstFrameMs": 719.1,
+    "disposeMs": 13,
+    "update": {
+      "median": 9.5,
+      "p95": 20,
+      "max": 36.5
+    },
+    "render": {
+      "median": 41.1,
+      "p95": 49.5,
+      "max": 80.8
+    },
+    "frame": {
+      "median": 51.5,
+      "p95": 73.1,
+      "max": 111.1
+    },
+    "firstVisualMs": 1054.4,
+    "advancingMs": 1108,
+    "over33ms": 90,
+    "frames": 90,
+    "fps": 18.9,
+    "triangles": 22104,
+    "calls": 10,
+    "memory": {
+      "before": {
+        "geometries": 0,
+        "textures": 0,
+        "programs": 0
+      },
+      "loaded": {
+        "geometries": 10,
+        "textures": 1,
+        "programs": 5
+      },
+      "after": {
+        "geometries": 0,
+        "textures": 0,
+        "programs": 0
+      }
+    },
+    "replayMemory": {
+      "geometries": 0,
+      "textures": 0,
+      "programs": 0
+    },
+    "heap": 9273484
+  },
+  {
+    "throttle": "4x",
+    "case": "1x low 640x360",
+    "createMs": 265.1,
+    "firstFrameMs": 750.6,
+    "disposeMs": 9.6,
+    "update": {
+      "median": 7.1,
+      "p95": 12,
+      "max": 36.4
+    },
+    "render": {
+      "median": 21.7,
+      "p95": 24.3,
+      "max": 29.1
+    },
+    "frame": {
+      "median": 28.9,
+      "p95": 36.2,
+      "max": 56.8
+    },
+    "firstVisualMs": 1015.7,
+    "advancingMs": 1072.5,
+    "over33ms": 12,
+    "frames": 90,
+    "fps": 33.7,
+    "triangles": 13352,
+    "calls": 10,
+    "memory": {
+      "before": {
+        "geometries": 0,
+        "textures": 0,
+        "programs": 0
+      },
+      "loaded": {
+        "geometries": 10,
+        "textures": 1,
+        "programs": 5
+      },
+      "after": {
+        "geometries": 0,
+        "textures": 0,
+        "programs": 0
+      }
+    },
+    "replayMemory": {
+      "geometries": 0,
+      "textures": 0,
+      "programs": 0
+    },
+    "heap": 11168344
+  },
+  {
+    "throttle": "4x",
+    "case": "4x medium 960x540",
+    "createMs": 412.5,
+    "firstFrameMs": 1199.4,
+    "disposeMs": 14.7,
+    "update": {
+      "median": 26.8,
+      "p95": 48.3,
+      "max": 69.8
+    },
+    "render": {
+      "median": 137.8,
+      "p95": 161.2,
+      "max": 176.8
+    },
+    "frame": {
+      "median": 163.6,
+      "p95": 206,
+      "max": 215.6
+    },
+    "firstVisualMs": 1611.9,
+    "advancingMs": 1775.5,
+    "over33ms": 90,
+    "frames": 90,
+    "fps": 5.9,
+    "triangles": 88416,
+    "calls": 40,
+    "memory": {
+      "before": {
+        "geometries": 0,
+        "textures": 0,
+        "programs": 0
+      },
+      "loaded": {
+        "geometries": 10,
+        "textures": 4,
+        "programs": 5
+      },
+      "after": {
+        "geometries": 0,
+        "textures": 0,
+        "programs": 0
+      }
+    },
+    "replayMemory": {
+      "geometries": 0,
+      "textures": 0,
+      "programs": 0
+    },
+    "heap": 15911104
+  }
+]
