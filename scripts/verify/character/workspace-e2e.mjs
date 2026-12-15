@@ -23,6 +23,9 @@ const read = (path) => JSON.parse(readFileSync(resolve(root, path), "utf8"));
 const mirei = read("content/characters/mirei-hoshikawa.resource.json");
 const greeting = read("content/characters/bright-greeting.animation.resource.json");
 const documents = [mirei, greeting];
+const empty = read("content/characters/demos/mirei-hello-sunset.production.json");
+empty.resources = [];
+empty.scenes = [{ ...empty.scenes[0], visuals: [] }];
 const saves = [];
 
 const user = { id: "00000000-0000-4000-8000-0000000000aa", aud: "authenticated", role: "authenticated", email: "bench@example.invalid",
@@ -42,6 +45,7 @@ const mock = createServer(async (req, res) => {
   if (url.pathname === "/auth/v1/user") return json(user);
   if (url.pathname.startsWith("/auth/v1/")) return json({});
   if (url.pathname === "/rest/v1/admin_roles") return json(single ? { role: "super_admin" } : [{ role: "super_admin" }]);
+  if (url.pathname === "/rest/v1/rpc/studio_load_working") return json({ production: empty, version: 1, versions: [] });
   if (url.pathname === "/rest/v1/rpc/admin_resource_revisions") {
     const filter = JSON.parse(body || "{}").p_resource;
     return json(documents.filter((document) => !filter || document.id === filter).map(row));
@@ -63,8 +67,9 @@ const mock = createServer(async (req, res) => {
 await new Promise((r) => mock.listen(0, "127.0.0.1", r));
 const port = 4451;
 const origin = "http://127.0.0.1:" + port;
+const serverRoot = resolve(process.argv[3] ?? root);
 const app = spawn(process.execPath, [resolve(root, "node_modules/@react-router/serve/dist/cli.js"), "./build/server/index.js"], {
-  cwd: root, stdio: ["ignore", "ignore", "inherit"], windowsHide: true,
+  cwd: serverRoot, stdio: ["ignore", "ignore", "inherit"], windowsHide: true,
   env: { ...process.env, NODE_ENV: "production", PORT: String(port), SUPABASE_URL: "http://127.0.0.1:" + mock.address().port,
     SUPABASE_PUBLISHABLE_KEY: "fixture-key", APP_ORIGIN: origin },
 });
@@ -79,111 +84,179 @@ const check = (name, ok, detail = "") => { checks.push({ name, ok: !!ok, detail 
 const browser = await chromium.launch({ executablePath: process.env.WISNIP_EXPORT_CHROMIUM ?? "C:/Program Files/Google/Chrome/Application/chrome.exe",
   args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
 try {
-  const context = await browser.newContext({ viewport: { width: 1680, height: 1050 } });
-  await context.addCookies([{ name: "sb-127-auth-token", value: "base64-" + b64url(session), domain: "127.0.0.1", path: "/" }]);
-  const page = await context.newPage();
-  page.setDefaultTimeout(90_000);
-  const errors = [];
-  const runtimeRequests = [];
-  page.on("pageerror", (e) => errors.push(e.message));
-  page.on("request", (request) => { if (/character-runtime/.test(request.url())) runtimeRequests.push(request.url()); });
+  // Fresh contexts and real HTTP transfer sizes avoid comparing unstable Vite chunk names.
+  const traffic = {};
+  for (const route of ["/flow", "/journeys"]) {
+    const tab = await browser.newPage();
+    const response = await tab.goto(origin + route, { waitUntil: "networkidle" });
+    check(route + " loads", response.ok() && new URL(tab.url()).pathname === route);
+    const entries = await tab.evaluate(() => ["navigation", "resource"].flatMap(type =>
+      performance.getEntriesByType(type).map(({ name, transferSize, encodedBodySize }) =>
+        ({ path: new URL(name).pathname, transferSize, encodedBodySize }))));
+    traffic[route] = entries;
+    check(route + " excludes character assets", !entries.some(e => /character-runtime|character-workspace/.test(e.path)));
+    console.log(route, entries.length, entries.reduce((sum, e) => sum + e.transferSize, 0));
+    await tab.close();
+  }
+  writeFileSync(out + "/traffic.json", JSON.stringify(traffic, null, 2));
+  if (!process.argv[3]) await verifyWorkspace();
 
-  await page.goto(origin + "/admin/resources?resource=" + mirei.id);
-  await page.getByRole("navigation", { name: "Character hierarchy" }).waitFor();
-  check("workspace opens a character from ?resource=", true);
-  await page.waitForFunction((revision) => new URL(location.href).searchParams.get("revision") === revision, mirei.revisionId);
-  check("URL records the open revision (assistant page context)", true);
-  await page.getByRole("button", { name: "Visual", exact: true }).click();
-  await page.getByText("Character triangles").waitFor({ timeout: 120_000 });
-  check("viewport renders through the sandbox and reports diagnostics", true);
-  check("character runtime downloaded on demand for the character", runtimeRequests.length >= 1, runtimeRequests.join(", "));
-  const metrics = await page.getByRole("complementary", { name: "Inspector" }).locator("dl").innerText();
-  writeFileSync(out + "/diagnostics.txt", metrics);
-  await page.waitForTimeout(1200);
-  await page.screenshot({ path: out + "/workspace-overview.png" });
+  async function verifyWorkspace() {
+    const context = await browser.newContext({ viewport: { width: 1680, height: 1050 } });
+    await context.addCookies([{ name: "sb-127-auth-token", value: "base64-" + b64url(session), domain: "127.0.0.1", path: "/" }]);
+    const page = await context.newPage();
+    page.setDefaultTimeout(90_000);
+    const errors = [];
+    const runtimeRequests = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    page.on("request", (request) => { if (/character-runtime/.test(request.url())) runtimeRequests.push(request.url()); });
 
-  // Face framing with an expression and a dialogue test line.
-  await page.getByRole("combobox", { name: "Framing" }).selectOption("face");
-  await page.getByRole("navigation", { name: "Character hierarchy" }).getByRole("button", { name: "happy", exact: true }).click();
-  await page.getByRole("textbox", { name: "Dialogue test line" }).fill("Let's find out together!");
-  await page.getByText(/Estimated visemes \(\d+ keys\)/).waitFor();
-  check("dialogue preview labels text-estimated lip sync", true);
-  await page.getByRole("slider", { name: "Timeline position" }).fill("0.9");
-  await page.waitForTimeout(1500);
-  await page.screenshot({ path: out + "/workspace-face-dialogue.png" });
+    await page.goto(origin + "/admin/resources?resource=" + mirei.id);
+    await page.getByRole("navigation", { name: "Character hierarchy" }).waitFor();
+    check("workspace opens a character from ?resource=", true);
+    await page.waitForFunction((revision) => new URL(location.href).searchParams.get("revision") === revision, mirei.revisionId);
+    check("URL records the open revision (assistant page context)", true);
+    await page.getByRole("button", { name: "Visual", exact: true }).click();
+    await page.getByText("Character triangles").waitFor({ timeout: 120_000 });
+    check("viewport renders through the sandbox and reports diagnostics", true);
+    check("character runtime downloaded on demand for the character", runtimeRequests.length >= 1, runtimeRequests.join(", "));
+    const metrics = await page.getByRole("complementary", { name: "Inspector" }).locator("dl").innerText();
+    writeFileSync(out + "/diagnostics.txt", metrics);
+    await page.waitForTimeout(1200);
+    await page.screenshot({ path: out + "/workspace-overview.png" });
 
-  // Walk cycle with skeleton overlay, three-quarter view.
-  await page.getByRole("combobox", { name: "Framing" }).selectOption("full");
-  await page.getByRole("textbox", { name: "Dialogue test line" }).fill("");
-  await page.getByRole("combobox", { name: "Clip" }).selectOption("walk");
-  await page.getByRole("button", { name: "¾" }).click();
-  await page.getByRole("button", { name: "Skeleton" }).click();
-  await page.getByRole("slider", { name: "Timeline position" }).fill("0.4");
-  await page.waitForTimeout(1500);
-  await page.screenshot({ path: out + "/workspace-walk-skeleton.png" });
-  await page.getByRole("button", { name: "Skeleton" }).click();
+    for (const [name, width, height] of [["laptop", 1280, 720], ["assistant", 1280, 800], ["mobile", 390, 844]]) {
+      await page.setViewportSize({ width, height });
+      if (name === "assistant") {
+        await page.getByLabel("Open AI assistant", { exact: true }).click();
+        await page.getByLabel("AI assistant panel", { exact: true }).waitFor();
+      }
+      await page.waitForTimeout(900);
+      const box = await page.locator('[aria-label^="Character viewport"]').boundingBox();
+      check(name + " viewport fits", box.width >= 250 && box.height >= 200 && box.x + box.width <= width
+        && await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), JSON.stringify(box));
+      await page.screenshot({ path: out + "/workspace-" + name + ".png" });
+      if (name === "assistant") await page.getByRole("button", { name: "Close AI assistant", exact: true }).first().click();
+    }
+    await page.setViewportSize({ width: 1680, height: 1050 });
+    await page.getByRole("combobox", { name: "Gaze" }).selectOption({ value: "" });
+    for (const [label, name] of [["Side", "side"], ["¾", "angle"], ["Front", "front"]]) {
+      await page.getByRole("button", { name: label, exact: true }).click();
+      await page.waitForTimeout(800);
+      await page.locator('[aria-label^="Character viewport"]').screenshot({ path: out + "/" + name + ".png" });
+    }
 
-  // Edit: hair colour through the inspector, then undo/redo and the Data document scope.
-  await page.getByRole("navigation", { name: "Character hierarchy" }).getByRole("button", { name: "Hair" }).click();
-  await page.getByLabel("Colour", { exact: true }).fill("#7a3fb0");
-  await page.getByRole("button", { name: "Undo" }).waitFor({ state: "visible" });
-  check("inspector edit records an undo step", await page.getByRole("button", { name: "Undo" }).isEnabled());
-  await page.getByRole("button", { name: "Split", exact: true }).click();
-  await page.getByRole("combobox", { name: "Resource editor scope" }).selectOption("data");
-  const dataText = await page.locator("textarea").first().inputValue();
-  check("Code/Split view shows the edited data document", dataText.includes("#7a3fb0"));
-  await page.waitForTimeout(2500);
-  await page.screenshot({ path: out + "/workspace-split-edit.png" });
+    await page.getByRole("combobox", { name: "Gaze" }).selectOption("camera");
+    const timeline = page.getByRole("slider", { name: "Timeline position" });
+    const speed = page.getByLabel("Playback speed");
+    const duration = Number(await timeline.getAttribute("max"));
+    await speed.selectOption("2");
+    check("double speed halves clip duration", Number(await timeline.getAttribute("max")) === duration / 2);
+    await page.getByRole("button", { name: "Play", exact: true }).click();
+    await page.waitForFunction(() => Number(document.querySelector('[aria-label="Timeline position"]').value) > 0);
+    await page.getByRole("button", { name: "Pause", exact: true }).click();
+    await page.waitForTimeout(300);
+    const paused = await timeline.inputValue();
+    await page.waitForTimeout(400);
+    check("timeline holds while paused", await timeline.inputValue() === paused);
+    await page.getByRole("button", { name: "Start", exact: true }).click();
+    await speed.selectOption("1");
+    // Face framing with an expression and a dialogue test line.
+    await page.getByRole("combobox", { name: "Framing" }).selectOption("face");
+    await page.getByRole("navigation", { name: "Character hierarchy" }).getByRole("button", { name: "happy", exact: true }).click();
+    await page.getByRole("textbox", { name: "Dialogue test line" }).fill("Let's find out together!");
+    await page.getByText(/Estimated visemes \(\d+ keys\)/).waitFor();
+    check("dialogue preview labels text-estimated lip sync", true);
+    await page.getByRole("slider", { name: "Timeline position" }).fill("0.9");
+    await page.waitForTimeout(1500);
+    await page.screenshot({ path: out + "/workspace-face-dialogue.png" });
 
-  // Save a revision (mock database) and confirm the document reached the save RPC.
-  await page.getByRole("button", { name: "Save revision" }).click();
-  await page.waitForFunction(() => !document.querySelector('button[disabled]')?.textContent?.includes("Saving"));
-  for (let i = 0; i < 50 && !saves.length; i++) await page.waitForTimeout(100);
-  check("Save revision stores a new validated revision", saves.length === 1 && saves[0].source.data.hair.color === "#7a3fb0" && saves[0].revisionId !== mirei.revisionId);
+    // Walk cycle with skeleton overlay, three-quarter view.
+    await page.getByRole("combobox", { name: "Framing" }).selectOption("full");
+    await page.getByRole("textbox", { name: "Dialogue test line" }).fill("");
+    await page.getByRole("combobox", { name: "Clip" }).selectOption("walk");
+    await page.getByRole("button", { name: "¾" }).click();
+    await page.getByRole("button", { name: "Skeleton" }).click();
+    await page.getByRole("slider", { name: "Timeline position" }).fill("0.4");
+    await page.waitForTimeout(1500);
+    await page.screenshot({ path: out + "/workspace-walk-skeleton.png" });
+    await page.getByRole("button", { name: "Skeleton" }).click();
 
-  // Invalid semantic data is shown in the workspace and refused by the server. (Saving reopens the
-  // saved revision, which resets the editor scope.)
-  await page.getByRole("button", { name: "Save revision" }).waitFor({ state: "visible" });
-  await page.waitForFunction(() => [...document.querySelectorAll("button")].some((button) => button.textContent === "Save revision" && !button.disabled));
-  await page.getByRole("combobox", { name: "Resource editor scope" }).selectOption("data");
-  const textarea = page.locator("textarea").first();
-  const invalid = JSON.parse(await textarea.inputValue());
-  invalid.body.height = 9;
-  await textarea.fill(JSON.stringify(invalid, null, 2));
-  await page.getByRole("button", { name: "Apply" }).click();
-  await page.getByText("source.data.body.height").first().waitFor();
-  check("workspace reports semantic validation issues", true);
-  const before = saves.length;
-  await page.getByRole("button", { name: "Save revision" }).click();
-  await page.getByText(/Invalid character document/).waitFor();
-  check("server refuses an invalid character document", saves.length === before);
-  await page.getByRole("button", { name: "Undo" }).click();
+    // Edit: hair colour through the inspector, then undo/redo and the Data document scope.
+    await page.getByRole("navigation", { name: "Character hierarchy" }).getByRole("button", { name: "Hair" }).click();
+    await page.getByLabel("Colour", { exact: true }).fill("#7a3fb0");
+    await page.getByRole("button", { name: "Undo" }).waitFor({ state: "visible" });
+    check("inspector edit records an undo step", await page.getByRole("button", { name: "Undo" }).isEnabled());
+    await page.getByRole("button", { name: "Undo" }).click();
+    check("undo restores original colour", await page.getByLabel("Colour", { exact: true }).inputValue() !== "#7a3fb0");
+    await page.getByRole("button", { name: "Redo" }).click();
+    await page.getByRole("button", { name: "Library", exact: true }).click();
+    await page.getByLabel("Search resources").fill("Mirei");
+    let guarded = false;
+    page.once("dialog", async dialog => { guarded = dialog.message().includes("unsaved"); await dialog.dismiss(); });
+    await page.getByRole("button", { name: "+ New resource", exact: true }).click();
+    check("cancel replacement preserves dirty character", guarded && await page.getByLabel("Colour", { exact: true }).inputValue() === "#7a3fb0");
+    await page.getByRole("button", { name: "Library", exact: true }).click();
+    await page.getByRole("button", { name: "Split", exact: true }).click();
+    await page.getByRole("combobox", { name: "Resource editor scope" }).selectOption("data");
+    const dataText = await page.locator("textarea").first().inputValue();
+    check("Code/Split view shows the edited data document", dataText.includes("#7a3fb0"));
+    await page.waitForTimeout(2500);
+    await page.screenshot({ path: out + "/workspace-split-edit.png" });
 
-  // Animation resource: previewed on the default character.
-  await page.goto(origin + "/admin/resources?resource=" + greeting.id);
-  await page.getByRole("button", { name: "Visual", exact: true }).click();
-  await page.getByText("Character triangles").waitFor({ timeout: 120_000 });
-  await page.getByRole("slider", { name: "Timeline position" }).fill("1.0");
-  await page.waitForTimeout(1500);
-  await page.screenshot({ path: out + "/workspace-animation.png" });
-  check("animation resource previews on the default character", true);
+    // Save a revision (mock database) and confirm the document reached the save RPC.
+    await page.getByRole("button", { name: "Save revision" }).click();
+    await page.waitForFunction(() => !document.querySelector('button[disabled]')?.textContent?.includes("Saving"));
+    for (let i = 0; i < 50 && !saves.length; i++) await page.waitForTimeout(100);
+    check("Save revision stores a new validated revision", saves.length === 1 && saves[0].source.data.hair.color === "#7a3fb0" && saves[0].revisionId !== mirei.revisionId);
 
-  // Responsive layout.
-  await page.setViewportSize({ width: 900, height: 1100 });
-  await page.waitForTimeout(1200);
-  await page.screenshot({ path: out + "/workspace-narrow.png", fullPage: true });
+    // Invalid semantic data is shown in the workspace and refused by the server. (Saving reopens the
+    // saved revision, which resets the editor scope.)
+    await page.getByRole("button", { name: "Save revision" }).waitFor({ state: "visible" });
+    await page.waitForFunction(() => [...document.querySelectorAll("button")].some((button) => button.textContent === "Save revision" && !button.disabled));
+    await page.getByRole("combobox", { name: "Resource editor scope" }).selectOption("data");
+    const textarea = page.locator("textarea").first();
+    const invalid = JSON.parse(await textarea.inputValue());
+    invalid.body.height = 9;
+    await textarea.fill(JSON.stringify(invalid, null, 2));
+    await page.getByRole("button", { name: "Apply" }).click();
+    await page.getByText("source.data.body.height").first().waitFor();
+    check("workspace reports semantic validation issues", true);
+    const before = saves.length;
+    await page.getByRole("button", { name: "Save revision" }).click();
+    await page.getByText(/Invalid character document/).waitFor();
+    check("server refuses an invalid character document", saves.length === before);
+    await page.getByRole("button", { name: "Undo" }).click();
 
-  check("no uncaught page errors", errors.length === 0, errors.slice(0, 3).join(" | "));
+    // Animation resource: previewed on the default character.
+    await page.goto(origin + "/admin/resources?resource=" + greeting.id);
+    await page.getByRole("button", { name: "Visual", exact: true }).click();
+    await page.getByText("Character triangles").waitFor({ timeout: 120_000 });
+    await page.getByRole("slider", { name: "Timeline position" }).fill("1.0");
+    await page.waitForTimeout(1500);
+    await page.screenshot({ path: out + "/workspace-animation.png" });
+    check("animation resource previews on the default character", true);
 
-  // A public page must not download or evaluate the character runtime.
-  const visitor = await browser.newContext({ viewport: { width: 1280, height: 800 } });
-  const publicPage = await visitor.newPage();
-  const publicRequests = [];
-  publicPage.on("request", (request) => publicRequests.push(request.url()));
-  await publicPage.goto(origin + "/flow", { waitUntil: "networkidle" }).catch(() => {});
-  await publicPage.waitForTimeout(1500);
-  check("public /flow never requests the character runtime", !publicRequests.some((url) => /character-runtime/.test(url)), publicRequests.length + " requests");
-  await visitor.close();
+    // Responsive layout.
+    await page.setViewportSize({ width: 900, height: 1100 });
+    await page.waitForTimeout(1200);
+    await page.screenshot({ path: out + "/workspace-narrow.png", fullPage: true });
+
+    await page.setViewportSize({ width: 1440, height: 960 });
+    await page.goto(origin + "/admin/studio?id=" + empty.id);
+    await page.getByRole("button", { name: "Resource Library", exact: true }).click();
+    await page.getByLabel("Resource category").selectOption("character");
+    await page.getByLabel("Saved resource", { exact: true }).selectOption(mirei.id);
+    await page.getByLabel("Saved resource revision").selectOption(mirei.revisionId);
+    await page.getByRole("button", { name: "Add visual", exact: true }).click();
+    await page.getByLabel("Production resource reference").waitFor();
+    check("Studio inserts Mirei from the saved character revision",
+      (await page.getByLabel("Production resource reference").innerText()).includes(mirei.name));
+    await page.waitForTimeout(2400);
+    await page.screenshot({ path: out + "/studio.png" });
+    check("no uncaught page errors", errors.length === 0, errors.slice(0, 3).join(" | "));
+
+  }
 } finally {
   await browser.close();
   app.kill();

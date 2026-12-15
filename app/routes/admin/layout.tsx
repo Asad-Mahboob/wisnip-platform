@@ -23,7 +23,7 @@ const AI_MAX = 760;
 function pageContext(pathname: string, search: string, title: string): AiPageContext {
   const params = new URLSearchParams(search);
   // The resource workspace identifies the open resource with ?resource= (and its revision).
-  const id = params.get("id") ?? params.get("item") ?? (pathname === "/admin/resources" ? params.get("resource") : null);
+  const id = (pathname === "/admin/resources" ? params.get("resource") : null) ?? params.get("id") ?? params.get("item");
   const revision = pathname === "/admin/resources" ? params.get("revision") : null;
   const review = /^\/admin\/production-review\/([A-Za-z0-9-]{1,64})$/.exec(pathname);
   const entity = review ? { type: "production", id: review[1] }

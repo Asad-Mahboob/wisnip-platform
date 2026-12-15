@@ -1,3 +1,4 @@
+import { readReport } from "../app/components/admin/character-workspace";
 import { readFileSync } from "node:fs";
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
@@ -65,4 +66,8 @@ describe("deterministic gaze and framing", () => {
     expect(a.getBone("head").quaternion.angleTo(b.getBone("head").quaternion)).toBeLessThan(1e-6);
     a.dispose(); b.dispose();
   });
+});
+
+it("rejects incomplete sandbox metrics before rendering the inspector", () => {
+  expect(readReport({ action: "character-diagnostics", diagnostics: {} })).toBeNull();
 });

@@ -7,7 +7,7 @@ import { MEDIA_BUCKET } from "../../resources/media.server";
 import { ResourceComponents } from "../../components/admin/resource-components";
 import { createComponent } from "../../resources/authoring";
 import { duplicateResource } from "../../resources/create";
-import { Form, data, useNavigate, useNavigation, useSubmit, type ShouldRevalidateFunctionArgs } from "react-router";
+import { Form, data, useBlocker, useNavigate, useNavigation, useSubmit, type ShouldRevalidateFunctionArgs } from "react-router";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { fetchLibraryRevision, loadLibrary, type LibraryRevision } from "../../studio/resource-library";
 import { listLibraryRevisions } from "../../resources/admin-library.server";
@@ -180,10 +180,11 @@ export default function Resources({
     const text = JSON.stringify(r, null, 2);
     setSavedText(text);
     setDraft(text);
+    if (isCharacterDocument(r) || window.innerWidth < 640) setLibrary(false);
     syncUrl(r);
   }
   async function openRevision(r: { id: string; revisionId: string }) {
-    if (draft !== savedText && !window.confirm("Discard unsaved resource edits and open this revision?")) return;
+    if (!canReplaceDraft()) return;
     readController.current?.abort();
     const controller = new AbortController();
     readController.current = controller;
@@ -199,8 +200,10 @@ export default function Resources({
     }
   }
   function fresh(template?: Resource) {
+    if (!canReplaceDraft()) return;
     clearEditing();
     syncUrl(null);
+    if (template || window.innerWidth < 640) setLibrary(false);
     if (template) {
       setBase(""); setIdentity(""); setSavedText(""); setKind(template.kind); setMode("Visual");
       setDraft(JSON.stringify(template, null, 2));
@@ -263,13 +266,23 @@ export default function Resources({
       setEditError(error instanceof Error ? error.message : String(error));
     }
   }
+  const dirty = draft !== savedText || scopedDraft !== null || componentPending;
+  function canReplaceDraft() {
+    return !dirty || window.confirm("Discard unsaved resource edits?");
+  }
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => dirty && currentLocation.pathname !== nextLocation.pathname);
+  useEffect(() => {
+    if (blocker.state !== "blocked") return;
+    if (window.confirm("Discard unsaved resource edits and leave the workspace?")) blocker.proceed();
+    else blocker.reset();
+  }, [blocker]);
   const [ratio, setRatio] = useState(45);
   useEffect(() => {
-    if (draft === savedText && scopedDraft === null && !componentPending) return;
+    if (!dirty) return;
     const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [draft, savedText, scopedDraft, componentPending]);
+  }, [dirty]);
   useEffect(() => {
     const selected = loaderData.revisions.find((revision) => revision.id === loaderData.selectedResource);
     if (selected) void openRevision({ id: selected.id, revisionId: loaderData.selectedRevision && /^[a-f0-9-]{36}$/i.test(loaderData.selectedRevision)
@@ -290,7 +303,7 @@ export default function Resources({
         <input type="hidden" name="resourceId" value={identity} />
         <input type="hidden" name="base" value={base} />
         <input type="hidden" name="document" value={draft} />
-        <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border pb-3">
+        <header className="flex max-h-[22dvh] shrink-0 flex-wrap items-center gap-2 overflow-auto border-b border-border pb-3">
           <button
             type="button"
             className={btn}
@@ -327,7 +340,7 @@ export default function Resources({
             className={btn}
             onClick={() => {
               if (savedResource[0]) open(savedResource[0]);
-              else setDraft("");
+              else { clearEditing(); setDraft(""); }
             }}
           >
             Discard
@@ -353,6 +366,7 @@ export default function Resources({
           }}>Redo</button>
           {resource && <button type="button" className={btn} disabled={scopedDraft !== null || componentPending} onClick={() => {
             const copied = duplicateResource(resource);
+            setSavedText("");
             clearEditing();
             setBase("");
             setIdentity("");
@@ -437,7 +451,9 @@ export default function Resources({
                 className={btn}
                 disabled={scopedDraft !== null || componentPending}
                 onClick={() => {
+                  if (!canReplaceDraft()) return;
                   clearEditing();
+                  setSavedText("");
                   setBase("");
                   setIdentity("");
                   setDraft("");
@@ -449,12 +465,14 @@ export default function Resources({
               </button>
               <label className="flex gap-2 text-xs"><input type="checkbox" checked={archived}
                 onChange={(event) => setArchived(event.target.checked)} /> Show archived resources</label>
-              <MediaUpload disabled={busy || scopedDraft !== null || componentPending} onUploaded={(source, category, name) => {
+              <MediaUpload disabled={busy || dirty} onUploaded={(source, category, name) => {
                 const assetKind = category === "video" ? "object" : category as Resource["kind"];
                 const next = createResource(name, assetKind, source);
                 clearEditing();
                 setBase("");
                 setIdentity("");
+                setSavedText("");
+                syncUrl(null);
                 setKind(assetKind);
                 setDraft(JSON.stringify(next, null, 2));
               }} />
@@ -486,7 +504,7 @@ export default function Resources({
             </aside>
           )}
           <div
-            className={(library ? "hidden sm:grid" : "grid") + " flex-1 min-w-0 min-h-0 gap-2"}
+            className={(library ? "hidden sm:grid" : "grid") + " flex-1 min-w-0 min-h-0 gap-2" + (mode === "Split" ? " max-lg:!grid-cols-1 max-lg:grid-rows-2" : "")}
             style={{
               gridTemplateColumns:
                 mode === "Split"
@@ -496,7 +514,7 @@ export default function Resources({
           >
             {mode !== "Visual" && (
               <section className="flex min-w-0 min-h-0 flex-col overflow-hidden rounded border border-border">
-                <div className="flex shrink-0 items-center justify-between border-b border-border p-2 text-sm">
+                <div className="flex shrink-0 flex-wrap items-center justify-between border-b border-border p-2 text-sm">
                   <select aria-label="Resource editor scope" className={btn} disabled={scopedDraft !== null || componentPending}
                     value={scope} onChange={(event) => setScope(event.target.value)}>
                     <option value="json">Resource JSON</option>

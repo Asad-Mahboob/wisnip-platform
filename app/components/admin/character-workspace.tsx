@@ -148,20 +148,24 @@ function Separator({ label, value, min, max, onChange, invert, vertical }: {
   );
 }
 
-function readReport(message: unknown): StageReport | null {
+export function readReport(message: unknown): StageReport | null {
   if (!message || typeof message !== "object") return null;
   const payload = message as Record<string, unknown>;
   if (payload.action !== "character-diagnostics" || !payload.diagnostics || typeof payload.diagnostics !== "object") return null;
   const raw = payload.diagnostics as Record<string, unknown>;
-  const diagnostics = Object.fromEntries(Object.entries(raw).map(([key, value]) =>
-    [key, typeof value === "number" && Number.isFinite(value) ? value : typeof value === "string" ? value.slice(0, 40) : 0])) as unknown as Diagnostics;
+  const numbers = ["triangles", "vertices", "drawCalls", "bones", "materials", "springChains", "geometryBuildMs",
+    "renderedTriangles", "renderedCalls", "updateMs", "renderMs", "programs"] as const;
+  if (!numbers.every((key) => Number.isFinite(raw[key]) && Number(raw[key]) >= 0)
+    || typeof raw.quality !== "string" || typeof raw.secondaryMode !== "string") return null;
+  const diagnostics = { quality: raw.quality.slice(0, 40), secondaryMode: raw.secondaryMode.slice(0, 40) } as Diagnostics;
+  for (const key of numbers) diagnostics[key] = raw[key] as number;
   const capabilities = (payload.capabilities ?? {}) as Record<string, unknown>;
-  const clips = Array.isArray(capabilities.clips) ? capabilities.clips.filter((item): item is string => typeof item === "string").slice(0, 100).map((item) => item.slice(0, 80)) : [];
+  const clips = Array.isArray(capabilities.clips) ? capabilities.clips.slice(0, 100).filter((item): item is string => typeof item === "string").map((item) => item.slice(0, 80)) : [];
   const unsupported = Array.isArray(capabilities.unsupported) ? capabilities.unsupported.slice(0, 60).flatMap((item) =>
     item && typeof item === "object" && typeof (item as { capability?: unknown }).capability === "string"
-      ? [{ capability: String((item as { capability: string }).capability).slice(0, 80), reason: String((item as { reason?: unknown }).reason ?? "").slice(0, 200) }] : []) : [];
+      ? [{ capability: String((item as { capability: string }).capability).slice(0, 80), reason: typeof item.reason === "string" ? item.reason.slice(0, 200) : "" }] : []) : [];
   const dialogue = payload.dialogue && typeof payload.dialogue === "object" && typeof (payload.dialogue as { text?: unknown }).text === "string"
-    ? { text: String((payload.dialogue as { text: string }).text).slice(0, 300), source: String((payload.dialogue as { source?: unknown }).source ?? "") } : null;
+    ? { text: String((payload.dialogue as { text: string }).text).slice(0, 300), source: typeof (payload.dialogue as { source?: unknown }).source === "string" ? (payload.dialogue as { source: string }).source.slice(0, 40) : "" } : null;
   return { diagnostics, clips, unsupported, dialogue };
 }
 
@@ -206,11 +210,12 @@ export function CharacterWorkspace({ resource, revisions, apply, locked }: {
   const viewport = useRef<HTMLDivElement>(null);
   // Layout follows the workspace's own width (it shares the page with the code editor in Split mode).
   const container = useRef<HTMLDivElement>(null);
-  const [wide, setWide] = useState(true);
+  const [width, setWidth] = useState(1200);
+  const wide = width >= Math.max(1000, 460 + (panels.left ? panels.leftWidth : 0) + (panels.right ? panels.rightWidth : 0));
   useEffect(() => {
     const element = container.current;
     if (!element) return;
-    const observer = new ResizeObserver(([entry]) => setWide(entry.contentRect.width >= 1000));
+    const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
@@ -552,10 +557,10 @@ export function CharacterWorkspace({ resource, revisions, apply, locked }: {
         {issues.slice(0, 6).map((issue) => <li key={issue.path + issue.message}><code>{issue.path}</code>: {issue.message}</li>)}</ul>}
       <div className={"grid min-h-0 flex-1 gap-2 " + (wide ? "" : "grid-cols-2 overflow-auto")}
         style={wide ? { gridTemplateColumns: [panels.left ? `${panels.leftWidth}px 6px` : "", "minmax(0,1fr)", panels.right ? `6px ${panels.rightWidth}px` : ""].filter(Boolean).join(" ") } : undefined}>
-        {panels.left && <aside className={"min-h-0 overflow-auto rounded border border-border " + (wide ? "" : "order-2 max-h-[28rem]")}>{hierarchy}</aside>}
+        {panels.left && <aside className={"min-h-0 overflow-auto rounded border border-border " + (wide ? "" : "order-2 max-h-[28rem]" + (width < 600 ? " col-span-2" : ""))}>{hierarchy}</aside>}
         {panels.left && wide && <Separator label="Resize hierarchy" value={panels.leftWidth} min={160} max={420} onChange={(value) => setPanels((current) => ({ ...current, leftWidth: value }))} />}
         <div className={"flex min-w-0 flex-col gap-2 " + (wide ? "min-h-0" : "order-1 col-span-2")}>
-          <div ref={viewport} className={"relative min-h-0 overflow-hidden rounded bg-black " + (wide ? "flex-1" : "h-[30rem]")} aria-label="Character viewport (drag to orbit, shift-drag to pan, wheel to zoom)">
+          <div ref={viewport} className={"relative min-h-0 overflow-hidden rounded bg-black " + (wide ? "flex-1" : "h-[clamp(20rem,48dvh,32rem)] shrink-0")} aria-label="Character viewport (drag to orbit, shift-drag to pan, wheel to zoom)">
             {session ? <VisualPreview runtime={session.runtime} resources={session.resources} resolveAssetUrl={resolveLibraryAsset} resourceInput={resourceInput}
               onResourceMessage={(message) => { const next = readReport(message); if (next) setReport(next); }} />
               : <p className="p-4 text-sm text-muted" role="status">{error || "Preparing the character runtime…"}</p>}
@@ -594,7 +599,7 @@ export function CharacterWorkspace({ resource, revisions, apply, locked }: {
           </>}
         </div>
         {panels.right && wide && <Separator invert label="Resize inspector" value={panels.rightWidth} min={240} max={480} onChange={(value) => setPanels((current) => ({ ...current, rightWidth: value }))} />}
-        {panels.right && <aside aria-label="Inspector" className={"min-h-0 overflow-auto rounded border border-border " + (wide ? "" : "order-3 max-h-[28rem]" + (panels.left ? "" : " col-span-2"))}>
+        {panels.right && <aside aria-label="Inspector" className={"min-h-0 overflow-auto rounded border border-border " + (wide ? "" : "order-3 max-h-[28rem]" + (panels.left && width >= 600 ? "" : " col-span-2"))}>
           {inspector()}
           <Panel title="Measured in this viewport">
             {diagnostics ? <dl className="grid grid-cols-2 gap-x-2 gap-y-0.5 text-xs tabular-nums">
