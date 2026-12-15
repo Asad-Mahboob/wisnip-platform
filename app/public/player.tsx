@@ -78,7 +78,10 @@ export default function Player({ host: suppliedHost, runtimeSource, entry, revis
   safeArea?: SafeArea;
 }) {
   const [localHost] = useState(() => new FlowHost());
-  const host = suppliedHost ?? localHost;
+  // The warmed Summary document has fixed dimensions and its own theme.
+  // Exploration and Library need the preview's content-height and theme
+  // handshake. Reuse verified bytes when available, never a mismatched realm.
+  const host = fitExploration || inheritTheme ? undefined : suppliedHost ?? localHost;
   useEffect(() => () => localHost.dispose(), [localHost]);
   const { blocked: platformBlocked, muted, setMuted, open, user, preferences, preview, flowHistory } = usePlatform();
   const inLibrary = !!onLibrary;
