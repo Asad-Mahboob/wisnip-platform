@@ -208,7 +208,8 @@ export function buildProceduralCharacter(document: CharacterDocument, lod: Lod):
     const limb = b.limbs * u;
     const sleeve = top === "blouse" ? 0.003 : top === "hoodie" ? 0.008 : 0.005;
     const rings: Ring[] = [
-      { center: add(ua, [-s * 0.03 * u, 0.006 * u, 0]), rx: (0.03 + sleeve) * limb, rz: (0.04 + sleeve) * limb },
+      // The rounded cap starts inside the torso, below the slope from shoulder to neck.
+      { center: add(ua, [-s * 0.016 * u, -0.012 * u, 0]), rx: (0.026 + sleeve) * limb, rz: (0.034 + sleeve) * limb },
       { center: add(ua, [-s * 0.012 * u, -0.004 * u, 0]), rx: (0.048 + sleeve) * limb, rz: (0.05 + sleeve) * limb },
       { center: lerp(ua, la, 0.3), rx: (0.044 + sleeve) * limb, rz: (0.045 + sleeve) * limb },
       { center: lerp(ua, la, 0.75), rx: (0.038 + sleeve) * limb, rz: (0.04 + sleeve) * limb },
@@ -228,9 +229,11 @@ export function buildProceduralCharacter(document: CharacterDocument, lod: Lod):
       { center: at(0.05), rx: 0.019 * limb, rz: 0.03 * limb },
       { center: at(0.32, 0.002 * u), rx: 0.017 * limb, rz: 0.036 * limb },
       { center: at(0.52, 0.003 * u), rx: 0.016 * limb, rz: 0.035 * limb },
-      { center: at(0.78, 0.004 * u), rx: 0.012 * limb, rz: 0.03 * limb },
-      { center: at(0.98, 0.006 * u), rx: 0.008 * limb, rz: 0.02 * limb },
-    ], { segments: S, weights: chainWeights([{ bone: bone(L("LowerArm")), position: la }, { bone: bone(L("Hand")), position: hd }]), side: [1, 0, 0], capStart: true, capEnd: true, capDepth: 0.008 * u });
+      { center: at(0.78, 0.004 * u), rx: 0.013 * limb, rz: 0.031 * limb },
+      { center: at(0.92, 0.005 * u), rx: 0.011 * limb, rz: 0.026 * limb },
+      // Rounded fingertips: a thin tip would be swallowed by its own outline.
+      { center: at(0.99, 0.006 * u), rx: 0.008 * limb, rz: 0.018 * limb },
+    ], { segments: S, weights: chainWeights([{ bone: bone(L("LowerArm")), position: la }, { bone: bone(L("Hand")), position: hd }]), side: [1, 0, 0], capStart: true, capEnd: true, capDepth: 0.012 * u });
     loft(region("skin"), [
       { center: add(at(0.12), [-s * 0.004 * u, 0, 0.02 * u]), rx: 0.011 * limb, rz: 0.011 * limb },
       { center: add(at(0.32), [-s * 0.008 * u, 0, 0.034 * u]), rx: 0.009 * limb, rz: 0.009 * limb },
@@ -319,6 +322,9 @@ export function buildProceduralCharacter(document: CharacterDocument, lod: Lod):
     { center: add(J.neck, [0, -0.05 * u, -0.004 * u]), rx: 0.065 * u, rz: 0.058 * u },
     { center: add(J.neck, [0, -0.015 * u, -0.006 * u]), rx: 0.06 * u, rz: 0.054 * u },
     { center: add(J.neck, [0, 0.008 * u, -0.01 * u]), rx: 0.05 * u, rz: 0.046 * u },
+    // The lip rolls in to meet the neck, so the inside of the collar is never visible.
+    { center: add(J.neck, [0, 0.006 * u, -0.008 * u]), rx: 0.04 * u, rz: 0.039 * u },
+    { center: add(J.neck, [0, -0.004 * u, -0.006 * u]), rx: 0.038 * u, rz: 0.037 * u },
   ], { segments: S + 4, weights: chain("chest", "neck") });
   if (top !== "hoodie") {
     const knot = add(J.neck, [0, -0.045 * u, 0.058 * u]);

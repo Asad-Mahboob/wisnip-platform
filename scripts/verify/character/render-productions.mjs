@@ -24,14 +24,14 @@ const { captureFrames } = await import(pathToFileURL(file).href);
 const read = (path) => JSON.parse(readFileSync(resolve(root, path), "utf8"));
 const resources = [read("content/characters/mirei-hoshikawa.resource.json"), read("content/characters/bright-greeting.animation.resource.json")];
 const jobs = [
-  ["hello-sunset", read("content/characters/demos/mirei-hello-sunset.production.json"), [15, 75, 120, 160, 200, 240, 285, 330, 390, 450, 560, 680]],
+  ["hello-sunset", read("content/characters/demos/mirei-hello-sunset.production.json"), [15, 60, 105, 150, 180, 230, 260, 300, 345, 400, 470, 520, 600, 690]],
   ["two-instances", read("content/characters/demos/mirei-two-instances.production.json"), [0, 45, 90, 150, 210]],
 ];
 const report = {};
 for (const [name, production, frames] of jobs) {
   const started = Date.now();
   const captured = await captureFrames(production, frames, { width: Number(width), height: Number(height) }, resources, {},
-    AbortSignal.timeout(600_000), { format: "png", analyze: true, maxFrames: 16, frameTimeoutMs: 60_000 });
+    AbortSignal.timeout(600_000), { format: "png", analyze: true, maxFrames: 20, frameTimeoutMs: 60_000 });
   const list = captured.frames ?? captured;
   report[name] = { ms: Date.now() - started, errors: captured.errors, frames: [] };
   for (const frame of list) {

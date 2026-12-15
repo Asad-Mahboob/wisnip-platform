@@ -3,7 +3,7 @@ import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import { createProduction, createScene } from "../app/production";
 import { PreparedResources, type Resource } from "../app/resources";
-import { createCharacter, CharacterInstance } from "../app/runtime/character/instance";
+import { autoClavicle, createCharacter, CharacterInstance } from "../app/runtime/character/instance";
 import * as characters from "../app/runtime/character/extension";
 import { geometryCacheDiagnostics } from "../app/runtime/character/shared-geometry";
 import { solveTwoBone } from "../app/runtime/character/ik";
@@ -180,5 +180,21 @@ describe("character instances", () => {
     const restyled = createCharacter(document, { parameters: { eyeColor: "#3c8fd6" }, quality: "low" });
     expect(restyled.document.face.iris).toBe("#3c8fd6");
     restyled.dispose();
+  });
+});
+
+describe("automatic clavicle", () => {
+  it("moves part of a large sideways raise into the shoulder, keeping the total raise", () => {
+    const joints = { leftUpperArm: [0, 0, 100], rightUpperArm: [0, 0, -100], leftHand: [5, 0, 0] } as Parameters<typeof autoClavicle>[0];
+    const result = autoClavicle(joints);
+    expect(result.leftShoulder![2]).toBeCloseTo(22);
+    expect(result.leftUpperArm![2] + result.leftShoulder![2]).toBeCloseTo(100);
+    expect(result.rightShoulder![2]).toBeCloseTo(-22);
+    expect(result.leftHand).toEqual([5, 0, 0]);
+    expect(joints.leftShoulder).toBeUndefined(); // the input pose is not mutated
+  });
+  it("leaves arms at or below 45 degrees untouched", () => {
+    const joints = { leftUpperArm: [0, 0, 45], rightUpperArm: [0, 0, -30] } as Parameters<typeof autoClavicle>[0];
+    expect(autoClavicle(joints)).toBe(joints);
   });
 });

@@ -316,6 +316,7 @@ export function VisualPreview(props: VisualPreviewProps) {
 
     let sandboxStarted = false;
     let firstFrameAcknowledged = false;
+    let handoverFrame: number | undefined;
     let firstFrame: number | undefined;
     const startupStarted = performance.now();
     const startup = { sandboxReadyMs: null as number | null, assetsReadyMs: null as number | null,
@@ -812,7 +813,13 @@ export function VisualPreview(props: VisualPreviewProps) {
               clock.status === "playing") {
               startup.firstAnimatedMs = performance.now() - startupStarted;
             }
-            if (frame !== undefined) frameCallback.current?.(frame);
+            // A frame rendered during a scene handover is still behind the outgoing scene's
+            // picture: it counts as rendered (on screen) only once the sandbox presents the
+            // incoming scene. Export capture relies on this to never record the old scene.
+            if (frame !== undefined) {
+              if (message.handover) handoverFrame = frame;
+              else { handoverFrame = undefined; frameCallback.current?.(frame); }
+            }
             const metrics = transport.getMetrics();
             const replacedFrames = Math.max(
               0,
@@ -893,6 +900,7 @@ export function VisualPreview(props: VisualPreviewProps) {
       if (message?.type === "wisnip:scene-presented") {
         if (typeof message.waitedMs === "number" && Number.isFinite(message.waitedMs))
           runtime.performance.presentScene(performance.now(), Math.max(0, message.waitedMs));
+        if (handoverFrame !== undefined) { const frame = handoverFrame; handoverFrame = undefined; frameCallback.current?.(frame); }
         return;
       }
 

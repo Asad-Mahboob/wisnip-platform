@@ -34,7 +34,7 @@ function lodFor(quality: CharacterOptions["quality"]): CharacterQuality {
   return "high";
 }
 
-const OUTLINE_WIDTH: Record<Region, number> = { face: 0.75, skin: 0.8, hair: 1, top: 1, bottom: 1, legs: 0.9, shoes: 1, accent: 0.6, accessory: 0.8 };
+const OUTLINE_WIDTH: Record<Region, number> = { face: 0.75, skin: 0.5, hair: 1, top: 1, bottom: 1, legs: 0.9, shoes: 1, accent: 0.6, accessory: 0.8 };
 const LIGHTING_KEYS = ["direction", "key", "ambient", "rimColor", "rim"] as const;
 
 export type CharacterLighting = { direction?: Euler; key?: string; ambient?: string; rimColor?: string; rim?: number };
@@ -390,9 +390,10 @@ export class CharacterInstance {
 
   /** Applies a pose to the joints and the placement to the body. Spring-chain bones go to rest. */
   private applyPose(pose: Pose, position: Euler, yaw: number) {
+    const joints = autoClavicle(pose.joints);
     for (const joint of JOINTS) {
       const bone = this.bones.get(joint)!;
-      const rotation = pose.joints[joint];
+      const rotation = joints[joint];
       if (rotation) bone.rotation.set(rotation[0] * DEG, rotation[1] * DEG, rotation[2] * DEG, "XYZ");
       else bone.quaternion.identity();
     }
@@ -566,6 +567,25 @@ export class CharacterInstance {
     this.meshes.clear();
     this.bones.clear();
   }
+}
+
+/**
+ * Automatic clavicle: past 45° of sideways raise, part of the extra raise is carried by the shoulder
+ * joint, as a real shoulder girdle does. This keeps the armpit from folding when arms go overhead.
+ * Pure function of the pose, so it is deterministic and applies to every clip and performance.
+ */
+export function autoClavicle(joints: Pose["joints"]): Pose["joints"] {
+  let result = joints;
+  for (const [side, sign] of [["left", 1], ["right", -1]] as const) {
+    const arm = joints[`${side}UpperArm`];
+    if (!arm || arm[2] * sign <= 45) continue;
+    const transfer = Math.min(28, (arm[2] * sign - 45) * 0.4) * sign;
+    const shoulder = joints[`${side}Shoulder`] ?? [0, 0, 0];
+    if (result === joints) result = { ...joints };
+    result[`${side}UpperArm`] = [arm[0], arm[1], arm[2] - transfer];
+    result[`${side}Shoulder`] = [shoulder[0], shoulder[1], shoulder[2] + transfer];
+  }
+  return result;
 }
 
 export function createCharacter(document: CharacterDocument | unknown, options?: CharacterOptions) {

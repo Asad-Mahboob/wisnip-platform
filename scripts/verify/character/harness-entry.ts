@@ -6,7 +6,7 @@ import { createCharacterDocument } from "../../../app/character/definition";
 
 declare global { interface Window { renderShot(options: Shot): Promise<string>; documentOverride?: unknown } }
 type Shot = { width: number; height: number; yaw: number; target: "full" | "face" | "upper"; time: number; expression?: string;
-  performance?: unknown; document?: unknown; wireframe?: boolean; gaze?: [number, number, number] | "camera"; preset?: string; faceChannels?: Record<string, number> };
+  performance?: unknown; document?: unknown; wireframe?: boolean; outlines?: boolean; gaze?: [number, number, number] | "camera"; preset?: string; faceChannels?: Record<string, number> };
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
 renderer.setPixelRatio(1);
@@ -26,6 +26,7 @@ window.renderShot = async (shot: Shot) => {
   if (shot.gaze) character.setGaze(shot.gaze);
   if (shot.preset) character.applyRenderPreset(shot.preset as never);
   if (shot.wireframe) character.setDebug({ wireframe: true, outlines: false });
+  if (shot.outlines === false) character.setDebug({ outlines: false });
   character.update(shot.time);
   const head = character.getHeadCenter();
   const target = shot.target === "face" ? head : shot.target === "upper" ? head.clone().setY(head.y - 0.22) : new THREE.Vector3(0, 0.82, 0);
