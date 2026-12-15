@@ -1,4 +1,4 @@
-import { themeSchema } from "../public/theme";
+import { themeSchema } from "../public/theme-schema";
 import { artworkSchema as artwork } from "./artwork";
 import { z } from "zod";
 

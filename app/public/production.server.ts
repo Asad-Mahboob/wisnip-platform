@@ -33,7 +33,7 @@ export async function readAuthorizedProductionDetails(db: PublicDb, entry: strin
   // Text is read from the authored source before precompilation replaces it
   // with executable code. Both are cached per immutable revision.
   const text = extractProductionText(result.production);
-  precompileProduction(result.production);
+  await precompileProduction(result.production);
   const item = { production: result.production, text, bytes: Buffer.byteLength(JSON.stringify(result.production)) };
   if (item.bytes <= productionBudget && !productions.has(revision)) {
     while (productionBytes + item.bytes > productionBudget || productions.size >= 24) {

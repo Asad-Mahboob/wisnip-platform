@@ -42,6 +42,7 @@ export function scheduleTone(
   destination: AudioNode,
   startTime: number,
   options: ToneOptions,
+  panners?: Map<number, StereoPannerNode>,
 ): void {
   const {
     frequency,
@@ -80,17 +81,21 @@ export function scheduleTone(
 
   const gain = context.createGain();
 
-  const panner = context.createStereoPanner();
+  const position = Math.max(-1, Math.min(1, pan));
+  let panner = panners?.get(position);
+  if (!panner) {
+    panner = context.createStereoPanner();
+    panner.pan.value = position;
+    panner.connect(destination);
+    panners?.set(position, panner);
+  }
 
   oscillator.type = waveform;
 
   oscillator.frequency.setValueAtTime(frequency, startTime);
 
-  panner.pan.value = Math.max(-1, Math.min(1, pan));
-
   oscillator.connect(gain);
   gain.connect(panner);
-  panner.connect(destination);
 
   const endTime = startTime + duration;
 
@@ -116,6 +121,6 @@ export function scheduleTone(
   oscillator.onended = () => {
     oscillator.disconnect();
     gain.disconnect();
-    panner.disconnect();
+    if (!panners) panner.disconnect();
   };
 }

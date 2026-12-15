@@ -29,7 +29,7 @@ export function visualAssetIdentity(resource: Resource): string {
   return JSON.stringify([resource.id, resource.revisionId]);
 }
 
-export function hasVisualBinary(resources: PreparedResources): boolean {
+export function hasVisualBinary(resources: Pick<PreparedResources, "getAll">): boolean {
   function visit(entry: ResolvedResource): boolean {
     return isVisualBinary(entry.resource) || Object.values(entry.dependencies).some(visit);
   }
@@ -37,7 +37,7 @@ export function hasVisualBinary(resources: PreparedResources): boolean {
 }
 
 export async function prepareVisualModels(
-  resources: PreparedResources,
+  resources: Pick<PreparedResources, "getAll">,
   loader: AssetLoader,
   signal?: AbortSignal,
 ): Promise<PreparedVisualModels> {

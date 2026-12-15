@@ -2,6 +2,7 @@ import type { CodeModule, Production, VisualElement } from "../../production";
 import type { Resource } from "../../resources/types";
 import { sourceDigest } from "./compiler";
 import { transpileVisual } from "./typescript-transpiler";
+import { setImmediate } from "node:timers/promises";
 
 // Published documents are immutable per revision, so transpiling once on the
 // server lets public players skip the multi-megabyte TypeScript compiler.
@@ -22,17 +23,30 @@ function attach(module: CodeModule | undefined): void {
   module.compiled = { hash: sourceDigest(module), code: result.code };
 }
 
-function visit(visuals: VisualElement[]): void {
+function* visualModules(visuals: VisualElement[]): Generator<CodeModule> {
   for (const visual of visuals) {
-    attach(visual.code);
-    visit(visual.children);
+    if (visual.code) yield visual.code;
+    yield* visualModules(visual.children);
   }
 }
 
-export function precompileProduction(production: Production): Production {
+function* productionModules(production: Production) {
   for (const scene of production.scenes) {
-    attach(scene.code);
-    visit(scene.visuals);
+    if (scene.code) yield scene.code;
+    yield* visualModules(scene.visuals);
+  }
+}
+
+// A cache miss can require many synchronous TypeScript compilations while
+// the browser is requesting player chunks from the same Node event loop.
+export async function precompileProduction(production: Production): Promise<Production> {
+  let start = performance.now();
+  for (const module of productionModules(production)) {
+    if (performance.now() - start >= 8) {
+      await setImmediate();
+      start = performance.now();
+    }
+    attach(module);
   }
   return production;
 }

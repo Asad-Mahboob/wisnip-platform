@@ -219,6 +219,7 @@ function Feed({ loaderData }: Route.ComponentProps) {
       const meta = row?.querySelector(".wp-flow-meta")?.getBoundingClientRect();
       const caption = row?.querySelector(".wp-flow-caption")?.getBoundingClientRect();
       if (!frame || !meta || !caption || !frame.height) return;
+      if (frame.width > 0) host.initialBox = { width: frame.width, height: frame.height };
       // The caption reserves its tallest state (two title lines on phones), so these insets are
       // the same for every Flow. The phone actions column is documented, not inset: it covers
       // only the right edge above the caption (docs/flow-playback/authoring.md).
@@ -230,7 +231,7 @@ function Feed({ loaderData }: Route.ComponentProps) {
     const observer = new ResizeObserver(measure);
     observer.observe(root);
     return () => observer.disconnect();
-  }, [entryIds.length > 0, desktop]);
+  }, [entryIds.length > 0, desktop, host]);
   useEffect(() => {
     const visible = new Map<string, IntersectionObserverEntry>();
     const observer = new IntersectionObserver(changes => {

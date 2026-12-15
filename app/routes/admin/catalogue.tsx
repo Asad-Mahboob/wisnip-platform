@@ -1,5 +1,5 @@
 import { validatedMutationOrigin } from "../../lib/request-origin.server";
-import { paletteKeys } from "../../public/theme";
+import { paletteKeys } from "../../public/theme-schema";
 import { CatalogueListing } from "../../components/admin/catalogue-listing";
 import { ManagementDialog, SearchCombobox } from "../../components/admin/management-interactions";
 import { AvatarEditor, ArtworkEditor } from "../../components/admin/catalogue-media";

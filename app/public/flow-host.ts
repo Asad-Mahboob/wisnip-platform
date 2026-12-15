@@ -27,6 +27,10 @@ function createFrame(source: Promise<InlineRuntime | undefined>) {
 
 /** One active clock and one clean standby realm. Never recycle an authored Window. */
 export class FlowHost {
+  // The feed measures the same full-bleed slot for its overlay insets.
+  // Seed the first preview render without a synchronous layout during mount.
+  initialBox?: { width: number; height: number };
+
   private download?: AbortController;
   private source?: Promise<InlineRuntime | undefined>;
   private verified?: InlineRuntime;

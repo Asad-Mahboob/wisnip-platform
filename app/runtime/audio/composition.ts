@@ -53,13 +53,16 @@ export async function renderComposition(
   // Building thousands of nodes is synchronous; nothing renders until
   // startRendering, so release the thread between short batches.
   let slice = performance.now();
+  // Mono voices with identical static pan can share one linear stereo mix.
+  // Keep the graph local to this offline render and its master gain.
+  const panners = new Map<number, StereoPannerNode>();
 
   for (const note of notes) {
     if (note.startTime < 0 || note.startTime >= duration) {
       continue;
     }
 
-    scheduleTone(context, master, note.startTime, note);
+    scheduleTone(context, master, note.startTime, note, panners);
 
     if (performance.now() - slice > 8) {
       await yieldToMain();

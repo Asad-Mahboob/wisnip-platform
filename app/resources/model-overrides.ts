@@ -13,7 +13,7 @@ export const modelOverridesSchema = z.record(z.string().regex(/^0(?:\/[0-9]+)*$/
 export type ModelOverride = z.infer<typeof modelOverrideSchema>;
 export type ModelOverrides = z.infer<typeof modelOverridesSchema>;
 
-export const modelInspectionSchema = z.strictObject({
+export const modelInspectionSchema = z.lazy(() => z.strictObject({
   nodes: z.array(z.strictObject({
     id: z.string().regex(/^0(?:\/[0-9]+)*$/).max(200),
     name: z.string().max(200),
@@ -26,5 +26,5 @@ export const modelInspectionSchema = z.strictObject({
     color: z.string().regex(/^#[0-9a-f]{6}$/i).nullable(),
   })).max(1000),
   clips: z.array(z.strictObject({ name: z.string().max(200), duration: z.number().nonnegative() })).max(100),
-});
+}));
 export type ModelInspection = z.infer<typeof modelInspectionSchema>;

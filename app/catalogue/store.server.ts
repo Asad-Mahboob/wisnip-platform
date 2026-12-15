@@ -1,4 +1,4 @@
-import { paletteKeys } from "../public/theme";
+import { paletteKeys } from "../public/theme-schema";
 import { sanitizeAvatar } from "./avatar";
 import { artworkFields } from "./artwork";
 import { MEDIA_BUCKET } from "../resources/media.server";

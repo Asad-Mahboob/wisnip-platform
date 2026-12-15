@@ -39,7 +39,7 @@ function getModuleId(
 }
 
 export function compileVisualResources(
-  prepared: PreparedResources,
+  prepared: Pick<PreparedResources, "getAll">,
 ): CompiledVisualResources {
   const modules = new Map<string, ExecutableVisualModule>();
 

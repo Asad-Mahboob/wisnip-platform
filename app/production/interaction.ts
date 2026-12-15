@@ -95,7 +95,7 @@ export const interactionConditionSchema: z.ZodType<InteractionCondition> = z.laz
   z.strictObject({ checkpoint: id, outcome: id }),
 ]));
 
-export const interactionSchema = z.strictObject({
+export const interactionSchema = z.lazy(() => z.strictObject({
   version: z.literal(1),
   variables: z.array(z.strictObject({
     key, label,
@@ -127,7 +127,7 @@ export const interactionSchema = z.strictObject({
   })).max(INTERACTION_LIMITS.regions),
   routes: z.array(z.strictObject({ sceneId: id, when: interactionConditionSchema })).max(INTERACTION_LIMITS.routes),
   sounds: z.array(z.strictObject({ id, audioElementId: id })).max(INTERACTION_LIMITS.sounds),
-});
+}));
 
 export function emptyInteraction(): InteractionDefinition {
   return { version: 1, variables: [], checkpoints: [], regions: [], routes: [], sounds: [] };

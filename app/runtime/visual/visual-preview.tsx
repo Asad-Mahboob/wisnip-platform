@@ -29,6 +29,8 @@ import { presentationTokens, type PresentationTheme } from "./presentation-theme
 
 import type { TransportMetrics } from "./transport";
 
+function ignoreStatus() {}
+
 const publicVisualAssets = new AssetCache(32 * 1024 * 1024);
 
 // Studio prepares upcoming scenes' shaders as soon as the visible scene has
@@ -154,15 +156,24 @@ export function VisualPreview(props: VisualPreviewProps) {
 
   const [ready, setReady] = useState(false);
 
-  const [box, setBox] = useState<{ width: number; height: number }>();
+  const initialBox = useRef(props.host?.initialBox);
+  const [box, setBox] = useState(initialBox.current);
   const displayScale = useRef(1);
   const [expandedHeight, setExpandedHeight] = useState<number>();
 
-  const [status, setStatus] = useState("Initializing Visual Runtime...");
+  const [status, updateStatus] = useState("Initializing Visual Runtime...");
+  const setStatus = props.quietStatus ? ignoreStatus : updateStatus;
 
   // Read-only: the runtime's own validated production (a deep copy of a large definition per mount is avoidable work).
   const production = useMemo(() => runtime.getProductionRef() as Production, [runtime]);
   const [transpilerReady, setTranspilerReady] = useState(hasVisualTranspiler);
+  // Keep one private, detached snapshot for the read-only visual passes.
+  // AssetLoader still receives the registry with its defensive copy semantics.
+  const visualResources = useMemo(() => {
+    if (!resources) return;
+    const entries = resources.getAll();
+    return { getAll: () => entries };
+  }, [resources]);
   const tier = useMemo(() => qualityTier(function* () {
     for (const scene of production.scenes) {
       if (scene.code) yield scene.code.source;
@@ -174,16 +185,16 @@ export function VisualPreview(props: VisualPreviewProps) {
       };
       yield* visit(scene.visuals);
     }
-    for (const entry of resources?.getAll() ?? []) {
+    for (const entry of visualResources?.getAll() ?? []) {
       const source = entry.resolved.resource.source;
       if (source.type === "code") yield source.code.source;
     }
-  }()), [production, resources]);
+  }()), [production, visualResources]);
 
   const compilation = useMemo(() => {
     try {
       return {
-        resources: resources ? compileVisualResources(resources) : undefined,
+        resources: visualResources ? compileVisualResources(visualResources) : undefined,
 
         error: null,
         pending: false,
@@ -199,7 +210,7 @@ export function VisualPreview(props: VisualPreviewProps) {
         pending: false,
       };
     }
-  }, [resources, production, transpilerReady]);
+  }, [visualResources, production, transpilerReady]);
 
   useEffect(() => {
     if (!hasVisualTranspiler() && productionNeedsTranspiler(production))
@@ -233,7 +244,7 @@ export function VisualPreview(props: VisualPreviewProps) {
       setBox(previous => previous && previous.width === next.width && previous.height === next.height ? previous : next);
     };
 
-    fit({ width: wrapper.clientWidth, height: wrapper.clientHeight });
+    if (!initialBox.current) fit({ width: wrapper.clientWidth, height: wrapper.clientHeight });
 
     const observer = new ResizeObserver((entries) => fit(entries[0].contentRect));
 
@@ -652,7 +663,7 @@ export function VisualPreview(props: VisualPreviewProps) {
     }
 
     async function downloadModels() {
-      if (!resources || !hasVisualBinary(resources)) return null;
+      if (!resources || !visualResources || !hasVisualBinary(visualResources)) return null;
       if (!resolveAssetUrl) throw new Error("Binary visual resources require an asset URL resolver.");
 
       setStatus("Downloading visual assets...");
@@ -662,7 +673,7 @@ export function VisualPreview(props: VisualPreviewProps) {
         sharedCache: sharedAssetCache ?? (cachePublicAssets ? publicVisualAssets : undefined),
         cacheBytes: cachePublicAssets ? 16 * 1024 * 1024 : undefined,
       });
-      return prepareVisualModels(resources, assetLoader, controller.signal);
+      return prepareVisualModels(visualResources, assetLoader, controller.signal);
     }
 
     const models = downloadModels();
@@ -906,7 +917,7 @@ export function VisualPreview(props: VisualPreviewProps) {
 
     if (!props.host) setDocument(createSandboxDocument(window.location.origin, inlineRuntime, publicInteractions, fitWidth, studioSelection, inheritTheme));
 
-    setSandboxVersion((version) => version + 1);
+    if (!props.host) setSandboxVersion((version) => version + 1);
 
     startTimeout("Visual Runtime failed to initialize.", 10000);
 
@@ -957,7 +968,7 @@ export function VisualPreview(props: VisualPreviewProps) {
       readyRef.current = false;
       runtime.setVisualReady(false);
     };
-  }, [props.host, runtime, production, compilation, resources, resolveAssetUrl, fixedQuality, inlineRuntime, publicInteractions, cachePublicAssets, sharedAssetCache, fitWidth, height, studioSelection, inheritTheme, tier]);
+  }, [props.host, runtime, production, compilation, resources, visualResources, resolveAssetUrl, fixedQuality, inlineRuntime, publicInteractions, cachePublicAssets, sharedAssetCache, fitWidth, height, studioSelection, inheritTheme, tier]);
 
   return (
     <div

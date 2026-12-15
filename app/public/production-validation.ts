@@ -1,3 +1,5 @@
+import { rememberPrecompiledCheck } from "../runtime/visual/precompiled";
+import type { CodeModule } from "../production/types";
 import type { Production } from "../production";
 import { validateProduction } from "../production/validation";
 import type { Resource } from "../resources/types";
@@ -7,7 +9,7 @@ import { isRawJson, type RawJson } from "./playback-request";
 type Issue = { path: string; message: string };
 type Kind = "production" | "resource";
 export type ValidationRequest = { id: number; kind: Kind; value?: unknown; json?: string };
-export type ValidationResponse = { id: number; value: Production | Resource } | { id: number; issues: Issue[] };
+export type ValidationResponse = { id: number; value: Production | Resource; checked?: CodeModule[] } | { id: number; issues: Issue[] };
 
 type Pending = { kind: Kind; input: unknown; resolve(value: unknown): void; reject(error: Error): void };
 
@@ -64,8 +66,11 @@ function connect() {
       const request = pending.get(event.data.id);
       if (!request) return;
       pending.delete(event.data.id);
-      if ("value" in event.data) request.resolve(event.data.value);
-      else request.reject(invalid(request.kind, event.data.issues));
+      if ("value" in event.data) {
+        // The single structured clone preserves identity with the scene tree.
+        for (const module of event.data.checked ?? []) rememberPrecompiledCheck(module, true);
+        request.resolve(event.data.value);
+      } else request.reject(invalid(request.kind, event.data.issues));
     };
     created.onerror = event => {
       event.preventDefault();

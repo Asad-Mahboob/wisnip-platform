@@ -1,36 +1,39 @@
 import { z } from "zod";
 
-const vector = z.tuple([z.number(), z.number(), z.number()]);
-const color = z.string().regex(/^#[0-9a-f]{6}$/i);
-const positive = z.number().positive();
-const geometry = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("box"), width: positive, height: positive, depth: positive }),
-  z.strictObject({ kind: z.literal("sphere"), radius: positive }),
-  z.strictObject({ kind: z.literal("cylinder"), radius: positive, height: positive }),
-]);
-const material = z.strictObject({
-  color,
-  opacity: z.number().min(0).max(1),
-  roughness: z.number().min(0).max(1),
-  metalness: z.number().min(0).max(1),
-  emissive: color,
-  emissiveIntensity: z.number().nonnegative(),
+// Public playback validates in a worker. Build the authoring graph only when parsed.
+export const componentSchema = z.lazy(() => {
+  const vector = z.tuple([z.number(), z.number(), z.number()]);
+  const color = z.string().regex(/^#[0-9a-f]{6}$/i);
+  const positive = z.number().positive();
+  const geometry = z.discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("box"), width: positive, height: positive, depth: positive }),
+    z.strictObject({ kind: z.literal("sphere"), radius: positive }),
+    z.strictObject({ kind: z.literal("cylinder"), radius: positive, height: positive }),
+  ]);
+  const material = z.strictObject({
+    color,
+    opacity: z.number().min(0).max(1),
+    roughness: z.number().min(0).max(1),
+    metalness: z.number().min(0).max(1),
+    emissive: color,
+    emissiveIntensity: z.number().nonnegative(),
+  });
+  const base = {
+    id: z.string().min(1).max(100),
+    parentId: z.string().nullable(),
+    name: z.string().trim().min(1),
+    position: vector,
+    rotation: vector,
+    scale: vector,
+    visible: z.boolean(),
+  };
+  return z.discriminatedUnion("kind", [
+    z.strictObject({ ...base, kind: z.literal("group") }),
+    z.strictObject({ ...base, kind: z.literal("bone") }),
+    z.strictObject({ ...base, kind: z.literal("mesh"), geometry, material }),
+    z.strictObject({ ...base, kind: z.literal("light"), color, intensity: z.number().nonnegative() }),
+  ]);
 });
-const base = {
-  id: z.string().min(1).max(100),
-  parentId: z.string().nullable(),
-  name: z.string().trim().min(1),
-  position: vector,
-  rotation: vector,
-  scale: vector,
-  visible: z.boolean(),
-};
-export const componentSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ ...base, kind: z.literal("group") }),
-  z.strictObject({ ...base, kind: z.literal("bone") }),
-  z.strictObject({ ...base, kind: z.literal("mesh"), geometry, material }),
-  z.strictObject({ ...base, kind: z.literal("light"), color, intensity: z.number().nonnegative() }),
-]);
 export type ResourceComponent = z.infer<typeof componentSchema>;
 
 export const resourceAuthoringSchema = z.strictObject({

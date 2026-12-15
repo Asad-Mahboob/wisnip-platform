@@ -9,6 +9,41 @@ afterEach(() => {
 });
 
 describe("public validation client", () => {
+  it("only returns worker-checked modules whose compiled output matches the source", async () => {
+    const { sourceDigest, hasValidPrecompiled } = await import("../app/runtime/visual/precompiled");
+    const { createScene, createVisual } = await import("../app/production");
+    const production = createProduction("Bindings");
+    const scene = createScene("Opening", 60);
+    const source = { language: "javascript" as const, source: "return null" };
+    scene.code = { ...source, compiled: { code: source.source, hash: sourceDigest(source) } };
+    const visual = createVisual("Nested", 60);
+    visual.code = { ...scene.code, source: "return 1" };
+    scene.visuals = [visual];
+    production.scenes = [scene];
+    const postMessage = vi.fn();
+    const worker = { postMessage, onmessage: undefined as unknown as (event: MessageEvent) => void };
+    vi.stubGlobal("self", worker);
+    await import("../app/public/production-validation.worker");
+    worker.onmessage(new MessageEvent("message", { data: { id: 1, kind: "production", value: production } }));
+    const response = structuredClone(postMessage.mock.calls[0][0]);
+    expect(response.issues).toBeUndefined();
+    expect(response.checked).toHaveLength(1);
+    expect(response.checked[0]).toBe(response.value.scenes[0].code);
+    const cache = await import("../app/runtime/visual/precompiled");
+    const remember = vi.spyOn(cache, "rememberPrecompiledCheck");
+    vi.stubGlobal("Worker", class {
+      onmessage?: (event: MessageEvent) => void;
+      postMessage() { this.onmessage?.(new MessageEvent("message", { data: response })); }
+    });
+    const client = await import("../app/public/production-validation");
+    const received = await client.validateProductionOffThread(production);
+    expect(remember).toHaveBeenCalledExactlyOnceWith(received.scenes[0].code, true);
+    remember.mockRestore();
+    expect(hasValidPrecompiled(response.checked[0])).toBe(true);
+    response.checked[0].source = "changed";
+    expect(hasValidPrecompiled(response.checked[0])).toBe(false);
+  });
+
   it("applies the same schemas on this thread when workers are unavailable", async () => {
     vi.stubGlobal("Worker", undefined);
     const { validateProductionOffThread, validateResourceOffThread } = await import("../app/public/production-validation");
