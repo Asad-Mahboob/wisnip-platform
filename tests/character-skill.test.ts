@@ -43,7 +43,8 @@ describe("create_character_resource tool", () => {
     expect(tool.risk).toBe("draft");
     const calls: unknown[] = [];
     const db = { rpc: async (name: string, args: { p_document: { id: string; revisionId: string } }) => {
-      calls.push([name, args.p_document]);
+      expect(name).toBe("studio_save_resource_v2");
+      calls.push(args.p_document);
       return { data: { resourceId: args.p_document.id, revisionId: args.p_document.revisionId, deduplicated: false }, error: null };
     } };
     const ctx = { db, jobId: "job", emit: () => undefined } as never;
@@ -52,11 +53,21 @@ describe("create_character_resource tool", () => {
     const ok = await tool.run(input(mirei.source.data), ctx);
     expect(ok.ok).toBe(true);
     expect(calls).toHaveLength(1);
+    expect((await tool.run(input({}), ctx)).ok).toBe(false);
+    expect((await tool.run({ ...input(mirei.source.data), resourceId: mirei.id }, ctx)).ok).toBe(false);
     const bad = await tool.run(input({ ...mirei.source.data, body: { ...mirei.source.data.body, height: 9 } }), ctx);
     expect(bad.ok).toBe(false);
     expect(bad.summary).toContain("source.data.body.height");
     const rig = await tool.run(input({ ...mirei.source.data, rig: { source: "model", model: "body", boneMap: {}, morphMap: {}, scale: 1 } }), ctx);
     expect(rig.ok).toBe(false);
     expect(calls).toHaveLength(1);
+    const template = JSON.parse(section("## 1.").split("```json")[1].split("```")[0]);
+    expect((await tool.run(input(template), ctx)).ok).toBe(true);
+    const query = { select: () => query, eq: () => query, maybeSingle: async () => ({ data: { document: mirei } }) };
+    Object.assign(db, { from: () => query });
+    const revision = await tool.run({ ...input(mirei.source.data), resourceId: mirei.id, baseRevisionId: mirei.revisionId }, ctx);
+    expect(revision.ok).toBe(true);
+    expect(calls[2]).toMatchObject({ id: mirei.id, parameters: mirei.parameters, tags: mirei.tags, description: mirei.description });
+    expect(calls[2]).not.toMatchObject({ revisionId: mirei.revisionId });
   }, 30_000); // cold import of the AI tool modules is slow under full-suite parallel load
 });

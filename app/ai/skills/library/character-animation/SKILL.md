@@ -15,7 +15,123 @@ Wisnip has a character runtime, `@wisnip/characters`. Prefer it to hand-built pr
 
 ## 1. Find or create the character resource
 - `search_resources` with kind `character`, then `get_resource` (character and animation documents are returned whole). Reuse an existing character before creating one; keep its continuity notes (`document.notes`).
-- To create one, use `create_character_resource` with `kind: "character"` and a document whose `format` is `"wisnip-character"`. To revise one, pass `resourceId` and `baseRevisionId`. The document is validated, and errors come back with paths. Omitted sections take defaults. Fields:
+- To create one, use `create_character_resource` with `kind: "character"` and a document whose `format` is `"wisnip-character"`. For the selected resource, read the resource and revision IDs from page context and fetch that exact pair with `get_resource`. To revise it, pass both `resourceId` and `baseRevisionId` with the complete edited document. Omitted description, tags and parameter declarations carry forward. Explicit arrays replace those fields. Keep production references pinned unless the user asks to update them. The document is validated, and errors come back with paths. Supply all sections including version 1, mouthShapes and the maps below. Only notes are optional. Empty maps are valid. Start from this complete example and customise it.
+
+```json
+{
+  "format": "wisnip-character",
+  "version": 1,
+  "body": {
+    "height": 1.58,
+    "headScale": 1.06,
+    "shoulders": 0.96,
+    "hips": 1,
+    "waist": 0.95,
+    "chest": 0.95,
+    "limbs": 0.95,
+    "legLength": 1.04,
+    "armLength": 1
+  },
+  "skin": {
+    "color": "#fde6d8",
+    "shadow": "#eab0a2"
+  },
+  "face": {
+    "shape": "soft",
+    "eyeSize": 1.08,
+    "eyeSpacing": 0.98,
+    "eyeHeight": -0.1,
+    "eyeTilt": 0.1,
+    "iris": "#e39a3b",
+    "irisDark": "#6b2e14",
+    "pupil": 0.45,
+    "highlight": 1,
+    "lash": "#2b1a22",
+    "brow": "#3a2b45",
+    "browThickness": 0.9,
+    "mouthSize": 1,
+    "blush": "#ff8f8f"
+  },
+  "hair": {
+    "style": "long",
+    "bangs": "split",
+    "color": "#2f2a52",
+    "shadow": "#1b1736",
+    "highlight": "#8c84cc",
+    "length": 1.05,
+    "volume": 1.05
+  },
+  "outfit": {
+    "top": {
+      "style": "jacket",
+      "color": "#f6f4ef",
+      "shadow": "#bdb6cc",
+      "accent": "#c8324a"
+    },
+    "bottom": {
+      "style": "skirt",
+      "color": "#283a66",
+      "shadow": "#18223f"
+    },
+    "legs": {
+      "color": "#2c2832",
+      "shadow": "#18151c"
+    },
+    "shoes": {
+      "color": "#6a4232",
+      "shadow": "#3b231a"
+    },
+    "accessories": [
+      {
+        "type": "ribbon",
+        "color": "#c8324a"
+      },
+      {
+        "type": "hairclip",
+        "color": "#f2c14e"
+      }
+    ]
+  },
+  "rendering": {
+    "preset": "soft",
+    "bands": 2,
+    "softness": 0.08,
+    "shadowStrength": 0.7,
+    "rim": 0.55,
+    "rimColor": "#fff3e6",
+    "outline": 0.0035,
+    "outlineColor": "#2a1f2b",
+    "hairShine": 0.75,
+    "lightDirection": [
+      -0.45,
+      0.8,
+      0.6
+    ]
+  },
+  "secondary": {
+    "enabled": true,
+    "hairStiffness": 0.5,
+    "clothStiffness": 0.62,
+    "damping": 0.45,
+    "gravity": 1,
+    "wind": [
+      0,
+      0,
+      0
+    ]
+  },
+  "expressions": {},
+  "mouthShapes": {},
+  "clips": {},
+  "attachments": {},
+  "rig": {
+    "source": "procedural"
+  },
+  "bindings": {}
+}
+```
+
+Fields
   - `body` { height 1.1–2.3 m, headScale 0.7–1.5, shoulders, hips, waist (0.7–1.4), chest 0.6–1.5, limbs 0.7–1.4, legLength 0.8–1.25, armLength 0.85–1.2 }
   - `skin` { color, shadow }
   - `face` { shape soft|sharp|round, eyeSize 0.6–1.6, eyeSpacing 0.7–1.3, eyeHeight −1–1, eyeTilt −1–1, iris, irisDark, pupil 0.2–1, highlight 0–1, lash, brow, browThickness 0.4–2, mouthSize 0.5–1.6, blush }

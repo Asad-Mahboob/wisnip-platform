@@ -71,21 +71,25 @@ export const resourceTools = [
     name: "create_character_resource", risk: "draft", capability: "ai.use",
     description: "Create (or revise, with baseRevisionId) a programmable anime character (format wisnip-character) or a reusable animation clip (format wisnip-animation) as a data resource. Load the character-animation skill first for the document format. The document is validated; productions use a character with attach_resource and either a visual whose properties direct its stage (performance, camera, lighting) or scene code importing @wisnip/characters.",
     input: z.strictObject({
-      kind: z.enum(["character", "animation"]), name: z.string().trim().min(1).max(120), description: z.string().max(4000).default(""),
-      document: z.record(z.string(), z.any()), tags: z.array(z.string().max(40)).max(20).default([]),
+      kind: z.enum(["character", "animation"]), name: z.string().trim().min(1).max(120), description: z.string().max(4000).optional(),
+      document: z.record(z.string(), z.any()), tags: z.array(z.string().max(40)).max(20).optional(),
       parameters: z.array(z.strictObject({ name: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/), label: z.string().max(80),
-        type: z.enum(["color", "number"]), defaultValue: z.union([z.string(), z.number()]) })).max(32).default([]),
+        type: z.enum(["color", "number"]), defaultValue: z.union([z.string(), z.number()]) })).max(32).optional(),
       resourceId: uuid.optional(), baseRevisionId: uuid.optional(),
     }),
     async run(input, ctx) {
       const { semanticResourceIssues } = await import("../../character/document");
+      if (!!input.resourceId !== !!input.baseRevisionId)
+        return { ok: false, summary: "Revisions require both resourceId and baseRevisionId." };
+      if (input.document.format !== "wisnip-" + input.kind)
+        return { ok: false, summary: "Expected source.data.format to be wisnip-" + input.kind + "." };
       const base = input.resourceId && input.baseRevisionId ? validateResource(await loadResourceDocument(ctx.db, input.resourceId, input.baseRevisionId)) : null;
       if (base && (!base.success || base.resource.kind !== input.kind)) return { ok: false, summary: "The base revision is not a resource of this kind." };
       let resource = createResource(input.name, input.kind, { type: "data", data: input.document as never });
       if (base?.success) resource = { ...createResourceRevision(base.resource), name: input.name, source: { type: "data", data: input.document as never } };
-      resource.description = input.description;
-      resource.tags = input.tags;
-      resource.parameters = input.parameters.map((parameter) => ({ ...parameter, description: "", required: false, constraints: {} })) as never;
+      if (input.description !== undefined) resource.description = input.description;
+      if (input.tags) resource.tags = input.tags;
+      if (input.parameters) resource.parameters = input.parameters.map((parameter) => ({ ...parameter, description: "", required: false, constraints: {} })) as never;
       resource.metadata = { ...(base?.success ? base.resource.metadata : {}), createdBy: "ai", job: ctx.jobId };
       const parsed = validateResource(resource);
       if (!parsed.success) return { ok: false, summary: "Invalid resource: " + JSON.stringify(parsed.issues).slice(0, 800) };
