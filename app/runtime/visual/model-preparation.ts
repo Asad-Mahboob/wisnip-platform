@@ -69,28 +69,35 @@ export async function prepareVisualModels(
     aliases[entry.reference.id] = visualAssetIdentity(resource);
     if (resource.modelOverrides) overrides[entry.reference.id] = resource.modelOverrides;
   }
-  const batchSize = 3;
-  for (let offset = 0; offset < binaries.length; offset += batchSize) {
-    signal?.throwIfAborted();
-    const batch = binaries.slice(offset, offset + batchSize);
-    const downloads = await Promise.all(batch.map(resource => loader.loadResource(resource)));
-    signal?.throwIfAborted();
-    batch.forEach((resource, index) => {
-      const id = visualAssetIdentity(resource);
-      const loaded = downloads[index];
-      aliases[id] = id;
-      if (loaded.mimeType === "model/gltf-binary") {
-        models.set(id, { id, buffer: loaded.buffer });
-        if (resource.modelOverrides) overrides[id] = resource.modelOverrides;
-      } else {
-        assets.set(id, { id, buffer: loaded.buffer, mimeType: loaded.mimeType });
+  // Bound concurrency without imposing a barrier between batches.
+  let cursor = 0;
+  let failed = false;
+  async function worker(): Promise<void> {
+    try {
+      while (!failed && cursor < binaries.length) {
+        signal?.throwIfAborted();
+        const resource = binaries[cursor++];
+        const loaded = await loader.loadResource(resource);
+        signal?.throwIfAborted();
+        const id = visualAssetIdentity(resource);
+        aliases[id] = id;
+        if (loaded.mimeType === "model/gltf-binary") {
+          models.set(id, { id, buffer: loaded.buffer });
+          if (resource.modelOverrides) overrides[id] = resource.modelOverrides;
+        } else {
+          assets.set(id, { id, buffer: loaded.buffer, mimeType: loaded.mimeType });
+        }
       }
-    });
+    } catch (error) {
+      failed = true;
+      throw error;
+    }
   }
+  await Promise.all(Array.from({ length: Math.min(3, binaries.length) }, worker));
 
   return {
-    models: [...models.values()], aliases,
-    ...(assets.size ? { assets: [...assets.values()] } : {}),
+    models: binaries.flatMap(resource => { const model = models.get(visualAssetIdentity(resource)); return model ? [model] : []; }), aliases,
+    ...(assets.size ? { assets: binaries.flatMap(resource => { const asset = assets.get(visualAssetIdentity(resource)); return asset ? [asset] : []; }) } : {}),
     ...(Object.keys(overrides).length ? { overrides } : {}),
   };
 }

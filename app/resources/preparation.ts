@@ -111,7 +111,10 @@ export async function prepareResources(
 
   report(0, null);
 
-  const batchSize = 4;
+  // Match the public resource resolver's bounded batch capacity. Resolve a
+  // complete batch concurrently rather than serializing groups of four.
+  // Preserve ordering, cancellation and full validation before publication.
+  const batchSize = 16;
   for (let index = 0; index < total; index += batchSize) {
     assertAvailable();
     let completed = prepared.length;

@@ -1,11 +1,11 @@
 import type { SafeArea } from "../runtime/visual/viewport";
-import type { FlowHost } from "./flow-host";
+import { FlowHost } from "./flow-host";
 import { samplePlayback, viewingLevel, type PlaybackSample } from "./flow-history";
 import { Skeleton } from "./skeleton";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Captions, Maximize, Pause, Play, Volume2, VolumeX } from "lucide-react";
 import type { JsonObject, Production } from "../production";
-import { ProductionRuntime, type RuntimeSnapshot } from "../runtime/production-runtime";
+import { ProductionRuntime, prepareRuntimeServices, type RuntimeSnapshot } from "../runtime/production-runtime";
 import { AudioBufferCache } from "../runtime/audio/buffer-cache";
 import type { AssetUrlResolver, Resource } from "../resources";
 import { resolveAudioAsset } from "../resources/audio-resolver";
@@ -64,7 +64,7 @@ function readableSubtitle(style: JsonObject): CSSProperties {
   return { ...authored, fontSize: `max(var(--wp-subtitle-min, 1rem), ${authored.fontSize})` };
 }
 
-export default function Player({ host, runtimeSource, entry, revision, active, playbackEnabled = true, mode, opening, start = 0, onPlayingChange, onPlayIntent, onPreparedChange, onFormat, reveal = true, fitExploration = false, onLibrary, inheritTheme, safeArea }: {
+export default function Player({ host: suppliedHost, runtimeSource, entry, revision, active, playbackEnabled = true, mode, opening, start = 0, onPlayingChange, onPlayIntent, onPreparedChange, onFormat, reveal = true, fitExploration = false, onLibrary, inheritTheme, safeArea }: {
   host?: FlowHost;
   runtimeSource?: FlowHost["runtimeSource"];
   entry: string; revision: string; active: boolean; playbackEnabled?: boolean; mode: "flow" | "journey" | "background" | "exploration";
@@ -77,6 +77,9 @@ export default function Player({ host, runtimeSource, entry, revision, active, p
   /** Insets covered by the host's overlays (CSS pixels), for responsive productions. */
   safeArea?: SafeArea;
 }) {
+  const [localHost] = useState(() => new FlowHost());
+  const host = suppliedHost ?? localHost;
+  useEffect(() => () => localHost.dispose(), [localHost]);
   const { blocked: platformBlocked, muted, setMuted, open, user, preferences, preview, flowHistory } = usePlatform();
   const inLibrary = !!onLibrary;
   const blocked = platformBlocked && !inLibrary;
@@ -218,6 +221,8 @@ export default function Player({ host, runtimeSource, entry, revision, active, p
     const streamed: Promise<RawJson | null> | undefined = !fresh ? undefined
       : taken ?? openingSnapshot.current!.then(json => typeof json === "string" ? rawJson(json) : null);
     const request = streamed ? streamed.catch(() => null).then(production => production ?? fetchProduction()) : fetchProduction();
+    // Allocate the independent engine services during delivery, not after validation.
+    const services = prepareRuntimeServices();
     const diagnostic = (event: string, detail?: string) => {
       if (!abort.signal.aborted) playbackDiagnostic(event, { mode, entry, revision, attempt, detail });
     };
@@ -237,10 +242,12 @@ export default function Player({ host, runtimeSource, entry, revision, active, p
     void loadVisualPreview().then(module => {
       if (abort.signal.aborted) return;
       setVisualPreview(() => module.VisualPreview);
+      diagnostic("visual-module-ready");
     }).catch(moduleFailed).finally(() => clearTimeout(moduleTimer));
     resourceLoader.current = preview && background ? undefined : playbackResources(url, abort.signal);
     const loader = resourceLoader.current;
     diagnostic("initializing");
+    diagnostic("engine-services-ready");
     void request.then(validateProductionOffThread).then(async production => {
       if (abort.signal.aborted) return;
       diagnostic("production-ready");
@@ -251,7 +258,7 @@ export default function Player({ host, runtimeSource, entry, revision, active, p
       const playable = { ...production, scenes: production.scenes.map(scene => ({ ...scene, audio: background ? [] :
         scene.audio.map(clip => clip.source.type === "narration" && clip.source.language !== selected ? { ...clip, enabled: false } : clip),
       })) };
-      const r = instance = new ProductionRuntime(playable, host?.activate(), { requireVisual: true, audioRequired: false, validated: true });
+      const r = instance = new ProductionRuntime(playable, host?.activate(), { requireVisual: true, audioRequired: false, validated: true, services });
       diagnostic("runtime-created");
       r.attachResources({ validated: true, provider: ({ resourceId, revisionId }) => (loader ? loader.document({ resourceId, revisionId }) :
         read(preview && background ? "/admin/studio-api?" + new URLSearchParams({ resource: resourceId, revision: revisionId }) :
