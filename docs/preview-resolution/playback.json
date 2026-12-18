@@ -1,0 +1,362 @@
+[
+  {
+    "name": "character",
+    "mode": "adaptive",
+    "dpr": 1,
+    "css": [
+      583.199951171875,
+      729
+    ],
+    "programs": 8,
+    "contexts": 1,
+    "buffers": 72,
+    "drawing": [
+      291,
+      364
+    ],
+    "stage": [
+      720,
+      900
+    ],
+    "sandboxDpr": 1,
+    "displayScale": 0.81,
+    "quality": "low",
+    "renderScale": 0.5,
+    "effectiveRatio": 0.4041666666666667,
+    "aa": true,
+    "samples": 4,
+    "sameCanvas": true,
+    "fps": 1.8,
+    "intervalMs": {
+      "p50": 665.3,
+      "p95": 725.3,
+      "mean": 604.26
+    },
+    "commitMs": {
+      "p50": 143.9,
+      "p95": 248.4,
+      "mean": 128.78
+    },
+    "gpuMs": {
+      "p50": 550.57,
+      "p95": 550.57,
+      "mean": 424.84
+    },
+    "pixels": 105924
+  },
+  {
+    "name": "character",
+    "mode": "standard",
+    "dpr": 1,
+    "css": [
+      583.199951171875,
+      729
+    ],
+    "programs": 8,
+    "contexts": 1,
+    "buffers": 72,
+    "drawing": [
+      583,
+      729
+    ],
+    "stage": [
+      720,
+      900
+    ],
+    "sandboxDpr": 1,
+    "displayScale": 0.81,
+    "quality": "low",
+    "renderScale": 0.5,
+    "effectiveRatio": 0.8097222222222222,
+    "aa": true,
+    "samples": 4,
+    "sameCanvas": true,
+    "fps": 1,
+    "intervalMs": {
+      "p50": 972.3,
+      "p95": 1276.9,
+      "mean": 866.53
+    },
+    "commitMs": {
+      "p50": 136.1,
+      "p95": 237,
+      "mean": 137.14
+    },
+    "gpuMs": {
+      "p50": 956.09,
+      "p95": 956.09,
+      "mean": 956.09
+    },
+    "pixels": 425007
+  },
+  {
+    "name": "character",
+    "mode": "high",
+    "dpr": 1,
+    "css": [
+      583.199951171875,
+      729
+    ],
+    "programs": 8,
+    "contexts": 1,
+    "buffers": 72,
+    "drawing": [
+      874,
+      1093
+    ],
+    "stage": [
+      720,
+      900
+    ],
+    "sandboxDpr": 1,
+    "displayScale": 0.81,
+    "quality": "low",
+    "renderScale": 0.5,
+    "effectiveRatio": 1.2138888888888888,
+    "aa": true,
+    "samples": 4,
+    "sameCanvas": true,
+    "fps": 0.8,
+    "intervalMs": {
+      "p50": 1027.6,
+      "p95": 1101.1,
+      "mean": 1045.6
+    },
+    "commitMs": {
+      "p50": 6.4,
+      "p95": 7,
+      "mean": 5.32
+    },
+    "gpuMs": {
+      "p50": 1170.01,
+      "p95": 1170.01,
+      "mean": 1170.01
+    },
+    "pixels": 955282
+  },
+  {
+    "name": "character",
+    "mode": "ultra",
+    "dpr": 1,
+    "css": [
+      583.199951171875,
+      729
+    ],
+    "programs": 8,
+    "contexts": 1,
+    "buffers": 72,
+    "drawing": [
+      1166,
+      1458
+    ],
+    "stage": [
+      720,
+      900
+    ],
+    "sandboxDpr": 1,
+    "displayScale": 0.81,
+    "quality": "low",
+    "renderScale": 0.5,
+    "effectiveRatio": 1.6194444444444445,
+    "aa": true,
+    "samples": 4,
+    "sameCanvas": true,
+    "fps": 0.6,
+    "intervalMs": {
+      "p50": 2091.2,
+      "p95": 2091.2,
+      "mean": 1393.35
+    },
+    "commitMs": {
+      "p50": 31.3,
+      "p95": 138.4,
+      "mean": 61.37
+    },
+    "gpuMs": {
+      "p50": 4122.26,
+      "p95": 4122.26,
+      "mean": 4122.26
+    },
+    "pixels": 1700028
+  },
+  {
+    "name": "factory",
+    "mode": "adaptive",
+    "dpr": 1,
+    "css": [
+      1146,
+      644.625
+    ],
+    "programs": 1,
+    "contexts": 1,
+    "buffers": 60,
+    "drawing": [
+      573,
+      322
+    ],
+    "stage": [
+      960,
+      540
+    ],
+    "sandboxDpr": 1,
+    "displayScale": 1.19375,
+    "quality": "low",
+    "renderScale": 0.5,
+    "effectiveRatio": 0.596875,
+    "aa": true,
+    "samples": 4,
+    "sameCanvas": true,
+    "fps": 6.6,
+    "intervalMs": {
+      "p50": 142.1,
+      "p95": 197.8,
+      "mean": 149.53
+    },
+    "commitMs": {
+      "p50": 1.7,
+      "p95": 43.6,
+      "mean": 10.11
+    },
+    "gpuMs": {
+      "p50": 74.77,
+      "p95": 134.96,
+      "mean": 81.31
+    },
+    "pixels": 184506
+  },
+  {
+    "name": "factory",
+    "mode": "standard",
+    "dpr": 1,
+    "css": [
+      1146,
+      644.625
+    ],
+    "programs": 1,
+    "contexts": 1,
+    "buffers": 60,
+    "drawing": [
+      1146,
+      644
+    ],
+    "stage": [
+      960,
+      540
+    ],
+    "sandboxDpr": 1,
+    "displayScale": 1.19375,
+    "quality": "low",
+    "renderScale": 0.5,
+    "effectiveRatio": 1.19375,
+    "aa": true,
+    "samples": 4,
+    "sameCanvas": true,
+    "fps": 6,
+    "intervalMs": {
+      "p50": 161.2,
+      "p95": 254.7,
+      "mean": 167.9
+    },
+    "commitMs": {
+      "p50": 1,
+      "p95": 31.2,
+      "mean": 4.32
+    },
+    "gpuMs": {
+      "p50": 91.22,
+      "p95": 201.94,
+      "mean": 101.66
+    },
+    "pixels": 738024
+  },
+  {
+    "name": "factory",
+    "mode": "high",
+    "dpr": 1,
+    "css": [
+      1146,
+      644.625
+    ],
+    "programs": 1,
+    "contexts": 1,
+    "buffers": 60,
+    "drawing": [
+      1719,
+      966
+    ],
+    "stage": [
+      960,
+      540
+    ],
+    "sandboxDpr": 1,
+    "displayScale": 1.19375,
+    "quality": "low",
+    "renderScale": 0.5,
+    "effectiveRatio": 1.790625,
+    "aa": true,
+    "samples": 4,
+    "sameCanvas": true,
+    "fps": 5,
+    "intervalMs": {
+      "p50": 204.3,
+      "p95": 292.2,
+      "mean": 202.6
+    },
+    "commitMs": {
+      "p50": 1.2,
+      "p95": 44,
+      "mean": 9.7
+    },
+    "gpuMs": {
+      "p50": 104.69,
+      "p95": 128.03,
+      "mean": 106.32
+    },
+    "pixels": 1660554
+  },
+  {
+    "name": "factory",
+    "mode": "ultra",
+    "dpr": 1,
+    "css": [
+      1146,
+      644.625
+    ],
+    "programs": 1,
+    "contexts": 1,
+    "buffers": 60,
+    "drawing": [
+      2292,
+      1289
+    ],
+    "stage": [
+      960,
+      540
+    ],
+    "sandboxDpr": 1,
+    "displayScale": 1.19375,
+    "quality": "low",
+    "renderScale": 0.5,
+    "effectiveRatio": 2.3875,
+    "aa": true,
+    "samples": 4,
+    "sameCanvas": true,
+    "fps": 4.4,
+    "intervalMs": {
+      "p50": 223.9,
+      "p95": 378.8,
+      "mean": 225.68
+    },
+    "commitMs": {
+      "p50": 7.8,
+      "p95": 54.2,
+      "mean": 12.35
+    },
+    "gpuMs": {
+      "p50": 119.36,
+      "p95": 325.71,
+      "mean": 161.25
+    },
+    "pixels": 2954388
+  }
+]

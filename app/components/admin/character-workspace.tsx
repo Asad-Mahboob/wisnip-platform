@@ -9,7 +9,7 @@ import { EXPRESSIONS, FACE_CHANNELS, type FaceState } from "../../character/face
 import { JOINT_LIMITS, JOINT_PARENT, JOINTS, type Euler, type Joint, type JointMask } from "../../character/joints";
 import type { Performance } from "../../character/performance";
 import { estimateVisemes } from "../../character/visemes";
-import { createProduction, type JsonObject } from "../../production";
+import { createProduction } from "../../production";
 import type { PreparedResources } from "../../resources";
 import type { Resource } from "../../resources/types";
 import { ProductionRuntime } from "../../runtime/production-runtime";
@@ -240,7 +240,7 @@ export function CharacterWorkspace({ resource, revisions, apply, locked }: {
           const production = createProduction("Character workspace", { width: 720, height: 900, fps: 30, mode: "timeline" });
           production.resources = [{ id: "preview", resourceId: resource.id, revisionId: resource.revisionId, parameters: {} }];
           production.scenes[0].durationInFrames = 30 * 600;
-          production.scenes[0].properties = { inspect: quality === "auto" ? {} : { quality } } as JsonObject;
+          production.scenes[0].properties = { inspect: {} };
           production.scenes[0].code = { language: "jsx", source: VIEWPORT_SOURCE } as never;
           runtime = new ProductionRuntime(production);
           runtime.attachResources({
@@ -268,7 +268,7 @@ export function CharacterWorkspace({ resource, revisions, apply, locked }: {
       controller.abort();
       runtime?.dispose();
     };
-  }, [key, quality]);
+  }, [key]);
 
   // ---- Preview performance -------------------------------------------------------------------
   const allClips = useMemo(() => {
@@ -294,9 +294,9 @@ export function CharacterWorkspace({ resource, revisions, apply, locked }: {
   const resourceInput = useMemo(() => ({
     lighting,
     performance,
-    inspect: { yaw, target, orthographic, ...toggles, reset, pose: posing ? pose : null,
+    inspect: { ...(quality === "auto" ? {} : { quality }), yaw, target, orthographic, ...toggles, reset, pose: posing ? pose : null,
       face: Object.keys(faceTest).length ? faceTest : null, gaze: gaze || null },
-  }), [lighting, performance, yaw, target, orthographic, toggles, reset, pose, posing, faceTest, gaze]);
+  }), [lighting, performance, quality, yaw, target, orthographic, toggles, reset, pose, posing, faceTest, gaze]);
 
   // Timeline: loop or stop at the end of the previewed clip.
   useEffect(() => {

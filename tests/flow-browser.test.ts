@@ -47,10 +47,10 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
   const definitionId = randomUUID();
   const summary = createProduction("Summary fixture", { width: 640, height: 360 });
   summary.scenes[0].code = { language: "jsx", source:
-    `import React from 'react'; export default ({frame}) => <><style>{\`
+    `import React from 'react'; export default ({frame, viewport}) => <><style>{\`
       body { background: #fafafa; color: #151515; }
       @media (prefers-color-scheme: dark) { body { background: #151515; color: #fafafa; } }
-      \`}</style><p data-frame={frame}>Summary frame {frame}</p>
+      \`}</style><p data-frame={frame} data-preview={viewport?.previewResolution?.mode ?? "public"}>Summary frame {frame}</p>
       <button data-library-id="${definitionId}">Motion term</button></>;` };
   summary.properties.libraryEntryIds = [definitionId];
   summary.scenes[0].subtitles = [{
@@ -291,6 +291,7 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
           const summaries = page.locator(".wp-flow-frame");
           const firstFrame = summaries.first().frameLocator("iframe").locator("[data-frame]");
           await firstFrame.waitFor();
+          expect(await firstFrame.getAttribute("data-preview")).toBe("public");
           await expectDefaultSandbox(summaries.first().locator("iframe"));
           expect(definitions).toEqual([]);
           await expect.poll(() => summaries.first().locator(".wp-flow-player-slot").getAttribute("inert")).toBeNull();
@@ -696,6 +697,7 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
       try {
         await journey.goto(url + "/journeys/" + journeyId + "?t=2670#watch");
         await journey.frameLocator("iframe").locator("[data-frame]").waitFor();
+        expect(await journey.frameLocator("iframe").locator("[data-frame]").getAttribute("data-preview")).toBe("public");
         await expectDefaultSandbox(journey.locator("iframe"));
         const seek = journey.getByRole("slider", { name: "Playback position" });
         expect(Number(await seek.inputValue())).toBeCloseTo(2670);

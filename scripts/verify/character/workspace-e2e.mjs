@@ -45,6 +45,7 @@ const mock = createServer(async (req, res) => {
   if (url.pathname === "/auth/v1/user") return json(user);
   if (url.pathname.startsWith("/auth/v1/")) return json({});
   if (url.pathname === "/rest/v1/admin_roles") return json(single ? { role: "super_admin" } : [{ role: "super_admin" }]);
+  if (url.pathname === "/rest/v1/rpc/admin_production_list") return json([]);
   if (url.pathname === "/rest/v1/rpc/studio_load_working") return json({ production: empty, version: 1, versions: [] });
   if (url.pathname === "/rest/v1/rpc/admin_resource_revisions") {
     const filter = JSON.parse(body || "{}").p_resource;
@@ -65,7 +66,8 @@ const mock = createServer(async (req, res) => {
   return json(single ? null : []);
 });
 await new Promise((r) => mock.listen(0, "127.0.0.1", r));
-const port = 4451;
+const nativeGpu = process.env.WISNIP_PREVIEW_GPU === "native";
+const port = nativeGpu ? 4452 : 4451;
 const origin = "http://127.0.0.1:" + port;
 const serverRoot = resolve(process.argv[3] ?? root);
 const app = spawn(process.execPath, [resolve(root, "node_modules/@react-router/serve/dist/cli.js"), "./build/server/index.js"], {
@@ -82,7 +84,8 @@ for (let i = 0; ; i++) {
 const checks = [];
 const check = (name, ok, detail = "") => { checks.push({ name, ok: !!ok, detail }); console.log((ok ? "PASS " : "FAIL ") + name + (detail ? " — " + detail : "")); };
 const browser = await chromium.launch({ executablePath: process.env.WISNIP_EXPORT_CHROMIUM ?? "C:/Program Files/Google/Chrome/Application/chrome.exe",
-  args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
+  // Keep the Windows compositor and emulated page at the same density for iframe hit testing.
+  args: nativeGpu ? ["--enable-gpu", "--force-device-scale-factor=" + (process.env.PREVIEW_DPR || 1)] : ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
 try {
   // Fresh contexts and real HTTP transfer sizes avoid comparing unstable Vite chunk names.
   const traffic = {};
@@ -99,7 +102,10 @@ try {
     await tab.close();
   }
   writeFileSync(out + "/traffic.json", JSON.stringify(traffic, null, 2));
-  if (!process.argv[3]) await verifyWorkspace();
+  if (process.env.WISNIP_PREVIEW_CHECK) {
+    const { verifyPreview } = await import("./preview-quality.mjs");
+    await verifyPreview({ browser, origin, out, documents, cookie: "base64-" + b64url(session), check });
+  } else if (!process.argv[3]) await verifyWorkspace();
 
   async function verifyWorkspace() {
     const context = await browser.newContext({ viewport: { width: 1680, height: 1050 } });

@@ -877,6 +877,39 @@ const themeRoot = document.documentElement.hasAttribute("data-wisnip-inherited-t
 
 let modelStatus: "idle" | "loading" | "ready" | "error" = "idle";
 
+function disposeSandbox() {
+  if (disposed) return;
+  disposed = true;
+  cancelHostFrame(handoverFrame);
+  current = incoming = null;
+
+  try {
+    root.unmount();
+  } finally {
+    if (authoringPreview) {
+      for (const { gl } of trackedContexts) {
+        try { if (!gl.isContextLost()) gl.getExtension("WEBGL_lose_context")?.loseContext(); } catch { /* already gone */ }
+      }
+      trackedContexts.clear();
+    }
+    disposeModels();
+    disposeVisualAssets();
+
+    registeredModules.clear();
+    moduleCache.clear();
+    extensionCode.clear();
+    extensionCache.clear();
+    loadingModules.clear();
+
+    window.removeEventListener("message", handleMessage);
+  }
+}
+
+// Removing an iframe can discard its queued dispose message before delivery.
+window.addEventListener("pagehide", event => {
+  if (authoringPreview && !event.persisted) disposeSandbox();
+});
+
 function handleMessage(event: MessageEvent<VisualRuntimeMessage>): void {
   if (event.source !== window.parent || disposed) {
     return;
@@ -930,24 +963,7 @@ function handleMessage(event: MessageEvent<VisualRuntimeMessage>): void {
   }
 
   if (message?.type === "wisnip:dispose") {
-    disposed = true;
-    cancelHostFrame(handoverFrame);
-    current = incoming = null;
-
-    try {
-      root.unmount();
-    } finally {
-      disposeModels();
-      disposeVisualAssets();
-
-      registeredModules.clear();
-      moduleCache.clear();
-      extensionCode.clear();
-      extensionCache.clear();
-      loadingModules.clear();
-
-      window.removeEventListener("message", handleMessage);
-    }
+    disposeSandbox();
 
     return;
   }

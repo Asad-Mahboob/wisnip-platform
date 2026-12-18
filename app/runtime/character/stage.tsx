@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import * as THREE from "three";
 import type { AnimationClipData } from "../../character/clips";
 import type { CharacterDocument } from "../../character/definition";
@@ -184,6 +184,17 @@ export function bindStage(document: CharacterDocument | unknown, clips: Record<s
   return BoundCharacterStage;
 }
 
+function subscribeDetail(refresh: () => void) {
+  window.addEventListener("wisnip:resource-input", refresh);
+  return () => window.removeEventListener("wisnip:resource-input", refresh);
+}
+const noDetail = () => undefined;
+const noSubscription = () => noDetail;
+function inspectionDetail() {
+  const value = readLiveInput().inspect?.quality;
+  return value === "low" || value === "medium" || value === "high" ? value : undefined;
+}
+
 export function CharacterStage({ width, height, time, properties = {}, parameters, quality, document, clips }: StageProps & {
   document: CharacterDocument | unknown; clips?: Record<string, AnimationClipData>;
 }) {
@@ -200,7 +211,10 @@ export function CharacterStage({ width, height, time, properties = {}, parameter
   } : authored;
   const castKey = JSON.stringify((props.cast ?? []).map((member) => member.parameters ?? null));
   // An explicit workspace LOD wins; otherwise follow the runtime's adaptive quality level.
-  const requested = authored.inspect?.quality ?? quality?.level;
+  const inspection = useRef<Pick<World, "orbit" | "resetKey"> | null>(null);
+  const detail = useSyncExternalStore(authored.inspect ? subscribeDetail : noSubscription,
+    authored.inspect ? inspectionDetail : noDetail, noDetail);
+  const requested = detail ?? authored.inspect?.quality ?? quality?.level;
   const level = requested === "low" ? "low" : requested === "medium" ? "medium" : "high";
   const parameterKey = JSON.stringify(parameters ?? {});
   const interactive = !!props.inspect;
@@ -223,7 +237,7 @@ export function CharacterStage({ width, height, time, properties = {}, parameter
     const ground = new THREE.Mesh(new THREE.CircleGeometry(14, 64).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: "#9fb0c4" }));
     scene.add(background, ground);
     world.current = { renderer, scene, camera, ortho, cast, shadows, background, ground, grid: null, skeleton: null,
-      orbit: { yaw: 0, pitch: 0, zoom: 1, pan: new THREE.Vector2() } };
+      resetKey: inspection.current?.resetKey, orbit: inspection.current?.orbit ?? { yaw: 0, pitch: 0, zoom: 1, pan: new THREE.Vector2() } };
 
     // Workspace inspection: drag to orbit, shift-drag to pan, wheel to zoom. View-only state.
     let drag: { x: number; y: number; pan: boolean } | null = null;
@@ -261,6 +275,7 @@ export function CharacterStage({ width, height, time, properties = {}, parameter
       for (const character of cast) character.dispose();
       for (const object of [...shadows, background, ground]) disposeObject(object);
       const w = world.current;
+      if (interactive && w) inspection.current = { orbit: w.orbit, resetKey: w.resetKey };
       if (w?.grid) disposeObject(w.grid);
       w?.skeleton?.dispose();
       scene.clear();

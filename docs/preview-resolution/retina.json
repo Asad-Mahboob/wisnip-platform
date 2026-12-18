@@ -1,0 +1,226 @@
+[
+  {
+    "name": "character",
+    "mode": "adaptive",
+    "dpr": 2,
+    "css": [
+      583.199951171875,
+      729
+    ],
+    "programs": 8,
+    "contexts": 1,
+    "buffers": 72,
+    "drawing": [
+      583,
+      729
+    ],
+    "stage": [
+      720,
+      900
+    ],
+    "sandboxDpr": 1,
+    "displayScale": 0.81,
+    "quality": "low",
+    "renderScale": 0.5,
+    "effectiveRatio": 0.8097222222222222,
+    "aa": true,
+    "samples": 4,
+    "sameCanvas": true
+  },
+  {
+    "name": "character",
+    "mode": "standard",
+    "dpr": 2,
+    "css": [
+      583.199951171875,
+      729
+    ],
+    "programs": 8,
+    "contexts": 1,
+    "buffers": 72,
+    "drawing": [
+      1166,
+      1458
+    ],
+    "stage": [
+      720,
+      900
+    ],
+    "sandboxDpr": 1,
+    "displayScale": 0.81,
+    "quality": "low",
+    "renderScale": 0.5,
+    "effectiveRatio": 1.6194444444444445,
+    "aa": true,
+    "samples": 4,
+    "sameCanvas": true
+  },
+  {
+    "name": "character",
+    "mode": "high",
+    "dpr": 2,
+    "css": [
+      583.199951171875,
+      729
+    ],
+    "programs": 8,
+    "contexts": 1,
+    "buffers": 72,
+    "drawing": [
+      1749,
+      2187
+    ],
+    "stage": [
+      720,
+      900
+    ],
+    "sandboxDpr": 1,
+    "displayScale": 0.81,
+    "quality": "low",
+    "renderScale": 0.5,
+    "effectiveRatio": 2.4291666666666667,
+    "aa": true,
+    "samples": 4,
+    "sameCanvas": true
+  },
+  {
+    "name": "character",
+    "mode": "ultra",
+    "dpr": 2,
+    "css": [
+      583.199951171875,
+      729
+    ],
+    "programs": 8,
+    "contexts": 1,
+    "buffers": 72,
+    "drawing": [
+      2332,
+      2916
+    ],
+    "stage": [
+      720,
+      900
+    ],
+    "sandboxDpr": 1,
+    "displayScale": 0.81,
+    "quality": "low",
+    "renderScale": 0.5,
+    "effectiveRatio": 3.238888888888889,
+    "aa": true,
+    "samples": 4,
+    "sameCanvas": true
+  },
+  {
+    "name": "factory",
+    "mode": "adaptive",
+    "dpr": 2,
+    "css": [
+      1146,
+      644.625
+    ],
+    "programs": 1,
+    "contexts": 1,
+    "buffers": 60,
+    "drawing": [
+      1146,
+      644
+    ],
+    "stage": [
+      960,
+      540
+    ],
+    "sandboxDpr": 1,
+    "displayScale": 1.19375,
+    "quality": "low",
+    "renderScale": 0.5,
+    "effectiveRatio": 1.19375,
+    "aa": true,
+    "samples": 4,
+    "sameCanvas": true
+  },
+  {
+    "name": "factory",
+    "mode": "standard",
+    "dpr": 2,
+    "css": [
+      1146,
+      644.625
+    ],
+    "programs": 1,
+    "contexts": 1,
+    "buffers": 60,
+    "drawing": [
+      2292,
+      1289
+    ],
+    "stage": [
+      960,
+      540
+    ],
+    "sandboxDpr": 1,
+    "displayScale": 1.19375,
+    "quality": "low",
+    "renderScale": 0.5,
+    "effectiveRatio": 2.3875,
+    "aa": true,
+    "samples": 4,
+    "sameCanvas": true
+  },
+  {
+    "name": "factory",
+    "mode": "high",
+    "dpr": 2,
+    "css": [
+      1146,
+      644.625
+    ],
+    "programs": 1,
+    "contexts": 1,
+    "buffers": 60,
+    "drawing": [
+      3438,
+      1933
+    ],
+    "stage": [
+      960,
+      540
+    ],
+    "sandboxDpr": 1,
+    "displayScale": 1.19375,
+    "quality": "low",
+    "renderScale": 0.5,
+    "effectiveRatio": 3.58125,
+    "aa": true,
+    "samples": 4,
+    "sameCanvas": true
+  },
+  {
+    "name": "factory",
+    "mode": "ultra",
+    "dpr": 2,
+    "css": [
+      1146,
+      644.625
+    ],
+    "programs": 1,
+    "contexts": 1,
+    "buffers": 60,
+    "drawing": [
+      3771,
+      2121
+    ],
+    "stage": [
+      960,
+      540
+    ],
+    "sandboxDpr": 1,
+    "displayScale": 1.19375,
+    "quality": "low",
+    "renderScale": 0.5,
+    "effectiveRatio": 3.928125,
+    "aa": true,
+    "samples": 4,
+    "sameCanvas": true
+  }
+]

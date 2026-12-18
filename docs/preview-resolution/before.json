@@ -1,0 +1,58 @@
+[
+  {
+    "name": "character",
+    "mode": "before",
+    "dpr": 1,
+    "css": [
+      583.199951171875,
+      729
+    ],
+    "programs": 8,
+    "contexts": 1,
+    "buffers": 72,
+    "drawing": [
+      295,
+      369
+    ],
+    "stage": [
+      720,
+      900
+    ],
+    "sandboxDpr": 1,
+    "displayScale": 0.81,
+    "quality": "low",
+    "renderScale": 0.5,
+    "effectiveRatio": 0.4097222222222222,
+    "aa": false,
+    "samples": 0,
+    "sameCanvas": true
+  },
+  {
+    "name": "factory",
+    "mode": "before",
+    "dpr": 1,
+    "css": [
+      1146,
+      644.625
+    ],
+    "programs": 1,
+    "contexts": 1,
+    "buffers": 60,
+    "drawing": [
+      480,
+      270
+    ],
+    "stage": [
+      960,
+      540
+    ],
+    "sandboxDpr": 1,
+    "displayScale": 1.19375,
+    "quality": "low",
+    "renderScale": 0.5,
+    "effectiveRatio": 0.5,
+    "aa": false,
+    "samples": 0,
+    "sameCanvas": true
+  }
+]

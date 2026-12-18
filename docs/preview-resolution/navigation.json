@@ -1,0 +1,1788 @@
+[
+  {
+    "dpr": 1,
+    "checks": [
+      {
+        "name": "/flow loads",
+        "ok": true
+      },
+      {
+        "name": "/flow excludes character assets",
+        "ok": true
+      },
+      {
+        "name": "/journeys loads",
+        "ok": true
+      },
+      {
+        "name": "/journeys excludes character assets",
+        "ok": true
+      },
+      {
+        "name": "character renders the requested geometry",
+        "ok": true
+      },
+      {
+        "name": "character defaults to Standard",
+        "ok": true
+      },
+      {
+        "name": "character high visual standard",
+        "ok": true,
+        "measurements": {
+          "name": "character",
+          "dpr": 1,
+          "layout": "visual",
+          "detail": "high",
+          "css": [
+            583.199951171875,
+            729
+          ],
+          "programs": 8,
+          "contexts": 1,
+          "buffers": 68,
+          "textures": 5,
+          "buffer": [
+            583,
+            729
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "standard",
+          "lod": "high"
+        }
+      },
+      {
+        "name": "character high window standard",
+        "ok": true,
+        "measurements": {
+          "name": "character",
+          "dpr": 1,
+          "layout": "window",
+          "detail": "high",
+          "css": [
+            295.20001220703125,
+            369
+          ],
+          "programs": 8,
+          "contexts": 1,
+          "buffers": 68,
+          "textures": 5,
+          "buffer": [
+            295,
+            369
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "standard",
+          "lod": "high"
+        }
+      },
+      {
+        "name": "character high assistant standard",
+        "ok": true,
+        "measurements": {
+          "name": "character",
+          "dpr": 1,
+          "layout": "assistant",
+          "detail": "high",
+          "css": [
+            326.4000244140625,
+            408
+          ],
+          "programs": 8,
+          "contexts": 1,
+          "buffers": 68,
+          "textures": 5,
+          "buffer": [
+            326,
+            408
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "standard",
+          "lod": "high"
+        }
+      },
+      {
+        "name": "character high resized standard",
+        "ok": true,
+        "measurements": {
+          "name": "character",
+          "dpr": 1,
+          "layout": "resized",
+          "detail": "high",
+          "css": [
+            326.4000244140625,
+            408
+          ],
+          "programs": 8,
+          "contexts": 1,
+          "buffers": 68,
+          "textures": 5,
+          "buffer": [
+            326,
+            408
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "standard",
+          "lod": "high"
+        }
+      },
+      {
+        "name": "character high split standard",
+        "ok": true,
+        "measurements": {
+          "name": "character",
+          "dpr": 1,
+          "layout": "split",
+          "detail": "high",
+          "css": [
+            326.4000244140625,
+            408
+          ],
+          "programs": 8,
+          "contexts": 1,
+          "buffers": 68,
+          "textures": 5,
+          "buffer": [
+            326,
+            408
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "standard",
+          "lod": "high"
+        }
+      },
+      {
+        "name": "character high fullscreen ultra",
+        "ok": true,
+        "measurements": {
+          "name": "character",
+          "dpr": 1,
+          "layout": "fullscreen",
+          "detail": "high",
+          "css": [
+            680,
+            850
+          ],
+          "programs": 8,
+          "contexts": 1,
+          "buffers": 68,
+          "textures": 5,
+          "buffer": [
+            1360,
+            1700
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "ultra",
+          "lod": "high"
+        }
+      },
+      {
+        "name": "character orbit changed the shot",
+        "ok": true,
+        "measurements": {
+          "dragged": true,
+          "area": {
+            "x": 568.796875,
+            "y": 252,
+            "width": 362.4000244140625,
+            "height": 453
+          },
+          "bytes": 92315
+        }
+      },
+      {
+        "name": "character low cycle0 adaptive",
+        "ok": true,
+        "measurements": {
+          "name": "character",
+          "dpr": 1,
+          "layout": "cycle0",
+          "detail": "low",
+          "css": [
+            362.4000244140625,
+            453
+          ],
+          "programs": 16,
+          "contexts": 2,
+          "buffers": 136,
+          "textures": 10,
+          "buffer": [
+            181,
+            226
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "adaptive",
+          "lod": "low"
+        }
+      },
+      {
+        "name": "character low cycle0 high",
+        "ok": true,
+        "measurements": {
+          "name": "character",
+          "dpr": 1,
+          "layout": "cycle0",
+          "detail": "low",
+          "css": [
+            362.4000244140625,
+            453
+          ],
+          "programs": 16,
+          "contexts": 2,
+          "buffers": 136,
+          "textures": 10,
+          "buffer": [
+            543,
+            679
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "high",
+          "lod": "low"
+        }
+      },
+      {
+        "name": "character low cycle0 ultra",
+        "ok": true,
+        "measurements": {
+          "name": "character",
+          "dpr": 1,
+          "layout": "cycle0",
+          "detail": "low",
+          "css": [
+            362.4000244140625,
+            453
+          ],
+          "programs": 16,
+          "contexts": 2,
+          "buffers": 136,
+          "textures": 10,
+          "buffer": [
+            724,
+            905
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "ultra",
+          "lod": "low"
+        }
+      },
+      {
+        "name": "character low cycle0 standard",
+        "ok": true,
+        "measurements": {
+          "name": "character",
+          "dpr": 1,
+          "layout": "cycle0",
+          "detail": "low",
+          "css": [
+            362.4000244140625,
+            453
+          ],
+          "programs": 16,
+          "contexts": 2,
+          "buffers": 136,
+          "textures": 10,
+          "buffer": [
+            362,
+            452
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "standard",
+          "lod": "low"
+        }
+      },
+      {
+        "name": "character low cycle1 adaptive",
+        "ok": true,
+        "measurements": {
+          "name": "character",
+          "dpr": 1,
+          "layout": "cycle1",
+          "detail": "low",
+          "css": [
+            362.4000244140625,
+            453
+          ],
+          "programs": 16,
+          "contexts": 2,
+          "buffers": 136,
+          "textures": 10,
+          "buffer": [
+            181,
+            226
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "adaptive",
+          "lod": "low"
+        }
+      },
+      {
+        "name": "character low cycle1 high",
+        "ok": true,
+        "measurements": {
+          "name": "character",
+          "dpr": 1,
+          "layout": "cycle1",
+          "detail": "low",
+          "css": [
+            362.4000244140625,
+            453
+          ],
+          "programs": 16,
+          "contexts": 2,
+          "buffers": 136,
+          "textures": 10,
+          "buffer": [
+            543,
+            679
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "high",
+          "lod": "low"
+        }
+      },
+      {
+        "name": "character low cycle1 ultra",
+        "ok": true,
+        "measurements": {
+          "name": "character",
+          "dpr": 1,
+          "layout": "cycle1",
+          "detail": "low",
+          "css": [
+            362.4000244140625,
+            453
+          ],
+          "programs": 16,
+          "contexts": 2,
+          "buffers": 136,
+          "textures": 10,
+          "buffer": [
+            724,
+            905
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "ultra",
+          "lod": "low"
+        }
+      },
+      {
+        "name": "character low cycle1 standard",
+        "ok": true,
+        "measurements": {
+          "name": "character",
+          "dpr": 1,
+          "layout": "cycle1",
+          "detail": "low",
+          "css": [
+            362.4000244140625,
+            453
+          ],
+          "programs": 16,
+          "contexts": 2,
+          "buffers": 136,
+          "textures": 10,
+          "buffer": [
+            362,
+            452
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "standard",
+          "lod": "low"
+        }
+      },
+      {
+        "name": "character same camera and paused playhead",
+        "ok": true
+      },
+      {
+        "name": "character WebGL allocations stay stable",
+        "ok": true,
+        "measurements": {
+          "heapBefore": 14381020,
+          "heapAfter": 14444300,
+          "counts": {
+            "programs": 16,
+            "contexts": 2,
+            "buffers": 136,
+            "textures": 10
+          }
+        }
+      },
+      {
+        "name": "LOD medium preserves time and releases previous contexts",
+        "ok": true
+      },
+      {
+        "name": "LOD high preserves time and releases previous contexts",
+        "ok": true
+      },
+      {
+        "name": "LOD low preserves time and releases previous contexts",
+        "ok": true
+      },
+      {
+        "name": "LOD high preserves time and releases previous contexts",
+        "ok": true
+      },
+      {
+        "name": "LOD low preserves time and releases previous contexts",
+        "ok": true
+      },
+      {
+        "name": "LOD round trip preserves orbit",
+        "ok": true
+      },
+      {
+        "name": "character play continues through switch",
+        "ok": true
+      },
+      {
+        "name": "character seek responds",
+        "ok": true
+      },
+      {
+        "name": "character all contexts lost on navigation",
+        "ok": true
+      },
+      {
+        "name": "character render acknowledgements stop",
+        "ok": true
+      },
+      {
+        "name": "character leaving workspace detaches sandbox",
+        "ok": true
+      },
+      {
+        "name": "factory renders the requested geometry",
+        "ok": true
+      },
+      {
+        "name": "factory defaults to Standard",
+        "ok": true
+      },
+      {
+        "name": "factory high visual standard",
+        "ok": true,
+        "measurements": {
+          "name": "factory",
+          "dpr": 1,
+          "layout": "visual",
+          "detail": "high",
+          "css": [
+            1146,
+            644.625
+          ],
+          "programs": 1,
+          "contexts": 1,
+          "buffers": 60,
+          "textures": 5,
+          "buffer": [
+            1146,
+            644
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "standard",
+          "lod": 64
+        }
+      },
+      {
+        "name": "factory high window standard",
+        "ok": true,
+        "measurements": {
+          "name": "factory",
+          "dpr": 1,
+          "layout": "window",
+          "detail": "high",
+          "css": [
+            786,
+            442.125
+          ],
+          "programs": 1,
+          "contexts": 1,
+          "buffers": 60,
+          "textures": 5,
+          "buffer": [
+            786,
+            442
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "standard",
+          "lod": 64
+        }
+      },
+      {
+        "name": "factory high assistant standard",
+        "ok": true,
+        "measurements": {
+          "name": "factory",
+          "dpr": 1,
+          "layout": "assistant",
+          "detail": "high",
+          "css": [
+            379,
+            213.1875
+          ],
+          "programs": 1,
+          "contexts": 1,
+          "buffers": 60,
+          "textures": 5,
+          "buffer": [
+            379,
+            213
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "standard",
+          "lod": 64
+        }
+      },
+      {
+        "name": "factory high resized standard",
+        "ok": true,
+        "measurements": {
+          "name": "factory",
+          "dpr": 1,
+          "layout": "resized",
+          "detail": "high",
+          "css": [
+            331,
+            186.1875
+          ],
+          "programs": 1,
+          "contexts": 1,
+          "buffers": 60,
+          "textures": 5,
+          "buffer": [
+            331,
+            186
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "standard",
+          "lod": 64
+        }
+      },
+      {
+        "name": "factory high split standard",
+        "ok": true,
+        "measurements": {
+          "name": "factory",
+          "dpr": 1,
+          "layout": "split",
+          "detail": "high",
+          "css": [
+            416.195556640625,
+            234.1099853515625
+          ],
+          "programs": 1,
+          "contexts": 1,
+          "buffers": 60,
+          "textures": 5,
+          "buffer": [
+            416,
+            234
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "standard",
+          "lod": 64
+        }
+      },
+      {
+        "name": "factory high fullscreen ultra",
+        "ok": true,
+        "measurements": {
+          "name": "factory",
+          "dpr": 1,
+          "layout": "fullscreen",
+          "detail": "high",
+          "css": [
+            1320,
+            742.5
+          ],
+          "programs": 1,
+          "contexts": 1,
+          "buffers": 60,
+          "textures": 5,
+          "buffer": [
+            2640,
+            1485
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "ultra",
+          "lod": 64
+        }
+      },
+      {
+        "name": "factory orbit changed the shot",
+        "ok": true,
+        "measurements": {
+          "dragged": true,
+          "area": {
+            "x": 509,
+            "y": 178,
+            "width": 826,
+            "height": 464.625
+          },
+          "bytes": 30698
+        }
+      },
+      {
+        "name": "factory low cycle0 adaptive",
+        "ok": true,
+        "measurements": {
+          "name": "factory",
+          "dpr": 1,
+          "layout": "cycle0",
+          "detail": "low",
+          "css": [
+            826,
+            464.625
+          ],
+          "programs": 1,
+          "contexts": 1,
+          "buffers": 60,
+          "textures": 5,
+          "buffer": [
+            413,
+            232
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "adaptive",
+          "lod": 8
+        }
+      },
+      {
+        "name": "factory low cycle0 high",
+        "ok": true,
+        "measurements": {
+          "name": "factory",
+          "dpr": 1,
+          "layout": "cycle0",
+          "detail": "low",
+          "css": [
+            826,
+            464.625
+          ],
+          "programs": 1,
+          "contexts": 1,
+          "buffers": 60,
+          "textures": 5,
+          "buffer": [
+            1239,
+            696
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "high",
+          "lod": 8
+        }
+      },
+      {
+        "name": "factory low cycle0 ultra",
+        "ok": true,
+        "measurements": {
+          "name": "factory",
+          "dpr": 1,
+          "layout": "cycle0",
+          "detail": "low",
+          "css": [
+            826,
+            464.625
+          ],
+          "programs": 1,
+          "contexts": 1,
+          "buffers": 60,
+          "textures": 5,
+          "buffer": [
+            1652,
+            929
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "ultra",
+          "lod": 8
+        }
+      },
+      {
+        "name": "factory low cycle0 standard",
+        "ok": true,
+        "measurements": {
+          "name": "factory",
+          "dpr": 1,
+          "layout": "cycle0",
+          "detail": "low",
+          "css": [
+            826,
+            464.625
+          ],
+          "programs": 1,
+          "contexts": 1,
+          "buffers": 60,
+          "textures": 5,
+          "buffer": [
+            826,
+            464
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "standard",
+          "lod": 8
+        }
+      },
+      {
+        "name": "factory low cycle1 adaptive",
+        "ok": true,
+        "measurements": {
+          "name": "factory",
+          "dpr": 1,
+          "layout": "cycle1",
+          "detail": "low",
+          "css": [
+            826,
+            464.625
+          ],
+          "programs": 1,
+          "contexts": 1,
+          "buffers": 60,
+          "textures": 5,
+          "buffer": [
+            413,
+            232
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "adaptive",
+          "lod": 8
+        }
+      },
+      {
+        "name": "factory low cycle1 high",
+        "ok": true,
+        "measurements": {
+          "name": "factory",
+          "dpr": 1,
+          "layout": "cycle1",
+          "detail": "low",
+          "css": [
+            826,
+            464.625
+          ],
+          "programs": 1,
+          "contexts": 1,
+          "buffers": 60,
+          "textures": 5,
+          "buffer": [
+            1239,
+            696
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "high",
+          "lod": 8
+        }
+      },
+      {
+        "name": "factory low cycle1 ultra",
+        "ok": true,
+        "measurements": {
+          "name": "factory",
+          "dpr": 1,
+          "layout": "cycle1",
+          "detail": "low",
+          "css": [
+            826,
+            464.625
+          ],
+          "programs": 1,
+          "contexts": 1,
+          "buffers": 60,
+          "textures": 5,
+          "buffer": [
+            1652,
+            929
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "ultra",
+          "lod": 8
+        }
+      },
+      {
+        "name": "factory low cycle1 standard",
+        "ok": true,
+        "measurements": {
+          "name": "factory",
+          "dpr": 1,
+          "layout": "cycle1",
+          "detail": "low",
+          "css": [
+            826,
+            464.625
+          ],
+          "programs": 1,
+          "contexts": 1,
+          "buffers": 60,
+          "textures": 5,
+          "buffer": [
+            826,
+            464
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "standard",
+          "lod": 8
+        }
+      },
+      {
+        "name": "factory same camera and paused playhead",
+        "ok": true
+      },
+      {
+        "name": "factory WebGL allocations stay stable",
+        "ok": true,
+        "measurements": {
+          "heapBefore": 14117224,
+          "heapAfter": 14147212,
+          "counts": {
+            "programs": 1,
+            "contexts": 1,
+            "buffers": 60,
+            "textures": 5
+          }
+        }
+      },
+      {
+        "name": "factory play continues through switch",
+        "ok": true
+      },
+      {
+        "name": "factory seek responds",
+        "ok": true
+      },
+      {
+        "name": "factory all contexts lost on navigation",
+        "ok": true
+      },
+      {
+        "name": "factory render acknowledgements stop",
+        "ok": true
+      },
+      {
+        "name": "factory leaving workspace detaches sandbox",
+        "ok": true
+      }
+    ]
+  },
+  {
+    "dpr": 2,
+    "checks": [
+      {
+        "name": "/flow loads",
+        "ok": true
+      },
+      {
+        "name": "/flow excludes character assets",
+        "ok": true
+      },
+      {
+        "name": "/journeys loads",
+        "ok": true
+      },
+      {
+        "name": "/journeys excludes character assets",
+        "ok": true
+      },
+      {
+        "name": "character renders the requested geometry",
+        "ok": true
+      },
+      {
+        "name": "character defaults to Standard",
+        "ok": true
+      },
+      {
+        "name": "character high visual standard",
+        "ok": true,
+        "measurements": {
+          "name": "character",
+          "dpr": 2,
+          "layout": "visual",
+          "detail": "high",
+          "css": [
+            583.199951171875,
+            729
+          ],
+          "programs": 8,
+          "contexts": 1,
+          "buffers": 68,
+          "textures": 5,
+          "buffer": [
+            1166,
+            1458
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "standard",
+          "lod": "high"
+        }
+      },
+      {
+        "name": "character high window standard",
+        "ok": true,
+        "measurements": {
+          "name": "character",
+          "dpr": 2,
+          "layout": "window",
+          "detail": "high",
+          "css": [
+            295.20001220703125,
+            369
+          ],
+          "programs": 8,
+          "contexts": 1,
+          "buffers": 68,
+          "textures": 5,
+          "buffer": [
+            590,
+            738
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "standard",
+          "lod": "high"
+        }
+      },
+      {
+        "name": "character high assistant standard",
+        "ok": true,
+        "measurements": {
+          "name": "character",
+          "dpr": 2,
+          "layout": "assistant",
+          "detail": "high",
+          "css": [
+            326.4000244140625,
+            408
+          ],
+          "programs": 8,
+          "contexts": 1,
+          "buffers": 68,
+          "textures": 5,
+          "buffer": [
+            652,
+            816
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "standard",
+          "lod": "high"
+        }
+      },
+      {
+        "name": "character high resized standard",
+        "ok": true,
+        "measurements": {
+          "name": "character",
+          "dpr": 2,
+          "layout": "resized",
+          "detail": "high",
+          "css": [
+            326.4000244140625,
+            408
+          ],
+          "programs": 8,
+          "contexts": 1,
+          "buffers": 68,
+          "textures": 5,
+          "buffer": [
+            652,
+            816
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "standard",
+          "lod": "high"
+        }
+      },
+      {
+        "name": "character high split standard",
+        "ok": true,
+        "measurements": {
+          "name": "character",
+          "dpr": 2,
+          "layout": "split",
+          "detail": "high",
+          "css": [
+            326.4000244140625,
+            408
+          ],
+          "programs": 8,
+          "contexts": 1,
+          "buffers": 68,
+          "textures": 5,
+          "buffer": [
+            652,
+            816
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "standard",
+          "lod": "high"
+        }
+      },
+      {
+        "name": "character high fullscreen ultra",
+        "ok": true,
+        "measurements": {
+          "name": "character",
+          "dpr": 2,
+          "layout": "fullscreen",
+          "detail": "high",
+          "css": [
+            680,
+            850
+          ],
+          "programs": 8,
+          "contexts": 1,
+          "buffers": 68,
+          "textures": 5,
+          "buffer": [
+            2529,
+            3162
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "ultra",
+          "lod": "high"
+        }
+      },
+      {
+        "name": "character orbit changed the shot",
+        "ok": true,
+        "measurements": {
+          "dragged": true,
+          "area": {
+            "x": 568.796875,
+            "y": 252,
+            "width": 362.4000244140625,
+            "height": 453
+          },
+          "bytes": 231981
+        }
+      },
+      {
+        "name": "character low cycle0 adaptive",
+        "ok": true,
+        "measurements": {
+          "name": "character",
+          "dpr": 2,
+          "layout": "cycle0",
+          "detail": "low",
+          "css": [
+            362.4000244140625,
+            453
+          ],
+          "programs": 16,
+          "contexts": 2,
+          "buffers": 136,
+          "textures": 10,
+          "buffer": [
+            362,
+            452
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "adaptive",
+          "lod": "low"
+        }
+      },
+      {
+        "name": "character low cycle0 high",
+        "ok": true,
+        "measurements": {
+          "name": "character",
+          "dpr": 2,
+          "layout": "cycle0",
+          "detail": "low",
+          "css": [
+            362.4000244140625,
+            453
+          ],
+          "programs": 16,
+          "contexts": 2,
+          "buffers": 136,
+          "textures": 10,
+          "buffer": [
+            1087,
+            1358
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "high",
+          "lod": "low"
+        }
+      },
+      {
+        "name": "character low cycle0 ultra",
+        "ok": true,
+        "measurements": {
+          "name": "character",
+          "dpr": 2,
+          "layout": "cycle0",
+          "detail": "low",
+          "css": [
+            362.4000244140625,
+            453
+          ],
+          "programs": 16,
+          "contexts": 2,
+          "buffers": 136,
+          "textures": 10,
+          "buffer": [
+            1449,
+            1811
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "ultra",
+          "lod": "low"
+        }
+      },
+      {
+        "name": "character low cycle0 standard",
+        "ok": true,
+        "measurements": {
+          "name": "character",
+          "dpr": 2,
+          "layout": "cycle0",
+          "detail": "low",
+          "css": [
+            362.4000244140625,
+            453
+          ],
+          "programs": 16,
+          "contexts": 2,
+          "buffers": 136,
+          "textures": 10,
+          "buffer": [
+            724,
+            905
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "standard",
+          "lod": "low"
+        }
+      },
+      {
+        "name": "character low cycle1 adaptive",
+        "ok": true,
+        "measurements": {
+          "name": "character",
+          "dpr": 2,
+          "layout": "cycle1",
+          "detail": "low",
+          "css": [
+            362.4000244140625,
+            453
+          ],
+          "programs": 16,
+          "contexts": 2,
+          "buffers": 136,
+          "textures": 10,
+          "buffer": [
+            362,
+            452
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "adaptive",
+          "lod": "low"
+        }
+      },
+      {
+        "name": "character low cycle1 high",
+        "ok": true,
+        "measurements": {
+          "name": "character",
+          "dpr": 2,
+          "layout": "cycle1",
+          "detail": "low",
+          "css": [
+            362.4000244140625,
+            453
+          ],
+          "programs": 16,
+          "contexts": 2,
+          "buffers": 136,
+          "textures": 10,
+          "buffer": [
+            1087,
+            1358
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "high",
+          "lod": "low"
+        }
+      },
+      {
+        "name": "character low cycle1 ultra",
+        "ok": true,
+        "measurements": {
+          "name": "character",
+          "dpr": 2,
+          "layout": "cycle1",
+          "detail": "low",
+          "css": [
+            362.4000244140625,
+            453
+          ],
+          "programs": 16,
+          "contexts": 2,
+          "buffers": 136,
+          "textures": 10,
+          "buffer": [
+            1449,
+            1811
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "ultra",
+          "lod": "low"
+        }
+      },
+      {
+        "name": "character low cycle1 standard",
+        "ok": true,
+        "measurements": {
+          "name": "character",
+          "dpr": 2,
+          "layout": "cycle1",
+          "detail": "low",
+          "css": [
+            362.4000244140625,
+            453
+          ],
+          "programs": 16,
+          "contexts": 2,
+          "buffers": 136,
+          "textures": 10,
+          "buffer": [
+            724,
+            905
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "standard",
+          "lod": "low"
+        }
+      },
+      {
+        "name": "character same camera and paused playhead",
+        "ok": true
+      },
+      {
+        "name": "character WebGL allocations stay stable",
+        "ok": true,
+        "measurements": {
+          "heapBefore": 14293176,
+          "heapAfter": 14380720,
+          "counts": {
+            "programs": 16,
+            "contexts": 2,
+            "buffers": 136,
+            "textures": 10
+          }
+        }
+      },
+      {
+        "name": "LOD medium preserves time and releases previous contexts",
+        "ok": true
+      },
+      {
+        "name": "LOD high preserves time and releases previous contexts",
+        "ok": true
+      },
+      {
+        "name": "LOD low preserves time and releases previous contexts",
+        "ok": true
+      },
+      {
+        "name": "LOD high preserves time and releases previous contexts",
+        "ok": true
+      },
+      {
+        "name": "LOD low preserves time and releases previous contexts",
+        "ok": true
+      },
+      {
+        "name": "LOD round trip preserves orbit",
+        "ok": true
+      },
+      {
+        "name": "character play continues through switch",
+        "ok": true
+      },
+      {
+        "name": "character seek responds",
+        "ok": true
+      },
+      {
+        "name": "character all contexts lost on navigation",
+        "ok": true
+      },
+      {
+        "name": "character render acknowledgements stop",
+        "ok": true
+      },
+      {
+        "name": "character leaving workspace detaches sandbox",
+        "ok": true
+      },
+      {
+        "name": "factory renders the requested geometry",
+        "ok": true
+      },
+      {
+        "name": "factory defaults to Standard",
+        "ok": true
+      },
+      {
+        "name": "factory high visual standard",
+        "ok": true,
+        "measurements": {
+          "name": "factory",
+          "dpr": 2,
+          "layout": "visual",
+          "detail": "high",
+          "css": [
+            1146,
+            644.625
+          ],
+          "programs": 1,
+          "contexts": 1,
+          "buffers": 60,
+          "textures": 5,
+          "buffer": [
+            2292,
+            1289
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "standard",
+          "lod": 64
+        }
+      },
+      {
+        "name": "factory high window standard",
+        "ok": true,
+        "measurements": {
+          "name": "factory",
+          "dpr": 2,
+          "layout": "window",
+          "detail": "high",
+          "css": [
+            786,
+            442.125
+          ],
+          "programs": 1,
+          "contexts": 1,
+          "buffers": 60,
+          "textures": 5,
+          "buffer": [
+            1572,
+            884
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "standard",
+          "lod": 64
+        }
+      },
+      {
+        "name": "factory high assistant standard",
+        "ok": true,
+        "measurements": {
+          "name": "factory",
+          "dpr": 2,
+          "layout": "assistant",
+          "detail": "high",
+          "css": [
+            379,
+            213.1875
+          ],
+          "programs": 1,
+          "contexts": 1,
+          "buffers": 60,
+          "textures": 5,
+          "buffer": [
+            758,
+            426
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "standard",
+          "lod": 64
+        }
+      },
+      {
+        "name": "factory high resized standard",
+        "ok": true,
+        "measurements": {
+          "name": "factory",
+          "dpr": 2,
+          "layout": "resized",
+          "detail": "high",
+          "css": [
+            331,
+            186.1875
+          ],
+          "programs": 1,
+          "contexts": 1,
+          "buffers": 60,
+          "textures": 5,
+          "buffer": [
+            662,
+            372
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "standard",
+          "lod": 64
+        }
+      },
+      {
+        "name": "factory high split standard",
+        "ok": true,
+        "measurements": {
+          "name": "factory",
+          "dpr": 2,
+          "layout": "split",
+          "detail": "high",
+          "css": [
+            416.195556640625,
+            234.1099853515625
+          ],
+          "programs": 1,
+          "contexts": 1,
+          "buffers": 60,
+          "textures": 5,
+          "buffer": [
+            832,
+            468
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "standard",
+          "lod": 64
+        }
+      },
+      {
+        "name": "factory high fullscreen ultra",
+        "ok": true,
+        "measurements": {
+          "name": "factory",
+          "dpr": 2,
+          "layout": "fullscreen",
+          "detail": "high",
+          "css": [
+            1320,
+            742.5
+          ],
+          "programs": 1,
+          "contexts": 1,
+          "buffers": 60,
+          "textures": 5,
+          "buffer": [
+            3771,
+            2121
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "ultra",
+          "lod": 64
+        }
+      },
+      {
+        "name": "factory orbit changed the shot",
+        "ok": true,
+        "measurements": {
+          "dragged": true,
+          "area": {
+            "x": 509,
+            "y": 178,
+            "width": 826,
+            "height": 464.625
+          },
+          "bytes": 81398
+        }
+      },
+      {
+        "name": "factory low cycle0 adaptive",
+        "ok": true,
+        "measurements": {
+          "name": "factory",
+          "dpr": 2,
+          "layout": "cycle0",
+          "detail": "low",
+          "css": [
+            826,
+            464.625
+          ],
+          "programs": 1,
+          "contexts": 1,
+          "buffers": 60,
+          "textures": 5,
+          "buffer": [
+            826,
+            464
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "adaptive",
+          "lod": 8
+        }
+      },
+      {
+        "name": "factory low cycle0 high",
+        "ok": true,
+        "measurements": {
+          "name": "factory",
+          "dpr": 2,
+          "layout": "cycle0",
+          "detail": "low",
+          "css": [
+            826,
+            464.625
+          ],
+          "programs": 1,
+          "contexts": 1,
+          "buffers": 60,
+          "textures": 5,
+          "buffer": [
+            2478,
+            1393
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "high",
+          "lod": 8
+        }
+      },
+      {
+        "name": "factory low cycle0 ultra",
+        "ok": true,
+        "measurements": {
+          "name": "factory",
+          "dpr": 2,
+          "layout": "cycle0",
+          "detail": "low",
+          "css": [
+            826,
+            464.625
+          ],
+          "programs": 1,
+          "contexts": 1,
+          "buffers": 60,
+          "textures": 5,
+          "buffer": [
+            3304,
+            1858
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "ultra",
+          "lod": 8
+        }
+      },
+      {
+        "name": "factory low cycle0 standard",
+        "ok": true,
+        "measurements": {
+          "name": "factory",
+          "dpr": 2,
+          "layout": "cycle0",
+          "detail": "low",
+          "css": [
+            826,
+            464.625
+          ],
+          "programs": 1,
+          "contexts": 1,
+          "buffers": 60,
+          "textures": 5,
+          "buffer": [
+            1652,
+            929
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "standard",
+          "lod": 8
+        }
+      },
+      {
+        "name": "factory low cycle1 adaptive",
+        "ok": true,
+        "measurements": {
+          "name": "factory",
+          "dpr": 2,
+          "layout": "cycle1",
+          "detail": "low",
+          "css": [
+            826,
+            464.625
+          ],
+          "programs": 1,
+          "contexts": 1,
+          "buffers": 60,
+          "textures": 5,
+          "buffer": [
+            826,
+            464
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "adaptive",
+          "lod": 8
+        }
+      },
+      {
+        "name": "factory low cycle1 high",
+        "ok": true,
+        "measurements": {
+          "name": "factory",
+          "dpr": 2,
+          "layout": "cycle1",
+          "detail": "low",
+          "css": [
+            826,
+            464.625
+          ],
+          "programs": 1,
+          "contexts": 1,
+          "buffers": 60,
+          "textures": 5,
+          "buffer": [
+            2478,
+            1393
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "high",
+          "lod": 8
+        }
+      },
+      {
+        "name": "factory low cycle1 ultra",
+        "ok": true,
+        "measurements": {
+          "name": "factory",
+          "dpr": 2,
+          "layout": "cycle1",
+          "detail": "low",
+          "css": [
+            826,
+            464.625
+          ],
+          "programs": 1,
+          "contexts": 1,
+          "buffers": 60,
+          "textures": 5,
+          "buffer": [
+            3304,
+            1858
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "ultra",
+          "lod": 8
+        }
+      },
+      {
+        "name": "factory low cycle1 standard",
+        "ok": true,
+        "measurements": {
+          "name": "factory",
+          "dpr": 2,
+          "layout": "cycle1",
+          "detail": "low",
+          "css": [
+            826,
+            464.625
+          ],
+          "programs": 1,
+          "contexts": 1,
+          "buffers": 60,
+          "textures": 5,
+          "buffer": [
+            1652,
+            929
+          ],
+          "samples": 4,
+          "scale": 0.5,
+          "mode": "standard",
+          "lod": 8
+        }
+      },
+      {
+        "name": "factory same camera and paused playhead",
+        "ok": true
+      },
+      {
+        "name": "factory WebGL allocations stay stable",
+        "ok": true,
+        "measurements": {
+          "heapBefore": 14123412,
+          "heapAfter": 14153624,
+          "counts": {
+            "programs": 1,
+            "contexts": 1,
+            "buffers": 60,
+            "textures": 5
+          }
+        }
+      },
+      {
+        "name": "factory play continues through switch",
+        "ok": true
+      },
+      {
+        "name": "factory seek responds",
+        "ok": true
+      },
+      {
+        "name": "factory all contexts lost on navigation",
+        "ok": true
+      },
+      {
+        "name": "factory render acknowledgements stop",
+        "ok": true
+      },
+      {
+        "name": "factory leaving workspace detaches sandbox",
+        "ok": true
+      }
+    ]
+  }
+]
