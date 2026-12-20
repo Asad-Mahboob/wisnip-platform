@@ -7,12 +7,14 @@ import { samplePerformance, type GazeTarget, type Performance, type PerformanceS
 import { sampleDialogue, type DialogueLine } from "../../character/visemes";
 import { solveTwoBone } from "./ik";
 import { createLighting, faceMaterial, hairMaterial, outlineMaterial, toonMaterial, updateLighting, type FaceUniforms, type LightingUniforms } from "./materials";
-import { REGIONS, type Region } from "./procedural";
+import { buildGeometry, nativeRig, type GeometryFactory } from "./programmable";
+import { REGIONS, type Region, type RigDefinition } from "./procedural";
 import { SecondaryMotion, WINDOW_STEPS } from "./secondary";
 import { acquireGeometry, releaseGeometry, type SharedGeometry } from "./shared-geometry";
 
 export type CharacterQuality = "low" | "medium" | "high";
 export type CharacterOptions = {
+  geometry?: GeometryFactory;
   /** Resource parameter values applied through the document's `bindings`. */
   parameters?: Record<string, unknown>;
   /** Level of detail, or a Wisnip quality profile (`context.quality`). Defaults to "high". */
@@ -55,9 +57,11 @@ export class CharacterInstance {
   private readonly bones = new Map<string, THREE.Bone>();
   private readonly bindPositions = new Map<string, THREE.Vector3>();
   private readonly skeleton: THREE.Skeleton;
-  private readonly geometry: SharedGeometry;
+  private readonly rig: RigDefinition;
+  private readonly geometry?: SharedGeometry;
+  private readonly custom?: ReturnType<typeof buildGeometry>;
   private readonly meshes = new Map<Region, THREE.SkinnedMesh>();
-  private readonly outline: THREE.SkinnedMesh;
+  private readonly outline?: THREE.SkinnedMesh;
   private readonly materials: THREE.ShaderMaterial[] = [];
   private readonly lighting: LightingUniforms;
   private readonly face: FaceUniforms;
@@ -90,8 +94,10 @@ export class CharacterInstance {
     this.clips = { ...this.document.clips, ...(options.clips ?? {}) };
     this.seed = options.seed ?? 0;
     this.renderSettings = { ...this.document.rendering };
-    this.geometry = acquireGeometry(this.document, this.quality);
-    const rig = this.geometry.rig;
+    if (this.document.geometry && typeof options.geometry !== "function")
+      throw new Error("Missing geometry module. Use the character resource's create or Stage export.");
+    if (!this.document.geometry) this.geometry = acquireGeometry(this.document, this.quality);
+    const rig = this.rig = this.geometry?.rig ?? nativeRig(this.document);
 
     // Skeleton (bind frames aligned with the character axes, identity rest rotations).
     const boneList: THREE.Bone[] = [];
@@ -129,6 +135,13 @@ export class CharacterInstance {
       uColor: { value: new THREE.Color(d.skin.color) }, uShadow: { value: new THREE.Color(d.skin.shadow) },
       uHairShadow: { value: new THREE.Color(d.hair.shadow) },
     };
+    this.secondary = new SecondaryMotion(rig.chains, this.bones, this.bindPositions);
+    if (!this.geometry) {
+      try {
+        this.custom = buildGeometry(options.geometry!, d, options.parameters ?? {}, this.quality, rig, this.skeleton, this.body);
+      } catch (error) { this.dispose(); throw error; }
+      return;
+    }
     const colors: Record<Region, [string, string]> = {
       face: [d.skin.color, d.skin.shadow], skin: [d.skin.color, d.skin.shadow], hair: [d.hair.color, d.hair.shadow],
       top: [d.outfit.top.color, d.outfit.top.shadow], bottom: [d.outfit.bottom.color, d.outfit.bottom.shadow],
@@ -161,8 +174,6 @@ export class CharacterInstance {
     this.outline.bind(this.skeleton, new THREE.Matrix4());
     this.outline.visible = d.rendering.outline > 0;
     this.body.add(this.outline);
-
-    this.secondary = new SecondaryMotion(rig.chains, this.bones, this.bindPositions);
   }
 
   private assertAvailable() {
@@ -286,6 +297,7 @@ export class CharacterInstance {
     if (typeof preset === "string" && !RENDER_PRESETS[preset]) throw new Error(`Unknown render preset "${preset}".`);
     this.renderSettings = { ...this.renderSettings, ...values };
     updateLighting(this.lighting, this.renderSettings);
+    if (!this.outline) return this;
     const outline = this.outline.material as THREE.ShaderMaterial;
     outline.uniforms.uWidth.value = this.renderSettings.outline;
     this.outline.visible = this.renderSettings.outline > 0;
@@ -307,7 +319,9 @@ export class CharacterInstance {
 
   setDebug(options: { wireframe?: boolean; outlines?: boolean }) {
     if (options.wireframe !== undefined) for (const material of this.materials) material.wireframe = options.wireframe;
-    if (options.outlines !== undefined) this.outline.visible = options.outlines && this.renderSettings.outline > 0;
+    if (options.wireframe !== undefined && this.custom) for (const material of this.custom.materials)
+      if ("wireframe" in material) material.wireframe = options.wireframe;
+    if (this.outline && options.outlines !== undefined) this.outline.visible = options.outlines && this.renderSettings.outline > 0;
     return this;
   }
 
@@ -324,7 +338,7 @@ export class CharacterInstance {
   /** World-space centre of the head (for camera framing). */
   getHeadCenter(out = new THREE.Vector3()) {
     const head = this.getBone("head");
-    return out.fromArray(this.geometry.rig.head.center).sub(this.bindPositions.get("head")!).applyMatrix4(head.matrixWorld);
+    return out.fromArray(this.rig.head.center).sub(this.bindPositions.get("head")!).applyMatrix4(head.matrixWorld);
   }
 
   private sampleAt(time: number): PerformanceSample {
@@ -350,13 +364,13 @@ export class CharacterInstance {
     const facing = new THREE.Vector3(0, 0, 1).transformDirection(world);
     return {
       base: new THREE.Vector3().applyMatrix4(world),
-      head: new THREE.Vector3(...this.geometry.rig.head.center).applyMatrix4(world),
+      head: new THREE.Vector3(...this.rig.head.center).applyMatrix4(world),
       yaw: Math.atan2(facing.x, facing.z),
       height: this.document.body.height * this.root.scale.y,
     };
   }
 
-  get headRadius() { return this.geometry.rig.head.radius * this.root.scale.x; }
+  get headRadius() { return this.rig.head.radius * this.root.scale.x; }
 
   /** The most recent performance sample (dialogue text, viseme source, placement). */
   get state() { return this.lastSample; }
@@ -368,15 +382,17 @@ export class CharacterInstance {
   }
 
   diagnostics() {
-    let drawCalls = 0;
+    const geometry = this.custom ?? this.geometry!;
+    const references = this.geometry?.references ?? 1;
+    let drawCalls = this.custom?.drawCalls ?? 0;
     for (const mesh of this.meshes.values()) if (mesh.visible) drawCalls++;
-    if (this.outline.visible) drawCalls++;
+    if (this.outline?.visible) drawCalls++;
     return {
-      quality: this.quality, triangles: this.geometry.triangles, vertices: this.geometry.vertices,
-      outlineTriangles: this.outline.visible ? this.geometry.triangles : 0,
-      drawCalls, bones: this.skeleton.bones.length, materials: this.materials.length, textures: 0,
-      springChains: this.secondary.count, geometryShared: this.geometry.references > 1, sharedReferences: this.geometry.references,
-      geometryBuildMs: Math.round(this.geometry.buildMs * 10) / 10, lastUpdateMs: Math.round(this.lastUpdateMs * 100) / 100,
+      quality: this.quality, triangles: geometry.triangles, vertices: geometry.vertices,
+      outlineTriangles: this.outline?.visible ? geometry.triangles : 0,
+      drawCalls, bones: this.skeleton.bones.length, materials: this.custom?.materials.size ?? this.materials.length, textures: this.custom?.textures ?? 0,
+      springChains: this.secondary.count, geometryShared: references > 1, sharedReferences: references,
+      geometryBuildMs: Math.round(geometry.buildMs * 10) / 10, lastUpdateMs: Math.round(this.lastUpdateMs * 100) / 100,
       secondaryMode: this.performance ? "windowed" : "stateful", windowSteps: WINDOW_STEPS,
     };
   }
@@ -528,6 +544,9 @@ export class CharacterInstance {
         this.applyPose(sample.pose, sample.position, sample.yaw);
       });
     }
+    // Gaze must start from the requested frame, even without a spring simulation.
+    if ((this.gazeTarget || composed.gaze) && !(settings.enabled && this.performance && this.secondary.count))
+      this.applyPose(composed.pose, composed.position, composed.yaw);
     const gazed = this.gaze(composed.pose, composed.gaze);
     const chainRotations = this.secondary.count ? this.saveChainRotations() : null;
     this.applyPose(gazed.pose, composed.position, composed.yaw);
@@ -535,7 +554,11 @@ export class CharacterInstance {
     this.applyReach(composed.reach);
     if (settings.enabled && !this.performance && this.secondary.count) this.secondary.updateStateful(time, settings);
     this.root.updateMatrixWorld(true);
-    this.applyFace(composed.face, gazed.eyes, time);
+    const face = this.applyFace(composed.face, gazed.eyes, time);
+    if (this.custom) {
+      this.custom.update(time, { ...face, gazeX: this.face.uEyes2.value.y, gazeY: this.face.uEyes2.value.z });
+      this.root.updateMatrixWorld(true);
+    }
     this.pendingLayers = [];
     this.pendingVisemes = null;
     this.lastUpdateMs = performance.now() - started;
@@ -544,7 +567,7 @@ export class CharacterInstance {
 
   private saveChainRotations() {
     const saved = new Map<THREE.Bone, THREE.Quaternion>();
-    for (const chain of this.geometry.rig.chains) for (const name of chain.bones) { const bone = this.bones.get(name)!; saved.set(bone, bone.quaternion.clone()); }
+    for (const chain of this.rig.chains) for (const name of chain.bones) { const bone = this.bones.get(name)!; saved.set(bone, bone.quaternion.clone()); }
     return saved;
   }
 
@@ -562,7 +585,8 @@ export class CharacterInstance {
     this.attachments.clear();
     for (const material of this.materials) material.dispose();
     this.skeleton.dispose();
-    releaseGeometry(this.geometry);
+    this.custom?.dispose();
+    if (this.geometry) releaseGeometry(this.geometry);
     this.root.clear();
     this.meshes.clear();
     this.bones.clear();

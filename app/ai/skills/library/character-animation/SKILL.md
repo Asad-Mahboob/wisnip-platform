@@ -15,7 +15,7 @@ Wisnip has a character runtime, `@wisnip/characters`. Prefer it to hand-built pr
 
 ## 1. Find or create the character resource
 - `search_resources` with kind `character`, then `get_resource` (character and animation documents are returned whole). Reuse an existing character before creating one; keep its continuity notes (`document.notes`).
-- To create one, use `create_character_resource` with `kind: "character"` and a document whose `format` is `"wisnip-character"`. For the selected resource, read the resource and revision IDs from page context and fetch that exact pair with `get_resource`. To revise it, pass both `resourceId` and `baseRevisionId` with the complete edited document. Omitted description, tags and parameter declarations carry forward. Explicit arrays replace those fields. Keep production references pinned unless the user asks to update them. The document is validated, and errors come back with paths. Supply all sections including version 1, mouthShapes and the maps below. Only notes are optional. Empty maps are valid. Start from this complete example and customise it.
+- To create one, use `create_character_resource` with `kind: "character"` and a document whose `format` is `"wisnip-character"`. For the selected resource, read the resource and revision IDs from page context and fetch that exact pair with `get_resource`. To revise it, pass both `resourceId` and `baseRevisionId` with the complete edited document. Omitted description, tags and parameter declarations carry forward. Explicit arrays replace those fields. Keep production references pinned unless the user asks to update them. The document is validated, and errors come back with paths. Supply all sections including version 1, mouthShapes and the maps below. Notes and the geometry backend are optional. Empty maps are valid. Start from this complete example and customise it.
 
 ```json
 {
@@ -145,6 +145,26 @@ Fields
   - Colours are `#rrggbb`. Designs must be original.
 - Animation resources use `kind: "animation"` and `{ format: "wisnip-animation", version: 1, clip }`. When a character resource depends on an animation resource, its clip is available to that character by the clip's `name`.
 
+### Optional programmable surfaces
+
+For an original sculpt, use the same native character document and animation API. Keep `rig.source` set to `procedural`. Build a separate pinned **geometry module** only when custom modelling is wanted.
+
+1. Use `create_code_resource` with kind `module`, language `javascript`, entry point `default`. Import Three from `three`. The synchronous default export receives one object with `document` (resolved bindings), `parameters`, `quality` (low, medium, high), `index(name)`, `position(name)`, `add(object, joint?)` and `own(disposable)`. Build fresh assets per instance. Use `own` for extra textures, targets or cleanup callbacks wrapped as objects with a dispose method.
+2. Use `create_character_resource` with the complete character document plus `geometry: {dependency: "sculpt"}` inside the document. Pass `dependencies: [{alias:"sculpt",resourceId,revisionId}]` on the tool input, retaining any animation dependencies. Use the IDs returned by step 1. Pin a new module revision to change the art. Attach the character revision in Studio.
+3. Use metres, Y up, +Z forward and +X character left. Position returns a fresh absolute bind-space Vector3. Add rigid pieces in joint-local space with `add(group,"head")`, or submit an identity-transform SkinnedMesh with `add(mesh)` in absolute bind space. Supply four skinIndex and skinWeight values per vertex using index(name), valid even for unused slots, nonnegative weights summing to one. The instance binds its own skeleton. For custom shaders implement Three's skinning and morph chunks. Optional geometry.joints overrides individual absolute bind pivots by joint name. geometry.head takes center [x,y,z] and radius for framing. geometry.chains takes up to 24 objects with unique name, kind hair or cloth, parent joint, and 2–9 absolute points. Weight segments by "name:0", "name:1", etc. The last point is the tail.
+4. Name morph position attributes after the face channels below before constructing meshes. Their influences update automatically. Optionally return `{update({time,face}){...}}` for shader uniforms, eyes, viseme-driven mouth controls and other details. Assign absolute values every frame. Missing channels mean zero. Use the bound Stage or the character resource's create export to resolve geometry. Keep the native controller in charge of time, pose, IK and attachments.
+
+```js
+import * as T from "three";
+export default function sculpt({add, document, quality}) {
+  const shape = new T.IcosahedronGeometry(.11, quality === "low" ? 1 : 3);
+  const mask = new T.Mesh(shape, new T.MeshStandardMaterial({color:document.skin.color}));
+  mask.position.y = .09;
+  add(mask, "head");
+  return {update({face}) { mask.scale.y = 1 + .1 * (face.mouthOpen ?? 0); }};
+}
+```
+
 ## 2. Clip, pose and face vocabulary (exact names)
 - **Joints:**
   - torso and head: hips, spine, chest, neck, head;
@@ -235,9 +255,10 @@ Rules:
 ## 5. Quality, cost and limits (state these honestly)
 - **Cost:**
   - About 18k triangles at high LOD, 11k medium, 6.6k low. Outline: about 10 draw calls per character, 59 bones, 15 spring chains.
-  - Instances of the same document and LOD share geometry.
+  - Default procedural instances of the same shape and LOD share geometry. Programmable instances own separate assets. Measure each sculpt.
+  - Preserve the High sculpt. Vary segment counts at lower levels, then check silhouettes, facial controls and joint seams. Batch opaque pieces only when they share material, bind space and compatible attributes. Keep animated and morphing parts independent. Compare repeated warm runs at fixed resolution in different LOD orders. Report draw calls, triangle counts, frame intervals and GPU timer distributions where available. Lower tessellation alone does not guarantee shorter frame times.
   - `quality.level` from the runtime selects the LOD automatically.
-- **Faces** are shader-drawn and cannot be replaced by textures. Hands are simple mitten-like shapes, so avoid extreme close-ups of hands.
+- **Default procedural faces** use shaders and simple hands. Programmable modules can supply textured faces, custom topology, hands and clothing. Independent finger joints are unavailable.
 - **Raised arms:** very high arm raises (> ~110°) stretch the shoulder skinning. Keep waves around 90–105°.
 - **No GLB rigs yet:** model-rigged characters (GLB with a bone map) are not supported. For a prepared GLB, use `@wisnip/models`: `instantiateModel(alias)` returns `{ root, bones, animations, mixer, getBone, setBoneRotation, resetPose }`. Drive it with `mixer.setTime(time)`.
 - **Check your work:** render frames with `render_production_frames` and inspect the face, hands, hair and silhouette at each shot size before calling a character scene finished.

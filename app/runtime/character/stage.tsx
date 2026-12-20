@@ -5,6 +5,7 @@ import type { CharacterDocument } from "../../character/definition";
 import type { FaceState } from "../../character/face";
 import type { Euler, Pose } from "../../character/joints";
 import type { Performance } from "../../character/performance";
+import type { GeometryFactory } from "./programmable";
 import { CharacterInstance, type CharacterLighting } from "./instance";
 
 // CharacterStage: the default visual for character resources and a ready-made cinematic stage
@@ -148,6 +149,7 @@ function contactShadow() {
 type World = {
   renderer: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.PerspectiveCamera; ortho: THREE.OrthographicCamera;
   cast: CharacterInstance[]; shadows: THREE.Mesh[]; background: THREE.Mesh; ground: THREE.Mesh; grid: THREE.GridHelper | null;
+  lights?: { key: THREE.DirectionalLight; ambient: THREE.AmbientLight };
   skeleton: THREE.SkeletonHelper | null; orbit: { yaw: number; pitch: number; zoom: number; pan: THREE.Vector2 }; resetKey?: number;
 };
 
@@ -177,9 +179,9 @@ export function readLiveInput(value: unknown = (globalThis as { wisnipResourceIn
 }
 
 /** Binds a character document (and its clips) into a stage component: the default export of character resources. */
-export function bindStage(document: CharacterDocument | unknown, clips: Record<string, AnimationClipData> = {}) {
+export function bindStage(document: CharacterDocument | unknown, clips: Record<string, AnimationClipData> = {}, geometry?: GeometryFactory) {
   function BoundCharacterStage(props: StageProps) {
-    return <CharacterStage {...props} document={document} clips={clips} />;
+    return <CharacterStage {...props} document={document} clips={clips} geometry={geometry} />;
   }
   return BoundCharacterStage;
 }
@@ -195,8 +197,8 @@ function inspectionDetail() {
   return value === "low" || value === "medium" || value === "high" ? value : undefined;
 }
 
-export function CharacterStage({ width, height, time, properties = {}, parameters, quality, document, clips }: StageProps & {
-  document: CharacterDocument | unknown; clips?: Record<string, AnimationClipData>;
+export function CharacterStage({ width, height, time, properties = {}, parameters, quality, document, clips, geometry }: StageProps & {
+  document: CharacterDocument | unknown; geometry?: GeometryFactory; clips?: Record<string, AnimationClipData>;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const world = useRef<World | null>(null);
@@ -228,15 +230,26 @@ export function CharacterStage({ width, height, time, properties = {}, parameter
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(30, width / height, 0.03, 120);
     const ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.01, 100);
-    const main = new CharacterInstance(document, { parameters: parameters ?? {}, quality: level, clips });
-    const cast = [main, ...(props.cast ?? []).map((member, index) =>
-      new CharacterInstance(document, { parameters: { ...(parameters ?? {}), ...(member.parameters ?? {}) }, quality: level, clips, seed: index + 1 }))];
+    const lights = geometry ? { key: new THREE.DirectionalLight(0xffffff, 2), ambient: new THREE.AmbientLight(0xffffff, 1.5) } : undefined;
+    if (lights) scene.add(lights.key, lights.ambient);
+    const cast: CharacterInstance[] = [];
+    try {
+      for (const [seed, member] of [undefined, ...(props.cast ?? [])].entries()) {
+        cast.push(new CharacterInstance(document, { parameters: { ...parameters, ...member?.parameters },
+          quality: level, geometry, clips, seed }));
+      }
+    } catch (error) {
+      for (const actor of cast) actor.dispose();
+      renderer.dispose();
+      renderer.domElement.remove();
+      throw error;
+    }
     const shadows = cast.map(() => contactShadow());
     for (const [index, character] of cast.entries()) { scene.add(character.root, shadows[index]); character.setCamera(camera); }
     const background = gradientBackground("#dfe8f5", "#b6c6dc");
     const ground = new THREE.Mesh(new THREE.CircleGeometry(14, 64).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: "#9fb0c4" }));
     scene.add(background, ground);
-    world.current = { renderer, scene, camera, ortho, cast, shadows, background, ground, grid: null, skeleton: null,
+    world.current = { renderer, lights, scene, camera, ortho, cast, shadows, background, ground, grid: null, skeleton: null,
       resetKey: inspection.current?.resetKey, orbit: inspection.current?.orbit ?? { yaw: 0, pitch: 0, zoom: 1, pan: new THREE.Vector2() } };
 
     // Workspace inspection: drag to orbit, shift-drag to pan, wheel to zoom. View-only state.
@@ -283,7 +296,7 @@ export function CharacterStage({ width, height, time, properties = {}, parameter
       renderer.domElement.remove();
       world.current = null;
     };
-  }, [width, height, document, clips, castKey, level, parameterKey, interactive]);
+  }, [width, height, document, clips, geometry, castKey, level, parameterKey, interactive]);
 
   useLayoutEffect(() => {
     const w = world.current;
@@ -332,7 +345,7 @@ export function CharacterStage({ width, height, time, properties = {}, parameter
         const target = inspect.target ?? "full";
         const head = main.framing(time).head;
         const center = target === "face" ? head : target === "upper" ? head.clone().setY(head.y - 0.22) : new THREE.Vector3(0, main.document.body.height * 0.5, 0);
-        const span = target === "face" ? 0.32 : target === "upper" ? 0.75 : main.document.body.height * 1.2;
+        const span = target === "face" ? (main.document.geometry?.head ? main.headRadius * 3.2 : 0.32) : target === "upper" ? 0.75 : main.document.body.height * 1.2;
         const yaw = ((inspect.yaw ?? 0) + w.orbit.yaw) * Math.PI / 180;
         const pitch = ((inspect.pitch ?? 4) + w.orbit.pitch) * Math.PI / 180;
         const zoom = (inspect.distance ?? 1) * w.orbit.zoom;
@@ -365,6 +378,11 @@ export function CharacterStage({ width, height, time, properties = {}, parameter
       w.camera.updateMatrixWorld();
       // Shot-relative key light: the preset's key direction is expressed in camera space.
       const keyFrom = new THREE.Vector3(...lighting.keyFrom).normalize().applyQuaternion(cameraObject.quaternion);
+      if (w.lights) {
+        w.lights.key.position.copy(keyFrom);
+        w.lights.key.color.set(lighting.key);
+        w.lights.ambient.color.set(lighting.ambient);
+      }
       for (const [index, character] of w.cast.entries()) {
         character.setLighting({ direction: keyFrom.toArray() as Euler, key: lighting.key, ambient: lighting.ambient, rimColor: lighting.rimColor, rim: lighting.rim });
         if (index === 0 && inspect?.lighting) character.setLighting(inspect.lighting);

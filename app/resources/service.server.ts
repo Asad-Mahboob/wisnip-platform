@@ -21,6 +21,15 @@ export async function saveResource(db: Database, resource: Resource, isNew: bool
     const { semanticResourceIssues } = await import("../character/document");
     const issues = semanticResourceIssues(resource);
     if (issues.length) throw new Error("Invalid " + resource.kind + " document: " + issues.slice(0, 6).map((issue) => `${issue.path}: ${issue.message}`).join("; "));
+    const geometry = resource.source.data.geometry;
+    if (resource.source.data.format === "wisnip-character" && geometry && typeof geometry === "object" && !Array.isArray(geometry)) {
+      const pin = resource.dependencies.find(dep => dep.alias === geometry.dependency);
+      if (!pin) throw new Error("Missing geometry module dependency.");
+      const { validateResource } = await import("./validation");
+      const parsed = validateResource(await loadResourceDocument(db, pin.resourceId, pin.revisionId));
+      if (!parsed.success || parsed.resource.kind !== "module" || parsed.resource.source.type !== "code" || parsed.resource.target === "audio")
+        throw new Error("The geometry dependency must be a visual code module.");
+    }
   }
   const v2 = await db.rpc("studio_save_resource_v2", { p_document: resource, p_new: isNew });
   if (!v2.error) {

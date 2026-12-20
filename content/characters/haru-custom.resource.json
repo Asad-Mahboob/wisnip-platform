@@ -1,0 +1,492 @@
+{
+  "format": "wisnip-resource",
+  "version": 1,
+  "id": "ba3c4faf-e3dc-4f4a-a160-f133c9dc8c3f",
+  "revisionId": "366b86f5-e804-4cbf-b420-60ddd85de9bc",
+  "name": "Haru — Custom Sculpt (native rig)",
+  "description": "Custom Haru bound to the native character skeleton.",
+  "kind": "character",
+  "target": "visual",
+  "source": {
+    "type": "data",
+    "data": {
+      "format": "wisnip-character",
+      "version": 1,
+      "notes": "Haru: thoughtful young adult student, short charcoal hair, muted teal eyes, white blouse and navy trousers. Calm, observant, curious.",
+      "body": {
+        "height": 1.76,
+        "headScale": 1.13,
+        "shoulders": 1.04,
+        "hips": 0.86,
+        "waist": 1.02,
+        "chest": 0.85,
+        "limbs": 1.06,
+        "legLength": 0.96,
+        "armLength": 0.91
+      },
+      "skin": {
+        "color": "#f4d8c2",
+        "shadow": "#dba58e"
+      },
+      "face": {
+        "shape": "sharp",
+        "eyeSize": 0.88,
+        "eyeSpacing": 1,
+        "eyeHeight": -0.04,
+        "eyeTilt": 0.04,
+        "iris": "#397e85",
+        "irisDark": "#203e49",
+        "pupil": 0.48,
+        "highlight": 0.8,
+        "lash": "#29272b",
+        "brow": "#302b2a",
+        "browThickness": 1.15,
+        "mouthSize": 0.92,
+        "blush": "#e99b8c"
+      },
+      "hair": {
+        "style": "short",
+        "bangs": "side",
+        "color": "#222936",
+        "shadow": "#171923",
+        "highlight": "#303b4b",
+        "length": 0.82,
+        "volume": 1.08
+      },
+      "outfit": {
+        "top": {
+          "style": "blouse",
+          "color": "#e9edf0",
+          "shadow": "#b9c1ce",
+          "accent": "#344b69"
+        },
+        "bottom": {
+          "style": "trousers",
+          "color": "#34445e",
+          "shadow": "#1b2538"
+        },
+        "legs": {
+          "color": "#303d58",
+          "shadow": "#1b2538"
+        },
+        "shoes": {
+          "color": "#513c32",
+          "shadow": "#2d211c"
+        },
+        "accessories": []
+      },
+      "rendering": {
+        "preset": "soft",
+        "bands": 2,
+        "softness": 0.08,
+        "shadowStrength": 0.7,
+        "rim": 0.55,
+        "rimColor": "#fff3df",
+        "outline": 0.0025,
+        "outlineColor": "#25232c",
+        "hairShine": 0.65,
+        "lightDirection": [
+          -0.45,
+          0.8,
+          0.6
+        ]
+      },
+      "secondary": {
+        "enabled": true,
+        "hairStiffness": 0.65,
+        "clothStiffness": 0.7,
+        "damping": 0.5,
+        "gravity": 1,
+        "wind": [
+          0,
+          0,
+          0
+        ]
+      },
+      "expressions": {
+        "curious": {
+          "browUp": 0.35,
+          "eyeWide": 0.2,
+          "smile": 0.15
+        },
+        "friendly": {
+          "smile": 0.6,
+          "eyeSquint": 0.2
+        }
+      },
+      "mouthShapes": {},
+      "clips": {
+        "look-around": {
+          "name": "look-around",
+          "duration": 3,
+          "loop": false,
+          "interpolation": "smooth",
+          "tracks": {
+            "head": [
+              [
+                0,
+                0,
+                0,
+                0
+              ],
+              [
+                0.6,
+                2,
+                25,
+                3
+              ],
+              [
+                1.4,
+                2,
+                25,
+                3
+              ],
+              [
+                2.1,
+                -4,
+                -25,
+                -2
+              ],
+              [
+                3,
+                0,
+                0,
+                0
+              ]
+            ],
+            "chest": [
+              [
+                0,
+                0,
+                0,
+                0
+              ],
+              [
+                0.6,
+                0,
+                8,
+                0
+              ],
+              [
+                1.4,
+                0,
+                8,
+                0
+              ],
+              [
+                2.1,
+                0,
+                -8,
+                0
+              ],
+              [
+                3,
+                0,
+                0,
+                0
+              ]
+            ]
+          }
+        },
+        "seated": {
+          "name": "seated",
+          "duration": 2,
+          "loop": true,
+          "tracks": {
+            "leftUpperLeg": [
+              [
+                0,
+                -86,
+                0,
+                0
+              ]
+            ],
+            "leftLowerLeg": [
+              [
+                0,
+                86,
+                0,
+                0
+              ]
+            ],
+            "rightUpperLeg": [
+              [
+                0,
+                -86,
+                0,
+                0
+              ]
+            ],
+            "rightLowerLeg": [
+              [
+                0,
+                86,
+                0,
+                0
+              ]
+            ]
+          },
+          "root": [
+            [
+              0,
+              0,
+              -0.39,
+              0
+            ]
+          ]
+        }
+      },
+      "attachments": {
+        "rightHand": {
+          "joint": "rightHand",
+          "offset": [
+            0,
+            -0.07,
+            0.01
+          ],
+          "rotation": [
+            0,
+            0,
+            0
+          ]
+        },
+        "leftHand": {
+          "joint": "leftHand",
+          "offset": [
+            0,
+            -0.07,
+            0.01
+          ],
+          "rotation": [
+            0,
+            0,
+            0
+          ]
+        },
+        "head": {
+          "joint": "head",
+          "offset": [
+            0,
+            0.2,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0
+          ]
+        },
+        "back": {
+          "joint": "chest",
+          "offset": [
+            0,
+            0.05,
+            -0.12
+          ],
+          "rotation": [
+            0,
+            0,
+            0
+          ]
+        }
+      },
+      "rig": {
+        "source": "procedural"
+      },
+      "bindings": {
+        "hairColor": "hair.color",
+        "hairHighlight": "hair.highlight",
+        "eyeColor": "face.iris",
+        "shirtColor": "outfit.top.color",
+        "trouserColor": "outfit.bottom.color"
+      },
+      "geometry": {
+        "dependency": "sculpt",
+        "head": {
+          "center": [
+            0,
+            1.60784,
+            0.00812
+          ],
+          "radius": 0.156
+        },
+        "joints": {
+          "hips": [
+            0,
+            0.89775,
+            0
+          ],
+          "spine": [
+            0,
+            1.02455,
+            0
+          ],
+          "chest": [
+            0,
+            1.18686,
+            0
+          ],
+          "neck": [
+            0,
+            1.38467,
+            0
+          ],
+          "head": [
+            0,
+            1.48104,
+            0
+          ],
+          "rightShoulder": [
+            -0.04666,
+            1.30859,
+            0
+          ],
+          "rightUpperArm": [
+            -0.16231,
+            1.2954,
+            0
+          ],
+          "rightLowerArm": [
+            -0.2181,
+            1.05499,
+            0
+          ],
+          "rightHand": [
+            -0.24752,
+            0.81964,
+            0.01217
+          ],
+          "rightUpperLeg": [
+            -0.07912,
+            0.86225,
+            0
+          ],
+          "rightLowerLeg": [
+            -0.09231,
+            0.47677,
+            0.00507
+          ],
+          "rightFoot": [
+            -0.09231,
+            0.09738,
+            -0.01014
+          ],
+          "leftShoulder": [
+            0.04666,
+            1.30859,
+            0
+          ],
+          "leftUpperArm": [
+            0.16231,
+            1.2954,
+            0
+          ],
+          "leftLowerArm": [
+            0.2181,
+            1.05499,
+            0
+          ],
+          "leftHand": [
+            0.24752,
+            0.81964,
+            0.01217
+          ],
+          "leftUpperLeg": [
+            0.07912,
+            0.86225,
+            0
+          ],
+          "leftLowerLeg": [
+            0.09231,
+            0.47677,
+            0.00507
+          ],
+          "leftFoot": [
+            0.09231,
+            0.09738,
+            -0.01014
+          ]
+        },
+        "faceChannels": [
+          "blinkLeft",
+          "blinkRight",
+          "eyeWide",
+          "eyeSquint",
+          "browUp",
+          "browDown",
+          "smile",
+          "frown",
+          "mouthOpen",
+          "mouthWide",
+          "mouthRound",
+          "gazeX",
+          "gazeY"
+        ]
+      }
+    }
+  },
+  "parameters": [
+    {
+      "name": "hairColor",
+      "label": "Hair colour",
+      "description": "Hair colour",
+      "type": "color",
+      "defaultValue": "#222936",
+      "required": false,
+      "constraints": {}
+    },
+    {
+      "name": "hairHighlight",
+      "label": "Hair highlight",
+      "description": "Hair highlight",
+      "type": "color",
+      "defaultValue": "#303b4b",
+      "required": false,
+      "constraints": {}
+    },
+    {
+      "name": "eyeColor",
+      "label": "Eye colour",
+      "description": "Eye colour",
+      "type": "color",
+      "defaultValue": "#397e85",
+      "required": false,
+      "constraints": {}
+    },
+    {
+      "name": "shirtColor",
+      "label": "Shirt colour",
+      "description": "Shirt colour",
+      "type": "color",
+      "defaultValue": "#e9edf0",
+      "required": false,
+      "constraints": {}
+    },
+    {
+      "name": "trouserColor",
+      "label": "Trouser colour",
+      "description": "Trouser colour",
+      "type": "color",
+      "defaultValue": "#34445e",
+      "required": false,
+      "constraints": {}
+    }
+  ],
+  "dependencies": [
+    {
+      "alias": "sculpt",
+      "resourceId": "52c50391-8505-41b0-84cb-33550f45f909",
+      "revisionId": "02a47090-b1b1-48ba-886f-bc9cf08c824d"
+    }
+  ],
+  "tags": [
+    "character",
+    "anime",
+    "student",
+    "procedural"
+  ],
+  "metadata": {
+    "category": "characters"
+  },
+  "createdAt": "2026-12-18T00:00:00.000Z"
+}
