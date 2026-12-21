@@ -5,7 +5,8 @@ import { catalogue, catalogueByIds, forClient, publicSession } from "../public/d
 import { siteOrigin, websiteJsonLd } from "../public/seo.server";
 import { seoMeta } from "../public/seo";
 import { Play, ChevronRight } from "lucide-react";
-import lengths from "../public/home-durations.json";
+import { widths } from "../catalogue/artwork-sizes";
+import { homeDetails } from "../public/home-details.server";
 import type { FlowRecord } from "../public/flow-history";
 import { artwork, landscape, contentHref } from "../public/links";
 import { SubjectAvatar, LibraryLink } from "../public/ui";
@@ -45,6 +46,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
       library: [],
       entries: [],
       guest: false,
+      durations: {} as Record<string, number>,
       featured: null,
       taxonomy: [],
       history: [] as FlowRecord[],
@@ -70,7 +72,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
     }),
   );
   const draft = new URL(request.url).searchParams.get("editionPreview");
-  const [journeys, history, editionRecord, featuredFlows, books, episodes] = await Promise.all([
+  const [journeys, history, editionRecord, featuredFlows, books] = await Promise.all([
     catalogue(supabase, ["journey"], { limit: 12 }),
     user
       ? supabase
@@ -84,50 +86,56 @@ export async function loader({ request, context }: Route.LoaderArgs) {
     draft ? editionPreview(request, draft) : session.readEdition(),
     flows,
     library,
-    catalogue(supabase, ["journey-item"], { limit: 24 }),
   ]);
   const edition = editionRecord?.metadata;
-  const known = [...featuredFlows, ...episodes];
   const rows = history?.data ?? [];
-  const missing = rows.map((row) => row.entry_id).filter((id) => !known.some((entry) => entry.id === id));
-  const entries = [
-    ...known,
-    ...(await catalogueByIds(supabase, [...new Set(missing)], ["flow", "journey-item"])),
-  ];
   const selected = edition && "journey" in edition ? edition.journey : null;
+  const missing = rows
+    .map((row) => row.entry_id)
+    .filter((id) => !featuredFlows.some((entry) => entry.id === id));
   const ids = new Set([
     selected,
+    ...missing,
     ...featuredFlows.flatMap(({ metadata }) =>
       "summary" in metadata ? [metadata.subject, metadata.topic] : [],
     ),
-    ...entries.filter((item) => rows.some((row) => row.entry_id === item.id)).map((item) => item.parentId),
   ]);
-
-  const extra = await catalogueByIds(
-    supabase,
-    [...ids].filter((id): id is string => !!id && !journeys.some((item) => item.id === id)),
-    ["subject", "topic", "journey"],
+  const [details, related] = await Promise.all([
+    homeDetails(supabase, [
+      ...journeys.map((item) => item.id),
+      ...featuredFlows.map((item) => item.id),
+      ...missing,
+      ...(selected ? [selected] : []),
+    ]),
+    catalogueByIds(
+      supabase,
+      [...ids].filter((id): id is string => !!id && !journeys.some((item) => item.id === id)),
+      ["subject", "topic", "journey", "flow", "journey-item"],
+    ),
+  ]);
+  const watched = related.filter((item) => item.kind === "flow" || item.kind === "journey-item");
+  const entries = [...new Map([...details.episodes, ...watched].map((item) => [item.id, item])).values()];
+  const extra = related.filter((item) => item.kind === "journey");
+  const missingParents = watched.flatMap((item) =>
+    item.parentId && ![...journeys, ...extra].some((parent) => parent.id === item.parentId)
+      ? [item.parentId]
+      : [],
   );
-  const parents = [...journeys, ...extra.filter((item) => item.kind === "journey")];
+  extra.push(...(await catalogueByIds(supabase, [...new Set(missingParents)], ["journey"])));
+  const parents = [...journeys, ...extra];
   const featured = parents.find((item) => item.id === selected) ?? journeys[0];
   return data(
     {
       seo,
       verification,
       guest: !user,
+      durations: details.durations,
       journeys: journeys.filter((item) => item !== featured).map(forClient),
       featured: featured ? forClient(featured) : null,
       flows: featuredFlows.map(forClient),
       library: books,
-      taxonomy: extra.filter((item) => item.kind !== "journey").map(forClient),
-      entries: [
-        ...entries.filter(
-          (item) =>
-            missing.includes(item.id) ||
-            (item.kind === "journey-item" && parents.some((parent) => parent.id === item.parentId)),
-        ),
-        ...extra.filter((item) => item.kind === "journey" && item !== featured),
-      ].map(forClient),
+      taxonomy: related.filter((item) => item.kind === "subject" || item.kind === "topic").map(forClient),
+      entries: [...entries, ...extra.filter((item) => item !== featured)].map(forClient),
       history: rows.map((row) => ({
         entry: row.entry_id,
         revision: row.revision_id,
@@ -146,10 +154,6 @@ function revision(item?: Publication) {
   );
 }
 
-function duration(item?: Publication) {
-  return (lengths as Record<string, number>)[revision(item) ?? ""];
-}
-
 function clock(seconds: number) {
   return Math.floor(seconds / 60) + ":" + String(Math.floor(seconds % 60)).padStart(2, "0");
 }
@@ -166,14 +170,12 @@ async function guestHistory(flowHistory: BrowserFlowHistory) {
   } catch {
     /* Session storage is optional. */
   }
-  if (globalThis.indexedDB) {
-    for (const row of await flowHistory.records()) {
-      if (row.completed || !records.has(row.entry)) records.set(row.entry, row);
-    }
+  for (const row of await flowHistory.records()) {
+    if (row.journey || row.completed || !records.has(row.entry)) records.set(row.entry, row);
   }
   return [...records.values()]
     .filter((row) => !row.completed && row.seconds > 0 && row.seconds <= 86400)
-    .slice(0, 8);
+    .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
 }
 
 function Cover({ src, hero = false }: { src?: string; hero?: boolean }) {
@@ -184,9 +186,7 @@ function Cover({ src, hero = false }: { src?: string; hero?: boolean }) {
     <img
       alt=""
       src={local ? src + "&w=" + (hero ? 1280 : 480) : src}
-      srcSet={
-        local ? [480, 800, 1280, 1920].map((w) => src + "&w=" + w + " " + w + "w").join(", ") : undefined
-      }
+      srcSet={local ? widths.map((w) => src + "&w=" + w + " " + w + "w").join(", ") : undefined}
       sizes={hero ? "(max-width: 680px) 500px, (max-width: 1565px) 92vw, 1440px" : "310px"}
       loading={hero ? "eager" : "lazy"}
       fetchPriority={hero ? "high" : "auto"}
@@ -202,27 +202,39 @@ function watchHref(item: Publication, seconds = 0) {
 export default function Home({ loaderData }: Route.ComponentProps) {
   const { featured, flows, journeys, library, entries, taxonomy, guest, history } = loaderData;
   const { flowHistory, edition, preview } = usePlatform();
-  const [local, setLocal] = useState<{ rows: FlowRecord[]; extra: Publication[] }>();
+  const [local, setLocal] = useState<{
+    rows: FlowRecord[];
+    extra: Publication[];
+    durations: Record<string, number>;
+  }>();
   useEffect(() => {
-    if (!guest) return;
+    if (!guest) {
+      setLocal(undefined);
+      return;
+    }
     const controller = new AbortController();
     void guestHistory(flowHistory)
       .then(async (rows) => {
         const query = new URLSearchParams();
+        const known = new Map([...flows, ...entries].map((item) => [item.id, revision(item)]));
+        rows = rows
+          .filter((row) => !known.has(row.entry) || known.get(row.entry) === row.revision)
+          .slice(0, 8);
         for (const row of rows) {
-          if (![...flows, ...entries].some((item) => item.id === row.entry)) query.append("id", row.entry);
+          if (!known.has(row.entry)) query.append("id", row.entry);
         }
-        if (!rows.length) return;
+        if (!rows.length || controller.signal.aborted) return;
         let extra: Publication[] = [];
+        let durations: Record<string, number> = {};
         if (query.size) {
           try {
             const result = await fetch("/home-history?" + query, { signal: controller.signal });
-            if (result.ok) extra = await result.json();
+            if (result.ok) ({ extra, durations } = await result.json());
           } catch {
             /* Keep the entries already supplied by the loader. */
           }
         }
-        if (!controller.signal.aborted) setLocal({ rows, extra });
+        if (!controller.signal.aborted) setLocal({ rows, extra, durations });
       })
       .catch(() => {});
     return () => controller.abort();
@@ -236,6 +248,10 @@ export default function Home({ loaderData }: Route.ComponentProps) {
     ...(guest && local ? local.extra : []),
   ];
   const find = (id?: string | null) => all.find((item) => item.id === id);
+  function duration(item: Publication) {
+    const key = item.kind === "journey" ? item.id : revision(item);
+    return key ? (loaderData.durations[key] ?? local?.durations[key]) : undefined;
+  }
   const watching = (guest ? (local?.rows ?? []) : history).flatMap((row) => {
     const item = find(row.entry);
     if (
@@ -254,7 +270,7 @@ export default function Home({ loaderData }: Route.ComponentProps) {
       ? entries.find((entry) => entry.parentId === item.id)
       : undefined;
   const first = featured ? movie(featured) : undefined;
-  const length = first && duration(first);
+  const length = featured && duration(featured);
   const description = featured?.metadata.description.trim();
   const editionArt = edition && "artwork" in edition.metadata ? edition.metadata.artwork : "";
   const fallback =
@@ -357,7 +373,7 @@ export default function Home({ loaderData }: Route.ComponentProps) {
             </header>
             <div className="wp-rail wp-portrait">
               {journeys.map((item) => {
-                const time = duration(movie(item));
+                const time = duration(item);
                 return (
                   <Link key={item.id} to={contentHref(item)}>
                     <div className="wp-thumb">

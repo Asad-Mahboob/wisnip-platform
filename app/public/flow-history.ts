@@ -1,4 +1,4 @@
-export type FlowRecord = { entry: string; revision: string; seconds: number; completed: boolean };
+export type FlowRecord = { entry: string; revision: string; seconds: number; completed: boolean; journey?: true; updatedAt?: number };
 export const historyBatchSize = 400;
 export const discoveryHintLimit = 16_000;
 

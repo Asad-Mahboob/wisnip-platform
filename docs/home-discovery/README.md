@@ -1,5 +1,7 @@
 # Home discovery review
 
+This report describes the original discovery release. See [Home publication efficiency](../home-publication.md) for the current metadata, artwork and history architecture.
+
 The comparison uses the production server on loopback and the same public catalogue as the original build at fe590b1. The released film has an empty description and its episode has no artwork. Both Flows have subject icons. There are no published Library entries. No account or catalogue records were changed.
 
 | Width | Original | Revised | Local resume point |
@@ -16,7 +18,7 @@ Additional captures cover [1920](after-1920.png), [1024](after-1024.png) and [36
 - The hero uses the published Journey banner first. Episode thumbnails prefer the episode artwork, then the parent banner, then a still matching that exact release if one exists. Portrait catalogue cards use the poster. An empty description produces no paragraph. A missing image leaves a reserved area with a readable caption.
 - Watch links explicitly request playback. More Details opens the normal Journey page. The episode identifier, revision and saved seconds are kept separate from the parent's display metadata. Account history is server-rendered. Guest Journey positions are session-scoped and guest Flows use the existing local history and session stores. Reading local records can insert a shelf after hydration.
 - The SSR catalogue window covers 12 Journeys, 24 episode records, 8 Flows and 4 Library entries. The episode read runs in parallel. Parent and taxonomy lookups are batched by ID. Out-of-window guest records trigger one additional HTTP request for up to eight public entries, with a batched parent lookup when needed. No production is opened for discovery.
-- Current publication metadata lacks running times. Run `node scripts/home-durations.mjs` with public Supabase configuration to refresh the offline index before building for new releases. This command reads public productions and saves only durations by immutable revision. Until indexed, a new revision shows the saved time without a fabricated percentage. A film outside the episode window can lack a duration. Series do not assume a single episode represents the whole Journey.
+- Current publication metadata lacks running times. The original release used an offline index generated before each build. The index and its generator have since been removed. This command reads public productions and saves only durations by immutable revision. Until indexed, a new revision shows the saved time without a fabricated percentage. A film outside the episode window can lack a duration. Series do not assume a single episode represents the whole Journey.
 - Storage artwork gets a content-versioned URL and a responsive WebP variant. The server checks publication access before consulting a 32-entry process cache. A cold variant costs a storage read and image conversion. The browser can reuse it for an hour. External HTTPS assets keep their original URL. Sharp was already installed transitively and is now a declared server dependency.
 
 ## Reproduction
