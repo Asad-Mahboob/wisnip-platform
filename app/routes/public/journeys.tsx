@@ -32,7 +32,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
       tab,
       filter,
       page,
-      featured: { saved: [], watching: [] },
+      featured: { saved: [], watching: [], parents: [] },
     };
   const { supabase, user, headers } = session;
   const featured =
@@ -63,9 +63,12 @@ export async function loader({ request, context }: Route.LoaderArgs) {
           };
           const saved = order(savedIds, savedEntries);
           const watching = order(watchingIds, watchingEntries);
-          return { saved, watching };
+          const missing = watching.flatMap(entry => entry.parentId && !artwork(entry) &&
+            !saved.some(parent => parent.id === entry.parentId) ? [entry.parentId] : []);
+          const parents = await catalogueByIds(supabase, [...new Set(missing)], ["journey"]);
+          return { saved, watching, parents: parents.map(forClient) };
         })
-      : { saved: [], watching: [] };
+      : { saved: [], watching: [], parents: [] };
   if (featured instanceof Promise) void featured.catch(() => {});
   const [entries, taxonomy] = await Promise.all([
     catalogue(supabase, ["journey"], {
@@ -100,7 +103,7 @@ export default function Journeys({ loaderData }: Route.ComponentProps) {
   }
   const featured = tab === "featured" && page === 0 && entries[0];
   const image = featured
-    ? artwork(featured, "banner") || artwork(featured)
+    ? artwork(featured, "banner")
     : undefined;
   return (
     <section className="wp-wrap wp-journeys">
@@ -141,7 +144,7 @@ export default function Journeys({ loaderData }: Route.ComponentProps) {
           <div className="wp-hero-copy">
             <span className="wp-kicker">Featured Journey</span>
             <h2>{featured.metadata.title}</h2>
-            <p>{featured.metadata.description}</p>
+            {featured.metadata.description && <p>{featured.metadata.description}</p>}
             <Link
               className="wp-button wp-primary"
               to={"/journeys/" + featured.id}
@@ -157,18 +160,18 @@ export default function Journeys({ loaderData }: Route.ComponentProps) {
             resolve={loaderData.featured}
             errorElement={<p role="status">Saved Journeys are unavailable.</p>}
           >
-            {({ saved, watching }) => (
+            {({ saved, watching, parents }) => (
               <>
                 {watching.length > 0 && (
                   <section className="wp-journeys-shelf">
                     <h2>Continue watching</h2>
-                    <Cards entries={watching} />
+                    <Cards entries={watching} parents={[...saved, ...parents]} />
                   </section>
                 )}
                 {saved.length > 0 && (
                   <section className="wp-journeys-shelf">
                     <h2>Saved Journeys</h2>
-                    <Cards entries={saved} />
+                    <Cards entries={saved} posters />
                   </section>
                 )}
               </>
@@ -183,7 +186,7 @@ export default function Journeys({ loaderData }: Route.ComponentProps) {
             : (tabs.find(([id]) => id === tab)?.[1] ?? "Journeys")}
         </h2>
         {entries.length > 0 ? (
-          <Cards entries={entries.slice(0, pageSize)} />
+          <Cards entries={entries.slice(0, pageSize)} posters />
         ) : (
           <div className="wp-journeys-empty">
             <h3>

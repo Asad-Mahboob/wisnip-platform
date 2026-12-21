@@ -146,21 +146,15 @@ export function PublicPageSkeleton({ pathname, search }: { pathname: string; sea
   switch (section) {
     case "":
       label = "Loading Home";
-      body = <div className="wp-editorial"><div className="wp-wrap">
-        <section className="wp-hero wp-sk-hero"><div className="wp-hero-copy">
+      body = <div className="wp-editorial wp-discovery"><div className="wp-wrap">
+        <section className="wp-premiere wp-sk-hero"><div className="wp-hero-copy">
           <span className="wp-kicker"><Line width="8em"/></span>
           <h1><Line width="88%"/><Line width="54%"/></h1>
-          <p><Line width="92%"/><Line width="70%"/></p>
-          <div className="wp-hero-actions"><Block className="wp-sk-button"/></div>
+          <div className="wp-premiere-actions"><Block className="wp-sk-button"/></div>
         </div></section>
-        <section className="wp-shelf"><ShelfHeader title="Featured Flows"/><FlowEntryPlaceholders/></section>
-        <section className="wp-shelf"><ShelfHeader title="From the Library"/>
-          <ul className="wp-home-library-grid">{[0, 1, 2, 3].map(item =>
-            <li key={item}><div className="wp-home-library-card wp-sk-card">
-              <span className="wp-home-library-type"><Line width="5.5em"/></span>
-              <span className="wp-home-library-title"><Line width={widths[item]}/></span>
-            </div></li>)}</ul>
-        </section>
+        <div className="wp-shelf"><div className="wp-rail">
+          {[0, 1].map(id => <Block key={id} className="wp-sk-card"/>)}
+        </div></div>
       </div></div>;
       break;
     case "flow":

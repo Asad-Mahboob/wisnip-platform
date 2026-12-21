@@ -138,7 +138,7 @@ export class BrowserFlowHistory {
     }).catch(() => {});
   }
 
-  async hints(): Promise<DiscoveryHints> {
+  async records(): Promise<FlowRecord[]> {
     let rows: FlowRecord[] = [];
     try {
       const owner = await this.initialize();
@@ -152,8 +152,12 @@ export class BrowserFlowHistory {
       const current = known.get(row.entry);
       if (!current || historyLevel(current) < historyLevel(row)) known.set(row.entry, row);
     }
+    return [...known.values()];
+  }
+
+  async hints(): Promise<DiscoveryHints> {
     const hints: DiscoveryHints = { viewed: [], completed: [] };
-    for (const record of known.values()) {
+    for (const record of await this.records()) {
       const bucket = record.completed ? hints.completed : hints.viewed;
       if (bucket.length < discoveryHintLimit) bucket.push(record.entry);
     }

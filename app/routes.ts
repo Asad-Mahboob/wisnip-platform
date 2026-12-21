@@ -22,6 +22,7 @@ export default [
   ]),
   route("robots.txt", "routes/public/robots.ts"),
   route("sitemap.xml", "routes/public/sitemap.ts"),
+  route("home-history", "routes/public/home-history.ts"),
   route("flow-page", "routes/public/flow-page.ts"),
   route("flow-history", "routes/public/flow-history.ts"),
   route("public-artwork/:id/:field", "routes/public/artwork.ts"),
