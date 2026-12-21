@@ -27,6 +27,14 @@ export type CharacterDocument = {
   version: 1;
   /** Continuity notes for authors and the AI (personality, palette intent, signature gestures). */
   notes?: string;
+  /** Pinned sandbox geometry module on the native skeleton. Chain points are absolute bind positions. */
+  geometry?: {
+    dependency: string;
+    faceChannels?: (typeof FACE_CHANNELS)[number][];
+    joints?: Partial<Record<Joint, [number, number, number]>>;
+    head?: { center: [number, number, number]; radius: number };
+    chains?: { name: string; kind: "hair" | "cloth"; parent: Joint; points: [number, number, number][] }[];
+  };
   body: { height: number; headScale: number; shoulders: number; hips: number; waist: number; chest: number;
     limbs: number; legLength: number; armLength: number };
   skin: { color: string; shadow: string };
@@ -124,6 +132,12 @@ export function characterCapabilities(document: CharacterDocument): CharacterCap
   let joints = [...JOINTS] as Joint[];
   let faceChannels: string[] = [...FACE_CHANNELS];
   let visemes = [...VISEMES] as Viseme[];
+  if (document.geometry?.faceChannels) {
+    faceChannels = [...new Set(document.geometry.faceChannels)];
+    for (const channel of FACE_CHANNELS) if (!faceChannels.includes(channel))
+      unsupported.push({ capability: "face:" + channel, reason: "Not implemented by this geometry module." });
+    if (!faceChannels.some(name => ["mouthOpen", "mouthWide", "mouthRound"].includes(name))) visemes = [];
+  }
   if (document.rig.source === "model") {
     const rig = document.rig;
     unsupported.push({ capability: "runtime:model-rig", reason: "The GLB rig backend is not implemented yet; this report only describes the mapping." });
@@ -146,7 +160,7 @@ export function characterCapabilities(document: CharacterDocument): CharacterCap
     expressions: [...new Set([...Object.keys(EXPRESSIONS), ...Object.keys(document.expressions)])],
     clips: [...Object.keys(PROCEDURAL_CLIPS), ...Object.keys(document.clips)],
     attachments: Object.keys(document.attachments),
-    ik, secondaryMotion: document.secondary.enabled && procedural,
+    ik, secondaryMotion: document.secondary.enabled && procedural && (!document.geometry || !!document.geometry.chains?.length),
     unsupported: procedural ? unsupported : [...unsupported, ...(document.secondary.enabled ? [{ capability: "secondaryMotion", reason: "Spring chains are generated for procedural rigs only." }] : [])],
   };
 }
@@ -190,6 +204,7 @@ export function resolveCharacterDocument(input: unknown, parameters: Record<stri
   for (const key of ["expressions", "clips", "attachments", "bindings", "mouthShapes"] as const)
     if (isRecord(input[key])) (document as Record<string, unknown>)[key] = structuredClone(input[key]);
   for (const [parameter, path] of Object.entries(document.bindings)) {
+    if (path.split(".")[0] === "geometry") throw new Error("Geometry module bindings cannot be parameterized.");
     if (!Object.hasOwn(parameters, parameter)) continue;
     const keys = path.split(".");
     let target: unknown = document;

@@ -4,6 +4,7 @@
 // sandbox, and delivered to a sandbox only when a production's code references this module, so
 // productions without characters never download or evaluate it.
 export { CharacterInstance, createCharacter } from "./instance";
+export type { GeometryFactory } from "./programmable";
 export type { CharacterOptions, CharacterLighting } from "./instance";
 export { CharacterStage, bindStage, frameShot } from "./stage";
 export type { CameraKey, CastMember, StageProperties, ShotName, LightingPreset } from "./stage";

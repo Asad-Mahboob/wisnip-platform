@@ -30,7 +30,7 @@ import { CharacterStage, createCharacterDocument } from "@wisnip/characters";
 const fallback = createCharacterDocument();
 const clips = asset.clip ? { [asset.clip.name]: asset.clip } : {};
 export default function CharacterWorkspaceViewport(props) {
-  if (asset.Stage) return React.createElement(asset.Stage, props);
+  if (asset.Stage) return React.createElement(asset.Stage, Object.assign({}, props, { parameters: props.properties.parameters }));
   return React.createElement(CharacterStage, Object.assign({}, props, { document: fallback, clips: clips }));
 }`;
 
@@ -101,7 +101,7 @@ function NumberField({ label, value, min, max, step, disabled, onCommit, live }:
 }) {
   const [pending, setPending] = useState<number | null>(null);
   const shown = pending ?? value;
-  const commit = () => { if (pending !== null && pending !== value) onCommit(pending); setPending(null); };
+  const commit = () => { if (pending !== null && pending !== value) { live?.(pending); onCommit(pending); } setPending(null); };
   return (
     <label className="grid grid-cols-[minmax(0,1fr)_4.5rem] items-center gap-x-2 text-xs">
       <span className="col-span-2 text-muted">{label}</span>
@@ -203,7 +203,7 @@ export function CharacterWorkspace({ resource, revisions, apply, locked }: {
   const [panels, setPanels] = useState({ left: true, right: true, timeline: true, leftWidth: 220, rightWidth: 300, timelineHeight: 150 });
   const [report, setReport] = useState<StageReport | null>(null);
 
-  // ---- Runtime session (rebuilt only when the document or LOD changes) ------------------------
+  // ---- Runtime session (rebuilt only when the resource changes) ------------------------
   const [session, setSession] = useState<{ runtime: ProductionRuntime; resources: PreparedResources } | null>(null);
   const [error, setError] = useState("");
   const [time, setTime] = useState(0);
@@ -240,7 +240,10 @@ export function CharacterWorkspace({ resource, revisions, apply, locked }: {
           const production = createProduction("Character workspace", { width: 720, height: 900, fps: 30, mode: "timeline" });
           production.resources = [{ id: "preview", resourceId: resource.id, revisionId: resource.revisionId, parameters: {} }];
           production.scenes[0].durationInFrames = 30 * 600;
-          production.scenes[0].properties = { inspect: {} };
+          // Bound fields preview the live document edits. Pass defaults for extra sculpt controls.
+          const defaults = resolved?.geometry ? Object.fromEntries(resource.parameters
+            .filter(p => !Object.hasOwn(resolved.bindings, p.name)).map(p => [p.name, p.defaultValue])) : {};
+          production.scenes[0].properties = { inspect: {}, parameters: defaults };
           production.scenes[0].code = { language: "jsx", source: VIEWPORT_SOURCE } as never;
           runtime = new ProductionRuntime(production);
           runtime.attachResources({

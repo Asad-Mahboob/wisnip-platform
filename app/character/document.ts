@@ -25,8 +25,18 @@ function createSchemas() {
     face: z.partialRecord(z.enum(FACE_CHANNELS), keys(2)).optional(),
   });
   const shade = z.strictObject({ color, shadow: color });
+  const point = z.tuple([unit(-10, 10), unit(-10, 10), unit(-10, 10)]);
   const character = z.strictObject({
     format: z.literal(CHARACTER_FORMAT), version: z.literal(1),
+    geometry: z.strictObject({
+      dependency: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,63}$/),
+      faceChannels: z.array(z.enum(FACE_CHANNELS)).max(FACE_CHANNELS.length).optional(),
+      joints: z.partialRecord(z.enum(JOINTS), point).optional(),
+      head: z.strictObject({ center: point, radius: unit(0.001, 10) }).optional(),
+      chains: z.array(z.strictObject({ name, kind: z.enum(["hair", "cloth"]), parent: z.enum(JOINTS),
+        points: z.array(point).min(2).max(9),
+      })).max(24).optional(),
+    }).optional(),
     notes: z.string().max(4000).optional(),
     body: z.strictObject({ height: unit(1.1, 2.3), headScale: unit(0.7, 1.5), shoulders: unit(0.7, 1.4), hips: unit(0.7, 1.4),
       waist: unit(0.7, 1.4), chest: unit(0.6, 1.5), limbs: unit(0.7, 1.4), legLength: unit(0.8, 1.25), armLength: unit(0.85, 1.2) }),
@@ -82,13 +92,22 @@ export function validateCharacterDocument(input: unknown): DocumentResult<Charac
   if (!parsed.success) return { success: false, issues: zodIssues(parsed.error) };
   const document = parsed.data as CharacterDocument;
   const issues: DocumentIssue[] = [];
+  if (document.geometry) {
+    if (document.rig.source !== "procedural") issues.push({ path: "geometry", message: "Geometry modules require the native rig." });
+    const names = new Set<string>();
+    for (const [i, chain] of (document.geometry.chains ?? []).entries()) {
+      if (names.has(chain.name) || chain.points.some((p, j) => j && p.every((v, k) => v === chain.points[j-1][k])))
+        issues.push({ path: "geometry.chains." + i, message: "Use unique chain names and nonzero segments." });
+      names.add(chain.name);
+    }
+  }
   for (const [key, clip] of Object.entries(document.clips)) {
     if (PROCEDURAL_CLIPS[key]) issues.push({ path: `clips.${key}`, message: "Embedded clips cannot replace a built-in clip name." });
     for (const message of clipIssues(clip, `clips.${key}`)) issues.push({ path: `clips.${key}`, message });
   }
   for (const [parameter, path] of Object.entries(document.bindings)) {
     const value = readPath(document, path);
-    if (value === undefined || (typeof value === "object" && value !== null))
+    if (path.split(".")[0] === "geometry" || value === undefined || (typeof value === "object" && value !== null))
       issues.push({ path: `bindings.${parameter}`, message: `"${path}" is not a settable character property.` });
   }
   return issues.length ? { success: false, issues } : { success: true, document };
@@ -117,13 +136,16 @@ function checked(result: CharacterDocument): CharacterDocument {
 }
 
 /** Validates the semantic payload of a resource whose data declares a character or animation format. */
-export function semanticResourceIssues(resource: { kind: string; source: { type: string; data?: unknown } }): DocumentIssue[] {
+export function semanticResourceIssues(resource: { kind: string; dependencies?: { alias: string }[]; source: { type: string; data?: unknown } }): DocumentIssue[] {
   if (resource.source.type !== "data") return [];
   const format = (resource.source.data as { format?: unknown } | undefined)?.format;
   if (format === CHARACTER_FORMAT) {
     if (resource.kind !== "character") return [{ path: "kind", message: "Character documents require the character kind." }];
     const result = validateCharacterDocument(resource.source.data);
     if (!result.success) return result.issues.map((issue) => ({ path: "source.data." + issue.path, message: issue.message }));
+    const geometry = result.document.geometry;
+    if (geometry && !resource.dependencies?.some(dep => dep.alias === geometry.dependency))
+      return [{ path: "source.data.geometry.dependency", message: "Declare a pinned geometry module dependency." }];
     if (result.document.rig.source === "model")
       return [{ path: "source.data.rig.source", message: "Model (GLB) rigs are described by the schema but the runtime backend is not implemented yet; use the procedural rig." }];
     return [];

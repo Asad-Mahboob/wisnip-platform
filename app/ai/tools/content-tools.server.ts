@@ -72,6 +72,7 @@ export const resourceTools = [
     description: "Create (or revise, with baseRevisionId) a programmable anime character (format wisnip-character) or a reusable animation clip (format wisnip-animation) as a data resource. Load the character-animation skill first for the document format. The document is validated; productions use a character with attach_resource and either a visual whose properties direct its stage (performance, camera, lighting) or scene code importing @wisnip/characters.",
     input: z.strictObject({
       kind: z.enum(["character", "animation"]), name: z.string().trim().min(1).max(120), description: z.string().max(4000).optional(),
+      dependencies: z.array(z.strictObject({ alias: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/), resourceId: uuid, revisionId: uuid })).max(64).optional(),
       document: z.record(z.string(), z.any()), tags: z.array(z.string().max(40)).max(20).optional(),
       parameters: z.array(z.strictObject({ name: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/), label: z.string().max(80),
         type: z.enum(["color", "number"]), defaultValue: z.union([z.string(), z.number()]) })).max(32).optional(),
@@ -89,6 +90,7 @@ export const resourceTools = [
       if (base?.success) resource = { ...createResourceRevision(base.resource), name: input.name, source: { type: "data", data: input.document as never } };
       if (input.description !== undefined) resource.description = input.description;
       if (input.tags) resource.tags = input.tags;
+      if (input.dependencies) resource.dependencies = input.dependencies;
       if (input.parameters) resource.parameters = input.parameters.map((parameter) => ({ ...parameter, description: "", required: false, constraints: {} })) as never;
       resource.metadata = { ...(base?.success ? base.resource.metadata : {}), createdBy: "ai", job: ctx.jobId };
       const parsed = validateResource(resource);

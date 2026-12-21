@@ -102,7 +102,10 @@ try {
     await tab.close();
   }
   writeFileSync(out + "/traffic.json", JSON.stringify(traffic, null, 2));
-  if (process.env.WISNIP_PREVIEW_CHECK) {
+  if (process.env.WISNIP_HARU) {
+    const { verifyHaru } = await import("./haru.mjs");
+    await verifyHaru({ browser, origin, out, documents, cookie: "base64-" + b64url(session), check, studio: empty.id });
+  } else if (process.env.WISNIP_PREVIEW_CHECK) {
     const { verifyPreview } = await import("./preview-quality.mjs");
     await verifyPreview({ browser, origin, out, documents, cookie: "base64-" + b64url(session), check });
   } else if (!process.argv[3]) await verifyWorkspace();

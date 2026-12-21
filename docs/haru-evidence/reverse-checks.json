@@ -1,0 +1,262 @@
+[
+  {
+    "name": "/flow loads",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "/flow excludes character assets",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "/journeys loads",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "/journeys excludes character assets",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "native renders in character workspace",
+    "ok": true,
+    "detail": "{\"quality\":\"high\",\"triangles\":15532,\"vertices\":8030,\"outlineTriangles\":15532,\"drawCalls\":8,\"bones\":19,\"materials\":8,\"textures\":0,\"springChains\":0,\"geometryShared\":false,\"sharedReferences\":1,\"geometryBuildMs\":143.1,\"lastUpdateMs\":0.7,\"secondaryMode\":\"windowed\",\"windowSteps\":12,\"renderedTriangles\":31658,\"renderedCalls\":11,\"updateMs\":2.8,\"renderMs\":2.4,\"programs\":8,\"geometries\":11,\"time\":0.8,\"clock\":5739}"
+  },
+  {
+    "name": "native idle distinct rendered pose",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "native walk distinct rendered pose",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "native wave advances",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "native wave distinct rendered pose",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "native hand-on-chest distinct rendered pose",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "native seeking reproduces walk",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "native responds to gaze",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "native gaze survives seek",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "native manual pose",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "native reset pose",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "native blink",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "native expression changes the face",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "native dialogue changes same-time face",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "native resolution round trip",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "native fullscreen and resize",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "native high playback",
+    "ok": true,
+    "detail": "{\"switchMs\":290.02100000000064,\"meanUpdateMs\":1.1715328467153285,\"meanRenderMs\":2.0211678832116795,\"gpuMs\":8.793343735294117,\"gpuSamples\":34,\"quality\":\"high\",\"triangles\":15532,\"vertices\":8030,\"outlineTriangles\":15532,\"drawCalls\":8,\"bones\":19,\"materials\":8,\"textures\":0,\"springChains\":0,\"geometryShared\":false,\"sharedReferences\":1,\"geometryBuildMs\":98.3,\"lastUpdateMs\":0.1,\"secondaryMode\":\"windowed\",\"windowSteps\":12,\"renderedTriangles\":31658,\"renderedCalls\":11,\"updateMs\":1.1,\"renderMs\":0.7,\"programs\":8,\"geometries\":11,\"time\":5.866666666666666,\"clock\":35221.59999999963,\"fps\":27.4,\"p50\":32.20000000111759,\"p95\":60.80000000074506}"
+  },
+  {
+    "name": "native medium playback",
+    "ok": true,
+    "detail": "{\"switchMs\":153.57820000000356,\"meanUpdateMs\":0.8683098591549292,\"meanRenderMs\":1.4056338028169018,\"gpuMs\":2.419519277777778,\"gpuSamples\":36,\"quality\":\"medium\",\"triangles\":9340,\"vertices\":4898,\"outlineTriangles\":9340,\"drawCalls\":8,\"bones\":19,\"materials\":8,\"textures\":0,\"springChains\":0,\"geometryShared\":false,\"sharedReferences\":1,\"geometryBuildMs\":63.8,\"lastUpdateMs\":0.1,\"secondaryMode\":\"windowed\",\"windowSteps\":12,\"renderedTriangles\":19274,\"renderedCalls\":11,\"updateMs\":0.8,\"renderMs\":0.4,\"programs\":8,\"geometries\":11,\"time\":5.8,\"clock\":44606,\"fps\":28.4,\"p50\":32.59999999962747,\"p95\":50.30000000074506}"
+  },
+  {
+    "name": "native low playback",
+    "ok": true,
+    "detail": "{\"switchMs\":84.94969999999739,\"meanUpdateMs\":0.7482993197278914,\"meanRenderMs\":1.20952380952381,\"gpuMs\":2.6285514054054055,\"gpuSamples\":37,\"quality\":\"low\",\"triangles\":5564,\"vertices\":2968,\"outlineTriangles\":5564,\"drawCalls\":8,\"bones\":19,\"materials\":8,\"textures\":0,\"springChains\":0,\"geometryShared\":false,\"sharedReferences\":1,\"geometryBuildMs\":13.6,\"lastUpdateMs\":0.2,\"secondaryMode\":\"windowed\",\"windowSteps\":12,\"renderedTriangles\":11722,\"renderedCalls\":11,\"updateMs\":0.7,\"renderMs\":0.6,\"programs\":8,\"geometries\":11,\"time\":5.8,\"clock\":53822.59999999963,\"fps\":29.4,\"p50\":33.09999999962747,\"p95\":47.80000000074506}"
+  },
+  {
+    "name": "native keeps playing across live switches",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "native only current context live",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "native disposal",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "native LOD changes topology",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "custom renders in character workspace",
+    "ok": true,
+    "detail": "{\"quality\":\"high\",\"triangles\":102888,\"vertices\":56385,\"outlineTriangles\":0,\"drawCalls\":24,\"bones\":19,\"materials\":12,\"textures\":1,\"springChains\":0,\"geometryShared\":false,\"sharedReferences\":1,\"geometryBuildMs\":279.2,\"lastUpdateMs\":0.6,\"secondaryMode\":\"windowed\",\"windowSteps\":12,\"renderedTriangles\":102266,\"renderedCalls\":26,\"updateMs\":2,\"renderMs\":9.1,\"programs\":9,\"geometries\":26,\"time\":0.8,\"clock\":3755.699999999255}"
+  },
+  {
+    "name": "custom idle distinct rendered pose",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "custom walk distinct rendered pose",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "custom seated distinct rendered pose",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "custom wave advances",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "custom wave distinct rendered pose",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "custom hand-on-chest distinct rendered pose",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "custom seeking reproduces walk",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "custom responds to gaze",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "custom gaze survives seek",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "custom manual pose",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "custom reset pose",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "custom blink",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "custom expression changes the face",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "custom dialogue changes same-time face",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "custom resolution round trip",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "custom fullscreen and resize",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "custom high playback",
+    "ok": true,
+    "detail": "{\"switchMs\":247.08150000000023,\"meanUpdateMs\":1.2048951048951044,\"meanRenderMs\":4.140559440559441,\"gpuMs\":2.944230057142858,\"gpuSamples\":35,\"quality\":\"high\",\"triangles\":102888,\"vertices\":56385,\"outlineTriangles\":0,\"drawCalls\":24,\"bones\":19,\"materials\":12,\"textures\":1,\"springChains\":0,\"geometryShared\":false,\"sharedReferences\":1,\"geometryBuildMs\":126,\"lastUpdateMs\":1,\"secondaryMode\":\"windowed\",\"windowSteps\":12,\"renderedTriangles\":102266,\"renderedCalls\":26,\"updateMs\":3.2,\"renderMs\":3.2,\"programs\":9,\"geometries\":26,\"time\":5.8,\"clock\":33149.90000000037,\"fps\":28.6,\"p50\":34.30000000074506,\"p95\":54}"
+  },
+  {
+    "name": "custom medium playback",
+    "ok": true,
+    "detail": "{\"switchMs\":150.8987000000052,\"meanUpdateMs\":0.8260273972602741,\"meanRenderMs\":2.423972602739726,\"gpuMs\":2.1213075000000003,\"gpuSamples\":36,\"quality\":\"medium\",\"triangles\":43140,\"vertices\":24825,\"outlineTriangles\":0,\"drawCalls\":24,\"bones\":19,\"materials\":12,\"textures\":1,\"springChains\":0,\"geometryShared\":false,\"sharedReferences\":1,\"geometryBuildMs\":37,\"lastUpdateMs\":0.1,\"secondaryMode\":\"windowed\",\"windowSteps\":12,\"renderedTriangles\":43230,\"renderedCalls\":26,\"updateMs\":0.6,\"renderMs\":7.2,\"programs\":9,\"geometries\":26,\"time\":5.8,\"clock\":42211.40000000037,\"fps\":29.2,\"p50\":33,\"p95\":49.30000000074506}"
+  },
+  {
+    "name": "custom low playback",
+    "ok": true,
+    "detail": "{\"switchMs\":132.8420000000042,\"meanUpdateMs\":0.8826086956521739,\"meanRenderMs\":3.893478260869565,\"gpuMs\":2.7524584999999995,\"gpuSamples\":34,\"quality\":\"low\",\"triangles\":12100,\"vertices\":7824,\"outlineTriangles\":0,\"drawCalls\":24,\"bones\":19,\"materials\":12,\"textures\":1,\"springChains\":0,\"geometryShared\":false,\"sharedReferences\":1,\"geometryBuildMs\":21.2,\"lastUpdateMs\":0.2,\"secondaryMode\":\"windowed\",\"windowSteps\":12,\"renderedTriangles\":12562,\"renderedCalls\":26,\"updateMs\":0.3,\"renderMs\":1.5,\"programs\":9,\"geometries\":26,\"time\":5.833333333333333,\"clock\":51428.09999999963,\"fps\":27.6,\"p50\":31.600000001490116,\"p95\":56.100000001490116}"
+  },
+  {
+    "name": "custom keeps playing across live switches",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "custom only current context live",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "custom disposal",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "custom LOD changes topology",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "Studio inserted custom Haru",
+    "ok": true,
+    "detail": ""
+  }
+]

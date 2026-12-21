@@ -1,0 +1,112 @@
+[
+  {
+    "name": "/flow loads",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "/flow excludes character assets",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "/journeys loads",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "/journeys excludes character assets",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "native low steady playback",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "native medium steady playback",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "native high steady playback",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "native medium steady playback",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "native high steady playback",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "native low steady playback",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "native high steady playback",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "native low steady playback",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "native medium steady playback",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "custom low steady playback",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "custom medium steady playback",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "custom high steady playback",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "custom medium steady playback",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "custom high steady playback",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "custom low steady playback",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "custom high steady playback",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "custom low steady playback",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "name": "custom medium steady playback",
+    "ok": true,
+    "detail": ""
+  }
+]

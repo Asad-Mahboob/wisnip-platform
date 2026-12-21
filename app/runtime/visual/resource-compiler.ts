@@ -93,6 +93,16 @@ export function compileVisualResources(
     } else if (resource.source.type === "data" && format === "wisnip-character") {
       // A character: the default export is a ready-to-use stage component; `create(options)` makes
       // instances for authored scenes. Animation dependencies become the character's clips.
+      const geometry = resource.source.data.geometry;
+      let factory = "undefined";
+      if (geometry !== undefined) {
+        const alias = geometry && typeof geometry === "object" && !Array.isArray(geometry) && geometry.dependency;
+        const module = typeof alias === "string" && Object.hasOwn(resolved.dependencies, alias)
+          ? resolved.dependencies[alias].resource : null;
+        if (!module || module.kind !== "module" || module.source.type !== "code" || module.target === "audio")
+          throw new Error("Expected a pinned executable geometry module for " + resource.name);
+        factory = "require(" + JSON.stringify("@wisnip/dependency/" + alias) + ")[" + JSON.stringify(module.source.entryPoint) + "]";
+      }
       const clipImports = Object.entries(resolved.dependencies)
         .filter(([, dependency]) => dependency.resource.source.type === "data" && dependency.resource.source.data.format === "wisnip-animation")
         .map(([alias]) => `@wisnip/dependency/${alias}`);
@@ -101,9 +111,11 @@ export function compileVisualResources(
         "var document = JSON.parse(" + JSON.stringify(JSON.stringify(resource.source.data)) + ");",
         "var clips = {};",
         ...clipImports.map((name) => `(function (m) { var clip = m.clip; clips[clip.name] = clip; })(require(${JSON.stringify(name)}));`),
-        "var Stage = characters.bindStage(document, clips);",
+        "var geometry = " + factory + ";",
+        'if (document.geometry && typeof geometry !== "function") throw new Error("Missing character geometry factory export.");',
+        "var Stage = characters.bindStage(document, clips, geometry);",
         "module.exports = { __esModule: true, default: Stage, Stage: Stage, document: document, clips: clips,",
-        "  create: function (options) { options = options || {}; return characters.createCharacter(document, Object.assign({}, options, { clips: Object.assign({}, clips, options.clips) })); } };",
+        "  create: function (options) { options = options || {}; return characters.createCharacter(document, Object.assign({}, options, { geometry: geometry, clips: Object.assign({}, clips, options.clips) })); } };",
       ].join("\n");
     } else if (resource.source.type === "data" && !resource.authoring) {
       code =

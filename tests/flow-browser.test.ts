@@ -476,8 +476,12 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
           await page.keyboard.press("ArrowDown");
           await expect.poll(() => summaries.nth(1).locator("iframe").count(), { timeout: 8000 }).toBe(1);
 
-          await summaries.nth(11).scrollIntoViewIfNeeded();
-          await expect.poll(() => titles.count()).toBe(24);
+          // The iframe mounts at 51% visibility, before the ArrowDown scroll settles.
+          // Finish that gesture before jumping to the pagination observer's threshold.
+          await expect.poll(() => page.locator(".wp-flow-list").evaluate(el =>
+            Math.abs(el.scrollTop - el.clientHeight)), { timeout: 8000 }).toBeLessThan(2);
+          await summaries.nth(11).evaluate(el => el.scrollIntoView({ block: "end", behavior: "instant" }));
+          await expect.poll(() => titles.count(), { timeout: 15_000 }).toBe(24);
           await summaries.nth(23).evaluate(el => el.scrollIntoView({ block: "end", behavior: "instant" }));
           await page.evaluate(() => document.querySelector(".wp-flow-next")?.scrollIntoView({ block: "end", behavior: "instant" }));
           await expect.poll(() => titles.count(), { timeout: 15_000 }).toBe(36);
