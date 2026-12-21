@@ -74,8 +74,7 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
   ` };
   exploration.properties.libraryEntryIds = [definitionId];
   const snapshots = new Map();
-  function link(production: typeof summary) {
-    const revisionId = randomUUID();
+  function link(production: typeof summary, revisionId = randomUUID()) {
     snapshots.set(revisionId, production);
     return { productionId: production.id, revisionId };
   }
@@ -93,7 +92,21 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
     { id: "hi", language: "hiLatn", label: "Hinglish", style: {},
       cues: [{ id: "hi-cue", text: "Position ka badalna motion hai.", startFrame: 30 * 2665, durationInFrames: 300 }] },
   ];
-  const journeyLink = link(longJourney);
+  // Exercise the static poster lookup with a matching release, followed by
+  // an episode with a different revision and no artwork.
+  const posterRevision = "c0b047f7-885f-4a5b-a907-9a6f26e12009";
+  const journeyLink = link(longJourney, posterRevision);
+  const branching = createProduction("Branch", { width: 640, height: 360, mode: "hybrid", fps: 30 });
+  branching.scenes = ["start", "bypass", "ending"].map(id => ({
+    ...createScene(id, 90), id, code: { language: "jsx" as const,
+      source: `import React from 'react'; export default () => <div data-branch="${id}">${id}</div>` },
+  }));
+  branching.interaction = {
+    version: 1, variables: [], regions: [], sounds: [], routes: [],
+    checkpoints: [{ id: "jump", label: "Branch", sceneId: "start", frame: 15, prompt: "Continue to ending",
+      outcomes: [{ id: "finish", label: "Finish", goto: "ending" }] }],
+  };
+  const branchLink = link(branching);
   function libraryEntry(id: string, position: number, title: string, definition: string, source: string, related: string[] = []) {
     const production = createProduction(title, { mode: "interactive", width: 640, height: 320 });
     production.scenes[0].code = { language: "jsx", source };
@@ -136,6 +149,12 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
       metadata: { title: "Long Journey video", description: "", artwork: "", production: journeyLink, trailer: null,
         season: null, episode: null, movie: 1, releaseAt: null } },
   ];
+  libraryAndJourney.push({
+    id: randomUUID(), kind: "journey-item", slug: "second-episode", position: 1, parentId: journeyId,
+    dependencies: { ...dependencies, productions: [branchLink] },
+    metadata: { title: "Second episode", description: "", artwork: "", production: branchLink, trailer: null,
+      season: null, episode: null, movie: 2, releaseAt: null },
+  });
   const libraryLink = libraryAndJourney[2].dependencies.productions[0];
   const edition = {
     id: randomUUID(), kind: "edition", slug: "theme-fixture", parentId: null, position: 0, dependencies,
@@ -184,7 +203,11 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
     for await (const chunk of request) body += chunk;
     const args = body ? JSON.parse(body) : {};
     let result: unknown;
-    if (request.url?.endsWith("/public_catalogue")) {
+    if (request.url?.endsWith("/public_catalogue_index")) {
+      result = [...rows, ...taxonomy, ...libraryAndJourney].map(row => ({
+        entry_id: row.id, kind: row.kind, slug: row.slug, title: row.metadata.title, parent_id: row.parentId,
+      }));
+    } else if (request.url?.endsWith("/public_catalogue")) {
       const kinds: string[] = args.p_kinds;
       let matching = [...rows, ...taxonomy, ...libraryAndJourney, edition].filter(row => kinds.includes(row.kind));
       if (args.p_entry) matching = matching.filter(row => row.id === args.p_entry);
@@ -719,6 +742,18 @@ it.runIf(!!executablePath)("verifies Flow, Studio and long Journey playback agai
         await journey.getByRole("button", { name: "Pause", exact: true }).click();
         await seek.fill("1000");
         await expect.poll(() => journey.locator(".wp-subtitle").count()).toBe(0);
+        await journey.locator(".wp-journey-episodes").getByText("Second episode", { exact: true }).click();
+        await journey.getByRole("button", { name: "Watch now" }).click({ timeout: 8000 });
+        await journey.getByRole("button", { name: "Continue", exact: true }).click({ timeout: 10000 });
+        await journey.frameLocator(".wp-film iframe").locator('[data-branch="ending"]').waitFor({ timeout: 8000 });
+        await expect.poll(async () => Number(await seek.inputValue())).toBeGreaterThanOrEqual(6);
+        await seek.fill("9");
+        await journey.locator(".wp-journey-episodes").getByText("Long Journey video", { exact: true }).click();
+        await journey.getByRole("button", { name: "Resume", exact: true }).waitFor({ timeout: 8000 });
+        expect(await journey.locator(".wp-film-poster img").getAttribute("src")).toContain(posterRevision);
+        await journey.locator(".wp-journey-episodes").getByText("Second episode", { exact: true }).click();
+        await journey.getByRole("button", { name: "Watch again" }).waitFor({ timeout: 8000 });
+        expect(await journey.locator(".wp-film-poster img").count()).toBe(0);
       } finally {
         await journey.close();
       }

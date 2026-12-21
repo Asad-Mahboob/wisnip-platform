@@ -8,6 +8,7 @@ export const renderProceduralAudio: ProceduralAudioRenderer = async ({
   element,
   fps,
   sampleRate,
+  signal,
 }) => {
   if (element.source.type !== "code") {
     throw new Error("Expected a procedural audio source.");
@@ -34,5 +35,5 @@ export const renderProceduralAudio: ProceduralAudioRenderer = async ({
     notes: composition.notes,
 
     volume: composition.volume ?? 0.8,
-  });
+  }, signal);
 };

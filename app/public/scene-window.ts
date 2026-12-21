@@ -15,8 +15,8 @@ const LOOKAHEAD_BYTES = 2 * 1024 * 1024;
 const FETCH_AHEAD_SECONDS = 6;
 
 export function prepareSceneWindow(runtime: ProductionRuntime, production: Production, url: string,
-  signal: AbortSignal, onBuffering: (buffering: boolean) => void, onError: (error: unknown) => void) {
-  const loaded = new Set([0]);
+  signal: AbortSignal, onBuffering: (buffering: boolean) => void, onError: (error: unknown) => void, initial = 0) {
+  const loaded = new Set([initial]);
   const failed = new Set<number>();
   const requests = new Map<number, AbortController>();
   const preparations = new Map<number, AbortController>();
@@ -78,9 +78,9 @@ export function prepareSceneWindow(runtime: ProductionRuntime, production: Produ
     const { sceneIndex, endFrame } = snapshot.scene;
     if (current !== sceneIndex) {
       current = sceneIndex;
-      if (loaded.has(0) && current === 0 && !programs.has(0)) {
+      if (loaded.has(current) && !programs.has(current)) {
         const list = sceneShaderPrograms(snapshot.scene.scene);
-        if (list.length) programs.set(0, list);
+        if (list.length) programs.set(current, list);
       }
       failed.clear();
       const targets = new Set(keep);

@@ -32,6 +32,7 @@ export type PreparedProduction = {
   properties: Production["properties"];
   text: ProductionText;
   /** The production with its code modules compiled; prepared once per revision on first call. */
+  scene(index: number): Promise<Production>;
   executable(): Promise<Executable>;
 };
 
@@ -82,6 +83,14 @@ async function prepare(db: PublicDb, entry: string, revision: string, deferred: 
     bytes,
     prepared: {
       productionId: production.id, properties: production.properties, text: extracted,
+      async scene(index) {
+        const scene = production.scenes[index];
+        if (!scene) throw new Response(null, { status: 404 });
+        // attach() memoizes compiled modules on the authorized revision.
+        const { precompileProduction } = await compilerModule();
+        await precompileProduction({ ...production, scenes: [scene] });
+        return production;
+      },
       executable: () => executable ??= (async () => {
         const { precompileProduction } = await compilerModule();
         const started = performance.now();

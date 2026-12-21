@@ -1,3 +1,4 @@
+import { audioContext, sharedPlaybackContext } from "./playback-context";
 import type { SafeArea } from "../runtime/visual/viewport";
 import { FlowHost } from "./flow-host";
 import { samplePlayback, viewingLevel, type PlaybackSample } from "./flow-history";
@@ -46,12 +47,6 @@ const PrerenderedVideo = lazy(() => import("../studio/prerendered-video")
     return { default: () => <></> };
   }));
 const usedOpeningSnapshots = new WeakSet<Promise<unknown>>();
-let audioContext: AudioContext | undefined;
-function sharedPlaybackContext() {
-  if (!audioContext || audioContext.state === "closed") audioContext = new AudioContext({ latencyHint: "interactive" });
-  return audioContext;
-}
-
 const publicAudioAssets = new AudioBufferCache(32 * 1024 * 1024);
 let rejectedHistoryViewer: string | undefined;
 
@@ -64,11 +59,12 @@ function readableSubtitle(style: JsonObject): CSSProperties {
   return { ...authored, fontSize: `max(var(--wp-subtitle-min, 1rem), ${authored.fontSize})` };
 }
 
-export default function Player({ host: suppliedHost, runtimeSource, entry, revision, active, playbackEnabled = true, mode, opening, start = 0, onPlayingChange, onPlayIntent, onPreparedChange, onFormat, reveal = true, fitExploration = false, onLibrary, inheritTheme, safeArea }: {
+export default function Player({ host: suppliedHost, runtimeSource, entry, revision, active, playbackEnabled = true, mode, opening, initialScene = 0, audioOnly, playOnMount = false, start = 0, onPlayingChange, onPlayIntent, onPreparedChange, onFormat, reveal = true, fitExploration = false, onLibrary, inheritTheme, safeArea }: {
   host?: FlowHost;
   runtimeSource?: FlowHost["runtimeSource"];
   entry: string; revision: string; active: boolean; playbackEnabled?: boolean; mode: "flow" | "journey" | "background" | "exploration";
   /** The opening production's definition as JSON text, streamed with the page (see flow.server.ts). */
+  initialScene?: number; audioOnly?: string[]; playOnMount?: boolean;
   opening?: Promise<string | null>; start?: number; onPlayingChange?: (playing: boolean) => void; onPlayIntent?: (play: boolean) => void; onPreparedChange?: (ready: boolean) => void; reveal?: boolean; fitExploration?: boolean;
   onLibrary?: (id: string) => void;
   inheritTheme?: boolean;
@@ -107,7 +103,7 @@ export default function Player({ host: suppliedHost, runtimeSource, entry, revis
   const [ready, setReady] = useState(false);
   const [error, setError] = useState("");
   const [attempt, retry] = useState(0);
-  const [manual, setManual] = useState<boolean | null>(null);
+  const [manual, setManual] = useState<boolean | null>(playOnMount ? true : null);
   const [volume, setVolume] = useState(1);
   const [indicator, setIndicator] = useState("");
   const [controls, setControls] = useState(true);
@@ -142,6 +138,7 @@ export default function Player({ host: suppliedHost, runtimeSource, entry, revis
   const positionKey = playbackPositionKey(flowOwner, entry, revision);
   const manualKey = playbackManualKey(flowOwner, entry, revision);
   const interactionKey = playbackInteractionKey(user?.id ?? "guest", entry, revision);
+  const deferredAudio = useMemo(() => new Set(audioOnly), [audioOnly]);
   const position = useRef(start);
   const openingSnapshot = useRef(opening);
   openingSnapshot.current = opening;
@@ -198,6 +195,7 @@ export default function Player({ host: suppliedHost, runtimeSource, entry, revis
 
   useEffect(() => {
     if (background && matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const resumeTime = position.current;
     const abort = new AbortController();
     let instance: ProductionRuntime | undefined;
     let unsubscribe: (() => void) | undefined;
@@ -210,14 +208,15 @@ export default function Player({ host: suppliedHost, runtimeSource, entry, revis
     acknowledgedFrame.current = undefined;
     const url = productionUrl(entry, revision) + (preview && background ? "?preview=1" : "");
     // Unparsed: the validation worker parses the definition (see production-validation.ts).
-    const fetchProduction = () => readText(mode === "journey" ? url + "?manifest" : url, abort.signal, "high").then(rawJson);
+    const requestUrl = mode === "journey" ? url + "?manifest=" + initialScene : url;
+    const fetchProduction = () => readText(requestUrl, abort.signal, "high").then(rawJson);
     host?.warm();
     // Creating the shared AudioContext is a measurable synchronous cost on phones. Pay it in its own
     // task while the definition downloads, instead of inside the initialization task below.
     const earlyAudio = !background && !audioContext ? setTimeout(() => {
       if (!abort.signal.aborted) try { sharedPlaybackContext(); } catch { /* attachAudio reports it */ }
     }, 0) : undefined;
-    const taken = host?.take(url, abort.signal);
+    const taken = host?.take(requestUrl, abort.signal);
     const candidate = taken ?? openingSnapshot.current;
     const fresh = attempt === 0 && candidate && !usedOpeningSnapshots.has(candidate);
     if (fresh) usedOpeningSnapshots.add(candidate);
@@ -263,7 +262,8 @@ export default function Player({ host: suppliedHost, runtimeSource, entry, revis
       })) };
       const r = instance = new ProductionRuntime(playable, host?.activate(), { requireVisual: true, audioRequired: false, validated: true, services });
       diagnostic("runtime-created");
-      r.attachResources({ validated: true, provider: ({ resourceId, revisionId }) => (loader ? loader.document({ resourceId, revisionId }) :
+
+      r.attachResources({ audioOnly: deferredAudio, validated: true, provider: ({ resourceId, revisionId }) => (loader ? loader.document({ resourceId, revisionId }) :
         read(preview && background ? "/admin/studio-api?" + new URLSearchParams({ resource: resourceId, revision: revisionId }) :
           productionUrl(entry, revisionId) + "?" + new URLSearchParams({ resource: resourceId }), abort.signal).then(value =>
           preview && background ? (value as { resource: unknown }).resource : value)).then(validateResourceOffThread) });
@@ -297,13 +297,6 @@ export default function Player({ host: suppliedHost, runtimeSource, entry, revis
           diagnostic("audio-init-failed", playbackError(error));
           setAudioError(true);
         }
-      }
-      if (mode === "journey") {
-        sceneWindow.current = prepareSceneWindow(r, production, url, abort.signal, value => {
-          r.setSceneBuffering(value);
-          setSceneBuffering(value);
-        },
-          error => { diagnostic("scene-failed", playbackError(error)); setError("This scene is unavailable."); });
       }
       // Let input and rendering run between building the runtime and wiring it to the interface.
       await yieldToMain();
@@ -343,8 +336,16 @@ export default function Player({ host: suppliedHost, runtimeSource, entry, revis
         const interaction = r.interaction;
         interactionSaving = interaction.subscribe(() => writeJson(interactionKey, interaction.serialize()));
       }
-      const saved = start || (inLibrary ? 0 : Number(readSessionValue(positionKey) || position.current));
+      const saved = mode === "journey" ? resumeTime : start || (inLibrary ? 0 : Number(readSessionValue(positionKey) || position.current));
       r.seek(Number.isFinite(saved) ? saved : 0);
+      if (mode === "journey") {
+        sceneWindow.current = prepareSceneWindow(r, production, url, abort.signal, value => {
+          r.setSceneBuffering(value);
+          setSceneBuffering(value);
+        },
+          error => { diagnostic("scene-failed", playbackError(error)); setError("This scene is unavailable."); }, initialScene);
+        sceneWindow.current.update(r.getSnapshot());
+      }
       if (loader) {
         const time = r.clock.getSnapshot().time;
         const references = new Map(playable.resources.map(reference => [reference.id, reference]));
@@ -360,7 +361,7 @@ export default function Player({ host: suppliedHost, runtimeSource, entry, revis
         const first = [...opening.values()];
         const sign = mode !== "flow" && mode !== "exploration" && !mutedPreference.current && r.getAudioRuntime()?.mixer.context.state === "running" ? first : [];
         loader.prime([...first, ...playable.resources.filter(reference =>
-          !opening.has(reference.resourceId + ":" + reference.revisionId))], sign);
+          !deferredAudio.has(reference.id) && !opening.has(reference.resourceId + ":" + reference.revisionId))], sign);
       }
       setSnapshot(r.getSnapshot()); setRuntime(r);
       await r.prepare(() => { if (!abort.signal.aborted) { diagnostic("resources-ready"); setPrepared(true); } });
@@ -375,7 +376,7 @@ export default function Player({ host: suppliedHost, runtimeSource, entry, revis
       if (instance && !inLibrary) writeSessionValue(positionKey, String(position.current));
       instance?.dispose();
     };
-  }, [host, entry, revision, attempt, language, background, background && motion, positionKey, interactionKey, start, preview, fitExploration, mode, inLibrary]);
+  }, [host, entry, revision, attempt, language, background, background && motion, positionKey, interactionKey, start, initialScene, preview, fitExploration, mode, inLibrary]);
 
   const fetchRevision = useCallback(async (resource: string, revision: string, signal?: AbortSignal) => {
     if (preview && background) return (await read<{ resource: Resource }>(
@@ -571,6 +572,14 @@ export default function Player({ host: suppliedHost, runtimeSource, entry, revis
     if (mode === "journey") timer.current = setTimeout(() => setControls(false), 2600);
   }
 
+  useEffect(() => {
+    if (mode === "journey" && playing) showControls();
+  }, [mode, playing]);
+
+  useEffect(() => {
+    if (playOnMount && ready) surface.current?.focus({ preventScroll: true });
+  }, [playOnMount, ready]);
+
   function toggle() {
     if (!runtime || !ready || blocked || !active || interactiveExploration) return;
     const next = waiting ? !shouldPlay : runtime.getSnapshot().clock.status !== "playing";
@@ -665,6 +674,16 @@ export default function Player({ host: suppliedHost, runtimeSource, entry, revis
   const flowPaused = mode === "flow" && ready && active && !background && !error && !interactiveExploration &&
     !playing && !(waiting && shouldPlay);
   return <div ref={surface} className={`wp-player wp-player-${mode}${fitExploration ? " wp-player-fit-exploration" : ""}${inheritTheme ? " wp-player-inherited-theme" : ""}`} onPointerMove={showControls}
+    tabIndex={mode === "journey" ? 0 : undefined}
+    onKeyDown={event => {
+      if (mode !== "journey" || event.target !== event.currentTarget || !runtime || !ready || blocked) return;
+      if (event.key === " " || event.key === "k") toggle();
+      else if (event.key === "ArrowLeft" || event.key === "ArrowRight")
+        runtime.seek(runtime.clock.getSnapshot().time + (event.key === "ArrowLeft" ? -5 : 5));
+      else return;
+      event.preventDefault();
+      showControls();
+    }}
     style={mode === "exploration" && !fitExploration && productionData ? { aspectRatio: productionData.settings.width + " / " + productionData.settings.height } : undefined}>
     {runtime && prepared && VisualPreview && <div className={videoActive || !reveal ? "relative invisible h-full" : "relative h-full"}>
       <VisualPreview inlineRuntime={runtimeSource} host={host} runtime={runtime} resources={runtime.getPreparedResources() ?? undefined}
@@ -717,7 +736,7 @@ export default function Player({ host: suppliedHost, runtimeSource, entry, revis
           setSnapshot(runtime.getSnapshot());
         }}/>
       <div className="wp-player-buttons">
-        <button className={mode === "flow" ? "wp-flow-play" : undefined} aria-label={playing || (waiting && shouldPlay) ? "Pause" : "Play"} onClick={toggle} disabled={!ready}>{playing || (waiting && shouldPlay) ? <Pause size={18}/> : <Play size={18}/>}</button>
+        <button className={mode === "flow" ? "wp-flow-play" : undefined} aria-label={mode === "journey" && clock?.status === "ended" ? "Watch again" : playing || (waiting && shouldPlay) ? "Pause" : "Play"} onClick={toggle} disabled={!ready}>{playing || (waiting && shouldPlay) ? <Pause size={18}/> : <Play size={18}/>}</button>
         {mode === "journey" && clock && <span>{Math.floor(clock.time / 60)}:{String(Math.floor(clock.time % 60)).padStart(2, "0")}</span>}
         <div className="wp-player-spacer"/>
         <button className={mode === "flow" ? "wp-flow-audio" : undefined} aria-label={audioLabel} onClick={audio}>{muted ? <VolumeX size={18}/> : <Volume2 size={18}/>}</button>

@@ -10,6 +10,7 @@ export type ProductionText = {
   /** Explanatory prose authored in the production's interface. */
   text: string[];
   durationSeconds: number;
+  format: { width: number; height: number; fps: number; frames: number[]; audioOnly: string[] };
 };
 
 const meaningful = (segment: string) => {
@@ -93,9 +94,21 @@ function visualModules(visuals: VisualElement[], out: CodeModule[]) {
 export function extractProductionText(production: Production, language = "en"): ProductionText {
   const transcript: string[] = [];
   const text: string[] = [];
+  // Classify before the manifest strips later scenes, including nested visuals.
+  const audioOnly = new Set<string>();
+  for (const scene of production.scenes) for (const { source } of scene.audio) {
+    if (source.type === "narration" && source.preparedResourceRefId) audioOnly.add(source.preparedResourceRefId);
+  }
+  function retainVisuals(visuals: VisualElement[]) {
+    for (const visual of visuals) {
+      if (visual.resourceRefId) audioOnly.delete(visual.resourceRefId);
+      retainVisuals(visual.children);
+    }
+  }
   let frames = 0;
   for (const scene of production.scenes) {
     frames += scene.durationInFrames;
+    retainVisuals(scene.visuals);
     const track = scene.subtitles.find(item => item.language.startsWith(language)) ?? scene.subtitles[0];
     if (track?.cues.length) {
       // One paragraph per scene: subtitle cues are timing fragments, not
@@ -113,5 +126,6 @@ export function extractProductionText(production: Production, language = "en"): 
     visualModules(scene.visuals, modules);
     for (const module of modules) text.push(...codeText(module));
   }
-  return { transcript: [...new Set(transcript)], text: [...new Set(text)], durationSeconds: frames / production.settings.fps };
+  const { width, height, fps } = production.settings;
+  return { format: { width, height, fps, audioOnly: [...audioOnly], frames: production.scenes.map(scene => scene.durationInFrames) }, transcript: [...new Set(transcript)], text: [...new Set(text)], durationSeconds: frames / production.settings.fps };
 }

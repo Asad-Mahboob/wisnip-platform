@@ -18,7 +18,9 @@ export type AudioComposition = {
 
 export async function renderComposition(
   composition: AudioComposition,
+  signal?: AbortSignal,
 ): Promise<AudioBuffer> {
+  signal?.throwIfAborted();
   const { duration, sampleRate, notes, volume = 0.8 } = composition;
 
   if (
@@ -50,18 +52,41 @@ export async function renderComposition(
 
   master.connect(context.destination);
 
-  // Building thousands of nodes is synchronous; nothing renders until
-  // startRendering, so release the thread between short batches.
+  // Keep graph construction interruptible even for very dense passages.
   let slice = performance.now();
   // Mono voices with identical static pan can share one linear stereo mix.
   // Keep the graph local to this offline render and its master gain.
   const panners = new Map<number, StereoPannerNode>();
 
-  for (const note of notes) {
+  // A connected oscillator costs work every render quantum, even before
+  // its start time. Attach future voices in batches on the same timeline.
+  // Leave a guard before each boundary for suspend's quantum rounding.
+  const batch = notes.length >= 64 && duration > 8 && typeof context.suspend === "function";
+  const ordered = batch ? [...notes].sort((a, b) => a.startTime - b.startTime) : notes;
+  let rendering: Promise<AudioBuffer> | undefined;
+  let boundary = 4;
+  for (const note of ordered) {
     if (note.startTime < 0 || note.startTime >= duration) {
       continue;
     }
 
+    if (batch && note.startTime >= boundary) {
+      const paused = context.suspend(note.startTime - 0.05);
+      if (rendering) await context.resume();
+      else rendering = context.startRendering();
+      await paused;
+      boundary = note.startTime + 4;
+    }
+    if (signal?.aborted) {
+      // OfflineAudioContext has no close(). Let the silent graph finish
+      // without allocating the remaining voices or publishing its buffer.
+      master.disconnect();
+      if (rendering) {
+        void rendering.catch(() => {});
+        await context.resume();
+      }
+      signal.throwIfAborted();
+    }
     scheduleTone(context, master, note.startTime, note, panners);
 
     if (performance.now() - slice > 8) {
@@ -70,5 +95,7 @@ export async function renderComposition(
     }
   }
 
-  return context.startRendering();
+  if (!rendering) return context.startRendering();
+  await context.resume();
+  return rendering;
 }

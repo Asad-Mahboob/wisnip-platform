@@ -1,5 +1,8 @@
+import { activateJourneyAudio } from "../../public/playback-context";
 import { clustersEnabled } from "../../public/features";
-import { Skeleton } from "../../public/skeleton";
+import { Play } from "lucide-react";
+import { playbackPositionKey, readSessionValue } from "../../public/playback-session";
+import { sceneAtTime } from "../../public/journey-start";
 import { data, Link, useSearchParams } from "react-router";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { FlowHost } from "../../public/flow-host";
@@ -9,12 +12,16 @@ import { preloadProductionText, readAuthorizedText } from "../../public/producti
 import { breadcrumbs, learningResource, siteOrigin, summarize } from "../../public/seo.server";
 import { seoMeta } from "../../public/seo";
 import { Cards, Composer, Empty, Social, TextBlocks } from "../../public/ui";
-import { artwork } from "../../public/links";
+import { artwork, productionUrl } from "../../public/links";
 import type { Route } from "./+types/journey";
 import { PublicErrorPage } from "../../public/error-page";
 
+// Public stills are keyed to immutable releases so edits cannot inherit a stale frame.
+const posters = import.meta.glob<string>("../../public/journey-posters/*.webp", {
+  eager: true, import: "default", query: "?url",
+});
 const loadPlayer = () => import("../../public/player");
-const Player = lazy(loadPlayer);
+const LazyPlayer = lazy(loadPlayer);
 export async function loader({ request, params, context }: Route.LoaderArgs) {
   const session = publicRequest(request, context);
   if (!session) throw new Response("Journey unavailable", { status: 404 });
@@ -46,7 +53,7 @@ export async function loader({ request, params, context }: Route.LoaderArgs) {
   const textRequest = featured && featuredRevision
     ? readAuthorizedText(supabase, featured.id, featuredRevision).catch(() => null) : null;
   const [history, reactions, related] = await Promise.all([
-    viewer.then(user => user && items.length ? supabase.from("wisnip_history").select("entry_id,revision_id,seconds")
+    viewer.then(user => user && items.length ? supabase.from("wisnip_history").select("entry_id,revision_id,seconds,completed")
       .in("entry_id", items.map(item => item.id)).order("updated_at", { ascending: false }).limit(100) : null),
     viewer.then(user => user ? interactions(supabase, [journey.id]) : []),
     relatedRequest,
@@ -55,9 +62,13 @@ export async function loader({ request, params, context }: Route.LoaderArgs) {
   const playable = episode?.metadata && "production" in episode.metadata ? episode.metadata.production : null;
   const saved = history?.data?.find(row => row.entry_id === episode?.id && row.revision_id === playable?.revisionId);
   const seconds = Number(query.get("t"));
-  const start = seconds > 0 && seconds <= 86400 ? seconds : Number(saved?.seconds ?? 0);
+  const linked = seconds > 0 && seconds <= 86400;
+  const completed = !linked && !!saved?.completed;
+  const start = linked ? seconds : completed ? 0 : Number(saved?.seconds ?? 0);
   const episodePage = featured && featured !== items[0] ? featured : undefined;
-  const text = await textRequest;
+  const selected = episode && playable?.revisionId && episode.id !== featured?.id
+    ? readAuthorizedText(supabase, episode.id, playable.revisionId).catch(() => null) : textRequest;
+  const [text, current] = await Promise.all([textRequest, selected]);
   const origin = siteOrigin(request);
   const base = "/journeys/" + journey.slug;
   const path = episodePage ? base + "?episode=" + episodePage.id : base;
@@ -85,50 +96,82 @@ export async function loader({ request, params, context }: Route.LoaderArgs) {
       breadcrumbs(origin, [{ name: "Journeys", path: "/journeys" }, { name: journey.metadata.title, path: base }]),
     ],
   };
-  return data({ journey: forClient(journey), items: items.map(forClient), episode, playable, start, reactions, related: related.map(forClient),
-    seo, transcript: { episode: featured?.metadata.title ?? null, lines: text?.transcript ?? [], notes: text?.text.slice(0, 60) ?? [] } }, { headers });
+  return data({ journey: forClient(journey), items: items.map(forClient), episode, playable, start, completed, duration: current?.durationSeconds, format: current?.format, reactions, related: related.map(forClient),
+    seo, transcript: { episode: episode?.metadata.title ?? null, lines: current?.transcript ?? [], notes: current?.text.slice(0, 60) ?? [] } }, { headers });
 }
 
 export const meta: Route.MetaFunction = ({ data }) => seoMeta(data?.seo);
 
 export default function Journey({ loaderData }: Route.ComponentProps) {
-  const { journey, items, episode, playable, start, reactions, related, transcript } = loaderData;
+  const { journey, items, episode, playable, start, completed, duration, format, reactions, related, transcript } = loaderData;
   const [params] = useSearchParams();
   const [watching, setWatching] = useState<string | null>(null);
+  // Resolve on demand without an additional Suspense delay on a warm click.
+  const [loaded, setLoaded] = useState<Awaited<ReturnType<typeof loadPlayer>>>();
+  const [failed, setFailed] = useState(false);
+  const Player = loaded?.default ?? LazyPlayer;
+  const [prepared, setPrepared] = useState(false);
+  const [local, setLocal] = useState<{ key: string; seconds: number }>();
   const base = "/journeys/" + journey.slug;
-  const image = artwork(journey, "banner") || artwork(journey);
+  const image = (episode && artwork(episode)) || artwork(journey, "banner") || artwork(journey)
+    || posters["../../public/journey-posters/" + playable?.revisionId + ".webp"];
   const playbackKey = episode && playable?.revisionId ? episode.id + playable.revisionId : null;
-  const active = !!playbackKey && (watching === playbackKey || params.has("t"));
+  const active = !!playbackKey && (watching === playbackKey || (Number(params.get("t")) > 0 && start > 0));
+  const saved = start || (local?.key === playbackKey ? local.seconds : 0);
+  const ended = completed || (!!duration && saved >= duration);
+  const time = ended ? 0 : saved;
+  const initialScene = sceneAtTime(format, time);
   const [host] = useState(() => new FlowHost());
   useEffect(() => {
-    if (!playbackKey) return;
-    void loadPlayer().catch(() => {});
-    host.warm();
-  }, [host, playbackKey]);
-  useEffect(() => () => host.dispose(), [host]);
+    if (!playbackKey || !episode || !playable?.revisionId || active) return;
+    const seconds = Number(readSessionValue(playbackPositionKey("", episode.id, playable.revisionId)));
+    if (!start && !completed && seconds > 0 && Number.isFinite(seconds) && seconds !== saved) {
+      setLocal({ key: playbackKey, seconds });
+      return;
+    }
+  }, [playbackKey, episode, playable, active, start, completed, saved]);
+
   function watch() {
-    if (!playbackKey) return;
+    if (!episode || !playable?.revisionId || !playbackKey) return;
+    // Start all three downloads on intent. A passive reader needs none of
+    // the player, the sandbox realm or the production manifest.
+    host.prepare(productionUrl(episode.id, playable.revisionId) + "?manifest=" + initialScene, "high");
+    host.warm();
+    void loadPlayer().then(setLoaded).catch(() => setFailed(true));
+    activateJourneyAudio();
     setWatching(playbackKey);
-    requestAnimationFrame(() => document.getElementById("watch")?.scrollIntoView({ block: "start" }));
   }
+  useEffect(() => () => host.dispose(), [host]);
+  const description = episode?.metadata.description || journey.metadata.description;
+  const title = items.length > 1 && episode ? episode.metadata.title : journey.metadata.title;
   return <article className="wp-wrap wp-journey-detail">
     <Link className="wp-journey-back" to="/journeys">← Journeys</Link>
-    <div className="wp-hero wp-cinematic wp-journey-hero">
-      {image && <img className="wp-cover" src={image} alt="" fetchPriority="high"/>}
-      <div className="wp-hero-copy"><span className="wp-kicker">Wisnip Journeys</span><h1>{journey.metadata.title}</h1>
-        <p>{journey.metadata.description}</p>
-        <div className="wp-journey-cta">{playbackKey && <button className="wp-primary" onClick={watch}>{start > 0 ? "Resume watching" : "Watch now"}</button>}
-          <Social id={journey.id} reactions={reactions} url={base} discussion={clustersEnabled ? "/clusters?content=" + journey.id : undefined}/></div>
-      </div>
+    <section id="watch" className="wp-film" aria-label={title}
+      style={{ maxWidth: format ? "calc((100svh - 10rem) * " + format.width / format.height + ")" : undefined, aspectRatio: format ? format.width + " / " + format.height : "16 / 9" }}>
+      {active && (loaded || failed || !watching) && episode && playable?.revisionId && <Suspense fallback={null}>
+        <Player host={host} key={playbackKey + ":" + time} entry={episode.id} revision={playable.revisionId}
+          active mode="journey" start={time} initialScene={initialScene} audioOnly={format?.audioOnly} playOnMount={watching === playbackKey}
+          onPreparedChange={setPrepared}/>
+      </Suspense>}
+      {(!active || !prepared) && <div className="wp-film-poster">
+        {image && <img src={image} alt="" fetchPriority="high"/>}
+        <div className="wp-film-caption">
+          <div>{items.length > 1 ? journey.metadata.title : "Journey"}{duration ? "   ·   " + Math.floor(duration / 60) + ":" + String(Math.floor(duration % 60)).padStart(2, "0") : ""}</div>
+          <h1>{title}</h1>
+          <div className="wp-journey-cta">{!playbackKey ? <Empty>There is no playable release yet.</Empty> :
+            active ? <span role="status">Preparing playback…</span> :
+            <button className="wp-primary" onClick={watch}>
+              <Play size={17} fill="currentColor"/>{ended ? "Watch again" : time > 0 ? "Resume" : "Watch now"}
+            </button>}</div>
+        </div>
+      </div>}
+    </section>
+    <div className="wp-film-info">
+      <div>{active && prepared && <h1 className="sr-only">{title}</h1>}{description && <p>{description}</p>}</div>
+      <Social id={journey.id} reactions={reactions} url={base} discussion={clustersEnabled ? "/clusters?content=" + journey.id : undefined}/>
     </div>
     {items.length > 1 && <section className="wp-journeys-shelf"><h2>Episodes</h2><nav aria-label="Episodes" className="wp-journey-episodes">{items.map((item, index) => <Link to={base + "?episode=" + item.id + "#watch"}
       key={item.id} onClick={() => setWatching(null)} aria-current={episode?.id === item.id ? "page" : undefined}><span>{String(index + 1).padStart(2, "0")}</span><strong>{item.metadata.title}</strong></Link>)}</nav></section>}
-    <section id="watch" className="wp-journey-watch">
-      {episode && <h2>{episode.metadata.title}</h2>}
-      {episode && playable?.revisionId ? active ? <Suspense fallback={<Skeleton variant="video" label="Loading Journey"/>}>
-        <Player host={host} key={episode.id + playable.revisionId} entry={episode.id} revision={playable.revisionId} active mode="journey" start={start}/>
-      </Suspense> : <button className="wp-journey-watch-cover" onClick={watch}>{image && <img src={image} alt=""/>}<span>▶ {start > 0 ? "Resume watching" : "Play Journey"}</span></button> : <Empty>There is no playable release yet.</Empty>}
-    </section>
     {transcript.lines.length > 0 && <details className="wp-flow-notes wp-journey-transcript">
       <summary>Transcript{transcript.episode && items.length > 1 ? " · " + transcript.episode : ""}</summary>
       <div className="wp-flow-notes-body">{transcript.lines.map((line, index) => <p key={index}>{line}</p>)}</div>

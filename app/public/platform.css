@@ -462,9 +462,6 @@
   overflow: hidden;
   margin: 1rem 0;
 }
-.wp-journey-hero {
-  min-height: 24rem;
-}
 .wp-shelf {
   margin-top: 2.5rem;
 }
@@ -1637,13 +1634,11 @@
   border: 1px solid var(--wp-border);
   border-radius: var(--wp-radius-control);
 }
-.wp-journeys-feature,
-.wp-journey-detail .wp-journey-hero {
+.wp-journeys-feature {
   min-height: clamp(19rem, 37vw, 30rem);
   border: 0;
 }
-.wp-journeys-feature .wp-hero-copy,
-.wp-journey-detail .wp-hero-copy {
+.wp-journeys-feature .wp-hero-copy {
   padding: clamp(1.25rem, 4vw, 3rem);
   max-width: 42rem;
 }
@@ -1656,7 +1651,6 @@
   min-width: 0;
 }
 .wp-journeys-shelf h2,
-.wp-journey-watch h2,
 .wp-journey-discussion h2 {
   font-size: 1.25rem;
   margin: 0 0 0.85rem;
@@ -1707,10 +1701,6 @@
   align-items: center;
   gap: 0.75rem;
 }
-.wp-journey-detail .wp-hero-copy p {
-  display: block;
-  overflow: visible;
-}
 .wp-journey-episodes {
   display: grid;
   gap: 0.5rem;
@@ -1729,35 +1719,6 @@
 .wp-journey-episodes a[aria-current] {
   background: var(--wp-elevated);
   border-radius: var(--wp-radius-control);
-}
-.wp-journey-watch {
-  margin-top: 1.75rem;
-  scroll-margin-top: 76px;
-}
-.wp-platform .wp-journey-watch-cover {
-  position: relative;
-  isolation: isolate;
-  width: 100%;
-  aspect-ratio: 16/9;
-  overflow: hidden;
-  background: #0a0b10;
-  color: white;
-  border: 0;
-  padding: 0;
-}
-.wp-journey-watch-cover img {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  z-index: -1;
-  opacity: 0.65;
-}
-.wp-journey-watch-cover span {
-  background: #0a0b10d9;
-  padding: 0.85rem 1.25rem;
-  border-radius: 6px;
 }
 .wp-journey-discussion {
   margin-top: 2rem;
@@ -1779,12 +1740,10 @@
     font-size: 0.8125rem;
     padding-inline: 0.5rem;
   }
-  .wp-journeys-feature,
-  .wp-journey-detail .wp-journey-hero {
+  .wp-journeys-feature {
     min-height: 23rem;
   }
-  .wp-journeys .wp-hero:has(.wp-cover)::before,
-  .wp-journey-detail .wp-hero:has(.wp-cover)::before {
+  .wp-journeys .wp-hero:has(.wp-cover)::before {
     background: linear-gradient(0deg, #0a0b10f5, #0a0b1070 55%, #0a0b1010);
   }
   .wp-journeys-shelf .wp-grid {
@@ -1799,9 +1758,6 @@
   }
   .wp-journeys-shelf .wp-card {
     scroll-snap-align: start;
-  }
-  .wp-journey-watch {
-    scroll-margin-top: 65px;
   }
 }
 .wp-platform .wp-desktop {
@@ -2044,10 +2000,6 @@
 .wp-skeleton-composer {
   width: 100%;
   height: 5.5rem;
-}
-.wp-journey-watch > .wp-skeleton-block {
-  width: 100%;
-  aspect-ratio: 16/9;
 }
 .wp-skeleton-identity {
   margin-bottom: 0;
@@ -2610,9 +2562,6 @@
 }
 .wp-journeys-toolbar {
   padding-bottom: 0.65rem;
-}
-.wp-journey-detail .wp-hero-copy {
-  max-width: 46rem;
 }
 .wp-refined-library {
   max-width: 1040px;
@@ -5629,4 +5578,99 @@ html:has(.wp-flow-list) {
     right: calc(50% + var(--wp-flow-edge));
     width: min(30rem, 50% - 2 * var(--wp-flow-edge));
   }
+}
+
+/* The poster and the playing film share the authored frame. */
+.wp-journey-detail .wp-film {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background: #090914;
+  border-radius: 1rem;
+  scroll-margin-top: 5rem;
+  margin-inline: auto;
+}
+.wp-film .wp-player-journey:not(:fullscreen),
+.wp-film-poster,
+.wp-film-poster > img,
+.wp-film-poster::after {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+}
+.wp-film-poster {
+  display: grid;
+  align-items: end;
+  background: radial-gradient(ellipse at 78% 14%, #684897, transparent 68%), #141229;
+  color: white;
+}
+.wp-film-poster > img { object-fit: cover; }
+.wp-film-poster::after {
+  content: "";
+  background: linear-gradient(15deg, #050511ee, #09081b66 54%, transparent);
+}
+.wp-film-caption {
+  position: relative;
+  z-index: 1;
+  padding: clamp(1rem, 4vw, 3.5rem);
+  max-height: 100%;
+  overflow: auto;
+}
+.wp-film-caption > div:first-child {
+  font-size: clamp(.7rem, 1vw, .85rem);
+  font-weight: 600;
+  letter-spacing: .13em;
+  text-transform: uppercase;
+  color: #efe7ff;
+}
+.wp-film-caption h1 {
+  margin: .25em 0 .55em;
+  font-size: clamp(1.4rem, 4.6vw, 4.25rem);
+  line-height: 1.06;
+  max-width: 16ch;
+  letter-spacing: -.045em;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+.wp-platform .wp-film .wp-primary {
+  display: inline-flex;
+  align-items: center;
+  gap: .6rem;
+  border-radius: 2rem;
+  background: #713dd4;
+  color: white;
+  padding: .7rem 1.35rem;
+  font-weight: 600;
+}
+.wp-film .wp-primary:hover { background: #612ec2; }
+.wp-film-info {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  padding-block: 1rem;
+}
+.wp-film-info h1 { font-size: 1.3rem; margin: 0; }
+.wp-film-info p { margin: .3rem 0; max-width: 68ch; line-height: 1.6; }
+.wp-film .wp-player-controls {
+  padding: 2.5rem clamp(.6rem, 2vw, 1.5rem) .6rem;
+  background: linear-gradient(transparent, #04030ce8);
+}
+.wp-film :focus-visible { outline: 2px solid #c3a9ff; outline-offset: -3px; }
+@media (max-width: 540px) {
+  .wp-film-caption h1 { max-width: 24ch; }
+  .wp-film-poster::after { background: linear-gradient(transparent 18%, #060510ab 60%, #060510eb); }
+  .wp-film-info { flex-direction: column; gap: .5rem; }
+  .wp-film-info > div:empty { display: none; }
+  .wp-film .wp-volume { display: none; }
+  .wp-film .wp-player-controls { padding-top: .6rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wp-film .wp-player-controls { transition: none; }
+}
+@container (max-width: 540px) {
+  .wp-player-journey .wp-subtitle { bottom: max(3.8rem, 22%); }
 }

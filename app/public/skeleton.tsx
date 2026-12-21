@@ -184,13 +184,8 @@ export function PublicPageSkeleton({ pathname, search }: { pathname: string; sea
         label = "Loading Journey";
         body = <article className="wp-wrap wp-journey-detail">
           <span className="wp-journey-back">← Journeys</span>
-          <div className="wp-hero wp-cinematic wp-journey-hero wp-sk-hero"><div className="wp-hero-copy">
-            <span className="wp-kicker">Wisnip Journeys</span>
-            <h1><Line width="70%"/></h1>
-            <p><Line width="92%"/><Line width="64%"/></p>
-            <div className="wp-journey-cta"><Block className="wp-sk-button"/></div>
-          </div></div>
-          <section className="wp-journey-watch"><h2><Line width="12em"/></h2><Block className="wp-sk-video"/></section>
+          <div className="wp-film"><Block className="wp-sk-video"/></div>
+          <div className="wp-film-info"><Line width="12em"/></div>
         </article>;
       }
       break;

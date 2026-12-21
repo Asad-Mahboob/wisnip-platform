@@ -170,11 +170,11 @@ export class FlowHost {
     };
   }
 
-  prepare(url: string) {
+  prepare(url: string, priority: RequestPriority = "low") {
     if (this.upcoming?.url === url) return;
     this.cancelPreparation();
     const controller = new AbortController();
-    const result = readText(url, controller.signal, "low").then(rawJson,
+    const result = readText(url, controller.signal, priority).then(rawJson,
       () => null,
     );
     this.upcoming = { url, controller, result };

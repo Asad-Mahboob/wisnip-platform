@@ -18,6 +18,7 @@ export type ProceduralAudioRequest = {
   element: AudioElement;
   fps: number;
   sampleRate: number;
+  signal?: AbortSignal;
 };
 
 export type ProceduralAudioRenderer = (
@@ -264,6 +265,7 @@ export class AudioSourceManager {
             element,
             fps,
             sampleRate: this.context.sampleRate,
+            signal: this.abortController.signal,
           });
 
           this.assertAvailable();
