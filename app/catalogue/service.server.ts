@@ -1,3 +1,4 @@
+import { prepareArtwork } from "./variants.server";
 // Catalogue mutations shared by the catalogue workspace and AI tools. Validation is identical for
 // both callers: relationships, artwork, production pins and publication manifests.
 import type { requireAdmin } from "../lib/admin.server";
@@ -42,6 +43,7 @@ export async function publishCatalogueEntry(db: Database, id: string, expectedVe
   if (previous?.error) throw previous.error;
   await validateProductionChoices(db, entry.draft, previous?.data?.metadata as Draft | undefined);
   const manifest = await publicationManifest(db, entry, all);
+  await prepareArtwork(db, entry.draft);
   const { error } = await db.rpc("catalogue_publish", { p_id: entry.id, p_expected: entry.version, p_manifest: manifest });
   if (error) throw new Error(error.message);
 }

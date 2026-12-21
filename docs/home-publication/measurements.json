@@ -1,0 +1,450 @@
+{
+  "main": {
+    "cold": {
+      "documentTTFB": 221.7,
+      "imageDuration": 264.7,
+      "transfer": 25272,
+      "db": 8,
+      "storage": 1,
+      "conversions": 1
+    },
+    "warm": {
+      "documentTTFB": 34.3,
+      "imageDuration": 0,
+      "transfer": 0,
+      "db": 6,
+      "storage": 0,
+      "conversions": 0
+    },
+    "browser": [
+      {
+        "process": 0,
+        "visit": 0,
+        "documentTTFB": 221.7,
+        "imageDuration": 498.3,
+        "transfer": 25272,
+        "db": 8,
+        "storage": 1,
+        "conversions": 1
+      },
+      {
+        "process": 0,
+        "visit": 1,
+        "documentTTFB": 43,
+        "imageDuration": 0,
+        "transfer": 0,
+        "db": 6,
+        "storage": 0,
+        "conversions": 0
+      },
+      {
+        "process": 0,
+        "visit": 2,
+        "documentTTFB": 33.1,
+        "imageDuration": 0,
+        "transfer": 0,
+        "db": 6,
+        "storage": 0,
+        "conversions": 0
+      },
+      {
+        "process": 1,
+        "visit": 0,
+        "documentTTFB": 143.5,
+        "imageDuration": 225,
+        "transfer": 25272,
+        "db": 8,
+        "storage": 1,
+        "conversions": 1
+      },
+      {
+        "process": 1,
+        "visit": 1,
+        "documentTTFB": 28.4,
+        "imageDuration": 0,
+        "transfer": 0,
+        "db": 6,
+        "storage": 0,
+        "conversions": 0
+      },
+      {
+        "process": 1,
+        "visit": 2,
+        "documentTTFB": 20,
+        "imageDuration": 0,
+        "transfer": 0,
+        "db": 6,
+        "storage": 0,
+        "conversions": 0
+      },
+      {
+        "process": 2,
+        "visit": 0,
+        "documentTTFB": 223.8,
+        "imageDuration": 264.7,
+        "transfer": 25272,
+        "db": 8,
+        "storage": 1,
+        "conversions": 1
+      },
+      {
+        "process": 2,
+        "visit": 1,
+        "documentTTFB": 61.8,
+        "imageDuration": 0,
+        "transfer": 0,
+        "db": 6,
+        "storage": 0,
+        "conversions": 0
+      },
+      {
+        "process": 2,
+        "visit": 2,
+        "documentTTFB": 35.5,
+        "imageDuration": 0,
+        "transfer": 0,
+        "db": 6,
+        "storage": 0,
+        "conversions": 0
+      }
+    ],
+    "mobile": {
+      "median": {
+        "performance": 90,
+        "accessibility": 100,
+        "requests": 37,
+        "bytes": 292830,
+        "LCP": 3218.0802,
+        "FCP": 2328.6576,
+        "TBT": 0,
+        "CLS": 0,
+        "speedIndex": 2328.6576
+      },
+      "runs": [
+        {
+          "performance": 90,
+          "accessibility": 100,
+          "requests": 37,
+          "bytes": 292826,
+          "LCP": 3233.3152,
+          "FCP": 2328.6576,
+          "TBT": 0,
+          "CLS": 0,
+          "speedIndex": 2328.6576,
+          "scripts": 22,
+          "scriptTransfer": 148220,
+          "scriptDecoded": 407398
+        },
+        {
+          "performance": 90,
+          "accessibility": 100,
+          "requests": 37,
+          "bytes": 292830,
+          "LCP": 3218.0802,
+          "FCP": 2318.5401,
+          "TBT": 0,
+          "CLS": 0,
+          "speedIndex": 2318.5401,
+          "scripts": 22,
+          "scriptTransfer": 148220,
+          "scriptDecoded": 407398
+        },
+        {
+          "performance": 90,
+          "accessibility": 100,
+          "requests": 37,
+          "bytes": 292830,
+          "LCP": 3112.8144,
+          "FCP": 2551.4654,
+          "TBT": 2.5,
+          "CLS": 0,
+          "speedIndex": 2551.4654,
+          "scripts": 22,
+          "scriptTransfer": 148220,
+          "scriptDecoded": 407398
+        }
+      ]
+    },
+    "desktop": {
+      "median": {
+        "performance": 100,
+        "accessibility": 100,
+        "requests": 37,
+        "bytes": 292830,
+        "LCP": 702.848,
+        "FCP": 608.2054,
+        "TBT": 0,
+        "CLS": 0,
+        "speedIndex": 608.2054
+      },
+      "runs": [
+        {
+          "performance": 100,
+          "accessibility": 100,
+          "requests": 37,
+          "bytes": 292828,
+          "LCP": 702.848,
+          "FCP": 554.712,
+          "TBT": 0,
+          "CLS": 0,
+          "speedIndex": 554.712,
+          "scripts": 22,
+          "scriptTransfer": 148220,
+          "scriptDecoded": 407398
+        },
+        {
+          "performance": 100,
+          "accessibility": 100,
+          "requests": 37,
+          "bytes": 292830,
+          "LCP": 689.374,
+          "FCP": 615.7496,
+          "TBT": 0,
+          "CLS": 0.0001,
+          "speedIndex": 671.2879,
+          "scripts": 22,
+          "scriptTransfer": 148220,
+          "scriptDecoded": 407398
+        },
+        {
+          "performance": 99,
+          "accessibility": 100,
+          "requests": 37,
+          "bytes": 292830,
+          "LCP": 741.4175,
+          "FCP": 608.2054,
+          "TBT": 0,
+          "CLS": 0,
+          "speedIndex": 608.2054,
+          "scripts": 22,
+          "scriptTransfer": 148220,
+          "scriptDecoded": 407398
+        }
+      ]
+    }
+  },
+  "final": {
+    "cold": {
+      "documentTTFB": 112.5,
+      "imageDuration": 38.3,
+      "transfer": 25272,
+      "db": 8,
+      "storage": 1,
+      "conversions": 0
+    },
+    "warm": {
+      "documentTTFB": 20.7,
+      "imageDuration": 0,
+      "transfer": 0,
+      "db": 6,
+      "storage": 0,
+      "conversions": 0
+    },
+    "browser": [
+      {
+        "process": 0,
+        "visit": 0,
+        "documentTTFB": 181.2,
+        "imageDuration": 48.7,
+        "transfer": 25272,
+        "db": 8,
+        "storage": 1,
+        "conversions": 0
+      },
+      {
+        "process": 0,
+        "visit": 1,
+        "documentTTFB": 28.7,
+        "imageDuration": 0,
+        "transfer": 0,
+        "db": 6,
+        "storage": 0,
+        "conversions": 0
+      },
+      {
+        "process": 0,
+        "visit": 2,
+        "documentTTFB": 26.6,
+        "imageDuration": 0,
+        "transfer": 0,
+        "db": 6,
+        "storage": 0,
+        "conversions": 0
+      },
+      {
+        "process": 1,
+        "visit": 0,
+        "documentTTFB": 102.7,
+        "imageDuration": 38.3,
+        "transfer": 25272,
+        "db": 8,
+        "storage": 1,
+        "conversions": 0
+      },
+      {
+        "process": 1,
+        "visit": 1,
+        "documentTTFB": 20.6,
+        "imageDuration": 0,
+        "transfer": 0,
+        "db": 6,
+        "storage": 0,
+        "conversions": 0
+      },
+      {
+        "process": 1,
+        "visit": 2,
+        "documentTTFB": 19.3,
+        "imageDuration": 0,
+        "transfer": 0,
+        "db": 6,
+        "storage": 0,
+        "conversions": 0
+      },
+      {
+        "process": 2,
+        "visit": 0,
+        "documentTTFB": 112.5,
+        "imageDuration": 33.4,
+        "transfer": 25272,
+        "db": 8,
+        "storage": 1,
+        "conversions": 0
+      },
+      {
+        "process": 2,
+        "visit": 1,
+        "documentTTFB": 17.7,
+        "imageDuration": 0,
+        "transfer": 0,
+        "db": 6,
+        "storage": 0,
+        "conversions": 0
+      },
+      {
+        "process": 2,
+        "visit": 2,
+        "documentTTFB": 20.8,
+        "imageDuration": 0,
+        "transfer": 0,
+        "db": 6,
+        "storage": 0,
+        "conversions": 0
+      }
+    ],
+    "mobile": {
+      "median": {
+        "performance": 90,
+        "accessibility": 100,
+        "requests": 37,
+        "bytes": 293230,
+        "LCP": 3250.2956,
+        "FCP": 2333.5822,
+        "TBT": 2,
+        "CLS": 0,
+        "speedIndex": 2333.5822
+      },
+      "runs": [
+        {
+          "performance": 90,
+          "accessibility": 100,
+          "requests": 37,
+          "bytes": 293230,
+          "LCP": 3250.2956,
+          "FCP": 2332.1478,
+          "TBT": 0,
+          "CLS": 0,
+          "speedIndex": 2332.1478,
+          "scripts": 22,
+          "scriptTransfer": 148583,
+          "scriptDecoded": 408739
+        },
+        {
+          "performance": 90,
+          "accessibility": 100,
+          "requests": 37,
+          "bytes": 293230,
+          "LCP": 3278.8536,
+          "FCP": 2363.4268,
+          "TBT": 2,
+          "CLS": 0,
+          "speedIndex": 2363.4268,
+          "scripts": 22,
+          "scriptTransfer": 148583,
+          "scriptDecoded": 408739
+        },
+        {
+          "performance": 90,
+          "accessibility": 100,
+          "requests": 37,
+          "bytes": 293232,
+          "LCP": 3166.1644,
+          "FCP": 2333.5822,
+          "TBT": 4,
+          "CLS": 0,
+          "speedIndex": 2333.5822,
+          "scripts": 22,
+          "scriptTransfer": 148583,
+          "scriptDecoded": 408739
+        }
+      ]
+    },
+    "desktop": {
+      "median": {
+        "performance": 99,
+        "accessibility": 100,
+        "requests": 37,
+        "bytes": 293232,
+        "LCP": 740.0396,
+        "FCP": 607.7814,
+        "TBT": 0,
+        "CLS": 0,
+        "speedIndex": 610.0373
+      },
+      "runs": [
+        {
+          "performance": 99,
+          "accessibility": 100,
+          "requests": 37,
+          "bytes": 293232,
+          "LCP": 737.8448,
+          "FCP": 603.1061,
+          "TBT": 0,
+          "CLS": 0,
+          "speedIndex": 603.1061,
+          "scripts": 22,
+          "scriptTransfer": 148583,
+          "scriptDecoded": 408739
+        },
+        {
+          "performance": 99,
+          "accessibility": 100,
+          "requests": 37,
+          "bytes": 293232,
+          "LCP": 750.6212,
+          "FCP": 610.0373,
+          "TBT": 0,
+          "CLS": 0,
+          "speedIndex": 610.0373,
+          "scripts": 22,
+          "scriptTransfer": 148583,
+          "scriptDecoded": 408739
+        },
+        {
+          "performance": 99,
+          "accessibility": 100,
+          "requests": 37,
+          "bytes": 293231,
+          "LCP": 740.0396,
+          "FCP": 607.7814,
+          "TBT": 0,
+          "CLS": 0,
+          "speedIndex": 630.5412,
+          "scripts": 22,
+          "scriptTransfer": 148583,
+          "scriptDecoded": 408739
+        }
+      ]
+    }
+  }
+}

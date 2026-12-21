@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createServer, type Server } from "node:http";
@@ -5,7 +8,6 @@ import type { AddressInfo } from "node:net";
 import { chromium } from "playwright-core";
 import { expect, it } from "vitest";
 import { createProduction } from "../app/production";
-import durations from "../app/public/home-durations.json";
 
 async function listen(server: Server) {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -18,7 +20,11 @@ it.runIf(!!executablePath)(
     const base = { parentId: null, position: 0, dependencies: { productions: [], resources: [] } };
     const production = createProduction("Test", { width: 640, height: 360 });
     production.scenes[0].durationInFrames = 9000;
-    const revisionId = Object.keys(durations)[0];
+    production.scenes[0].code = {
+      language: "jsx",
+      source: "import React from 'react';export default ({frame})=><p>Test frame {frame}</p>",
+    };
+    const revisionId = randomUUID();
     const journeys = Array.from({ length: 6 }, (_, i) => ({
       ...base,
       id: randomUUID(),
@@ -39,6 +45,7 @@ it.runIf(!!executablePath)(
     const episodes = journeys.map(({ id }, i) => ({
       ...base,
       id: randomUUID(),
+      dependencies: { productions: [{ productionId: production.id, revisionId }], resources: [] },
       parentId: id,
       kind: "journey-item",
       slug: "episode-" + i,
@@ -80,12 +87,36 @@ it.runIf(!!executablePath)(
       created_at: new Date(0).toISOString(),
     };
     let downloads = 0;
+    let reads = 0;
+    const original = "a".repeat(64);
+    const replacement = "b".repeat(64);
+    let seconds: number | null = 300;
+    const claims: { entry: string; revision: string; seconds: number }[] = [];
     const database = createServer(async (request, response) => {
       let body = "";
       for await (const chunk of request) body += chunk;
       const args = body ? JSON.parse(body) : {};
       const path = request.url?.split("?")[0];
       let result: unknown = [];
+      if (path?.includes("/storage/v1/object/")) {
+        if (path.includes("/sign/")) result = { signedURL: "/object/sign/legacy" };
+        else {
+          reads++;
+          const current = path.includes(original) ? original : replacement;
+          const ok = path.endsWith(current + ".png/800.webp");
+          response.writeHead(ok ? 200 : 404, { "Content-Type": ok ? "image/webp" : "application/json" });
+          response.end(ok ? current : '{"message":"No variant"}');
+          return;
+        }
+      }
+      if (path?.endsWith("/public_catalogue_index"))
+        result = rows.map((row) => ({
+          entry_id: row.id,
+          kind: row.kind,
+          slug: row.slug,
+          parent_id: row.parentId,
+          title: row.metadata.title,
+        }));
       if (path?.endsWith("/public_catalogue"))
         result = rows.filter(
           (row) =>
@@ -99,6 +130,17 @@ it.runIf(!!executablePath)(
         result = rows.filter((row) => args.p_ids.includes(row.id));
       if (path === "/auth/v1/user") result = user;
       if (path?.endsWith("/wisnip_profiles")) result = null;
+      if (path?.endsWith("/wisnip_home_details"))
+        result = {
+          durations: seconds
+            ? { [episodes[0].metadata.production.revisionId]: seconds, [journeys[0].id]: seconds }
+            : {},
+          episodes: [],
+        };
+      if (path?.endsWith("/wisnip_claim_journeys")) {
+        claims.push(...args.p_records);
+        result = args.p_records.map((row: { entry: string }) => row.entry);
+      }
       if (path?.endsWith("/wisnip_watch_history"))
         result = episodes.map(({ id }, i) => ({
           entry_id: id,
@@ -135,6 +177,22 @@ it.runIf(!!executablePath)(
       await expect
         .poll(async () => (await fetch(url).catch(() => null))?.status, { timeout: 15000 })
         .toBe(200);
+      const asset = url + "/public-artwork/" + journeys[0].id + "/banner?v=";
+      const banner = journeys[0].metadata.banner;
+      for (const hash of [original, replacement]) {
+        journeys[0].metadata.banner = "storage:" + hash + ".png";
+        const href = asset + hash.slice(0, 16) + "&w=800";
+        const image = await fetch(href);
+        expect(image.headers.get("cache-control")).toContain("private");
+        expect(await image.text()).toBe(hash);
+        expect(await (await fetch(href)).text()).toBe(hash);
+      }
+      expect(reads).toBe(2);
+      expect((await fetch(asset + original.slice(0, 16) + "&w=800")).status).toBe(404);
+      const legacy = await fetch(asset + replacement.slice(0, 16) + "&w=480", { redirect: "manual" });
+      expect(legacy.status).toBe(302);
+      expect(legacy.headers.get("location")).toContain("/object/sign/legacy");
+      journeys[0].metadata.banner = banner;
       const page = await browser.newPage({ colorScheme: "dark" });
       page.setDefaultTimeout(8000);
       await page.route("https://media.example/**", (route) =>
@@ -162,6 +220,17 @@ it.runIf(!!executablePath)(
         expect(box.width / box.height).toBeCloseTo(16 / 9, 2);
       }
       expect(await cards.first().getAttribute("href")).toContain(episodes[0].id + "&t=23");
+      seconds = null;
+      await page.reload({ waitUntil: "networkidle" });
+      expect(await page.locator("progress").count()).toBe(0);
+      expect(await page.getByText("Resume at 0:23").count()).toBe(1);
+      episodes[0].metadata.production.revisionId = randomUUID();
+      seconds = 90;
+      await page.reload({ waitUntil: "networkidle" });
+      expect(await page.locator(".wp-premiere").innerText()).toContain("1:30");
+      expect(await page.getByText("Continue Watching").count()).toBe(0);
+      episodes[0].metadata.production.revisionId = revisionId;
+      seconds = 300;
       const expires_at = Math.floor(Date.now() / 1000) + 3600;
       const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
       const access_token =
@@ -169,15 +238,13 @@ it.runIf(!!executablePath)(
         "." +
         encode({ sub: user.id, exp: expires_at, aud: user.aud, role: user.role }) +
         ".fixture";
-      await page
-        .context()
-        .addCookies([
-          {
-            url,
-            name: "sb-127-auth-token",
-            value: "base64-" + encode({ access_token, refresh_token: "fixture", expires_at, user }),
-          },
-        ]);
+      await page.context().addCookies([
+        {
+          url,
+          name: "sb-127-auth-token",
+          value: "base64-" + encode({ access_token, refresh_token: "fixture", expires_at, user }),
+        },
+      ]);
       await page.reload({ waitUntil: "networkidle" });
       expect(await cards.count()).toBe(5);
       expect(await cards.first().locator("img").getAttribute("src")).toContain("/banner");
@@ -208,11 +275,83 @@ it.runIf(!!executablePath)(
         "**/journeys/" + journeys[0].id + "?episode=" + episodes[0].id + "&t=15&watch=1#watch",
       );
       await page.locator("iframe").first().waitFor({ state: "attached" });
+      await page.close();
+
+      // Close the actual browser process, retaining only its profile. No
+      // sessionStorage or copied Playwright storage state is injected.
+      const profile = mkdtempSync(join(tmpdir(), "wisnip-home-"));
+      const launch = () => chromium.launchPersistentContext(profile, { executablePath, colorScheme: "dark" });
+      let context = await launch();
+      try {
+        const movie = url + "/journeys/" + journeys[0].id;
+        const guest = context.pages()[0];
+        await guest.route("https://media.example/**", (route) => route.abort());
+        await guest.goto(url, { waitUntil: "networkidle" });
+        await guest.getByRole("link", { name: "More Details" }).click();
+        await guest.locator(".wp-journey-cta").waitFor();
+        expect(await guest.locator("iframe").count()).toBe(0);
+        await guest.goto(url, { waitUntil: "networkidle" });
+        await guest.getByRole("link", { name: "Watch Journey" }).click();
+        await guest.waitForFunction(
+          () => Number(document.querySelector<HTMLInputElement>(".wp-seek")?.value) > 0.1,
+        );
+        await guest.locator(".wp-seek").evaluate((input: HTMLInputElement) => {
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "32");
+          input.dispatchEvent(new Event("change", { bubbles: true }));
+        });
+        await guest
+          .waitForFunction(
+            () => Number(document.querySelector<HTMLInputElement>(".wp-seek")?.value) > 32.1,
+            null,
+            { timeout: 12000 },
+          )
+          .catch(async () => {
+            throw new Error(await guest.locator("body").innerText());
+          });
+        await guest.goto(url, { waitUntil: "networkidle" });
+        await guest.locator("progress").waitFor({ timeout: 5000 });
+        await context.close();
+        context = await launch();
+        const restored = context.pages()[0];
+        await restored.route("https://media.example/**", (route) => route.abort());
+        await restored.goto(url, { waitUntil: "networkidle" });
+        const resumed = restored.locator(".wp-premiere-actions a").first();
+        expect(await resumed.innerText()).toContain("Resume");
+        expect(await resumed.getAttribute("href")).toContain(episodes[0].id);
+        expect(await restored.locator("progress").evaluate((el) => el.value)).toBeGreaterThanOrEqual(32);
+        await resumed.click();
+        await restored.waitForFunction(
+          () => Number(document.querySelector<HTMLInputElement>(".wp-seek")?.value) > 32,
+        );
+        await restored.goto(movie, { waitUntil: "networkidle" });
+        expect(await restored.locator(".wp-journey-cta").innerText()).toContain("Resume");
+        await context.addCookies([
+          {
+            url,
+            name: "sb-127-auth-token",
+            value: "base64-" + encode({ access_token, refresh_token: "fixture", expires_at, user }),
+          },
+        ]);
+        await restored.goto(url, { waitUntil: "networkidle" });
+        await expect.poll(() => claims.length).toBe(1);
+        expect(claims[0]).toMatchObject({ entry: episodes[0].id, revision: revisionId });
+        await restored.reload({ waitUntil: "networkidle" });
+        expect(claims).toHaveLength(1);
+        expect(
+          await restored
+            .locator("progress")
+            .first()
+            .evaluate((el) => el.value),
+        ).toBe(15);
+      } finally {
+        await context.close();
+        rmSync(profile, { recursive: true, force: true, maxRetries: 3 });
+      }
     } finally {
       await browser.close();
       app.kill();
       database.close();
     }
   },
-  60000,
+  100000,
 );

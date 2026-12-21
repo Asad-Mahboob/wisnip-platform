@@ -134,7 +134,7 @@ export default function Player({ host: suppliedHost, runtimeSource, entry, revis
   const flowSample = useRef<PlaybackSample>(undefined);
   const recordedLevel = useRef(0);
   const historyAt = useRef<{ time: number; position: number; completed: boolean }>(undefined);
-  const flowOwner = mode === "flow" || mode === "exploration" ? (user?.id ?? "guest") + "-" : "";
+  const flowOwner = mode === "flow" || mode === "exploration" ? (user?.id ?? "guest") + "-" : user ? user.id + "-" : "";
   const positionKey = playbackPositionKey(flowOwner, entry, revision);
   const manualKey = playbackManualKey(flowOwner, entry, revision);
   const interactionKey = playbackInteractionKey(user?.id ?? "guest", entry, revision);
@@ -202,7 +202,16 @@ export default function Player({ host: suppliedHost, runtimeSource, entry, revis
     let lifecycle: (() => void) | undefined;
     let interactionSaving: (() => void) | undefined;
     // A reload or tab close never runs the cleanup below: keep the position for resuming then too.
-    const keepPosition = () => { if (instance && !inLibrary) writeSessionValue(positionKey, String(position.current)); };
+    const keepPosition = () => {
+      if (!instance || inLibrary) return;
+      writeSessionValue(positionKey, String(position.current));
+      if (mode === "journey" && !user && !preview && position.current > 0) {
+        flowHistory.record({ entry, revision, journey: true, updatedAt: Date.now(),
+          seconds: Math.min(86400, position.current), completed: instance.getSnapshot().clock.status === "ended" });
+      }
+    };
+    const onHidden = () => { if (document.hidden) keepPosition(); };
+    document.addEventListener("visibilitychange", onHidden);
     window.addEventListener("pagehide", keepPosition);
     setError(""); setAudioError(false); setAudioContextState(undefined); setSnapshot(null); setSceneBuffering(false); setBuffering(false); setFirstFrame(false); setPrepared(false); setReady(false); setVideoActive(false); setRuntime(null); setProductionData(null);
     acknowledgedFrame.current = undefined;
@@ -373,7 +382,8 @@ export default function Player({ host: suppliedHost, runtimeSource, entry, revis
       window.removeEventListener("pagehide", keepPosition);
       sceneWindow.current = undefined;
       resourceLoader.current = undefined;
-      if (instance && !inLibrary) writeSessionValue(positionKey, String(position.current));
+      document.removeEventListener("visibilitychange", onHidden);
+      keepPosition();
       instance?.dispose();
     };
   }, [host, entry, revision, attempt, language, background, background && motion, positionKey, interactionKey, start, initialScene, preview, fitExploration, mode, inLibrary]);
@@ -546,7 +556,7 @@ export default function Player({ host: suppliedHost, runtimeSource, entry, revis
     flowHistory.record({ entry, revision, seconds: 0, completed: false });
   }
   const persistHistory = useCallback((value: RuntimeSnapshot, immediate = false) => {
-    if (!user || user.id === rejectedHistoryViewer || mode !== "journey" || value.clock.time <= 0) return;
+    if ((user && user.id === rejectedHistoryViewer) || preview || inLibrary || mode !== "journey" || value.clock.time <= 0) return;
     const completed = value.clock.status === "ended";
     const previous = historyAt.current;
     const now = performance.now();
@@ -554,6 +564,11 @@ export default function Player({ host: suppliedHost, runtimeSource, entry, revis
     if (previous && (previous.completed === completed && Math.abs(previous.position - value.clock.time) < 1 ||
         !immediate && !completed && now - previous.time < 10_000)) return;
     historyAt.current = { time: now, position: value.clock.time, completed };
+    if (!user) {
+      flowHistory.record({ entry, revision, journey: true, updatedAt: Date.now(),
+        seconds: Math.min(86400, value.clock.time), completed });
+      return;
+    }
     const form = new URLSearchParams({ intent: "history", target: entry, revision, seconds: String(value.clock.time),
       completed: completed ? "on" : "" });
     void fetch("/public-action", { method: "POST", body: form, keepalive: true }).then(response => {
@@ -561,7 +576,7 @@ export default function Player({ host: suppliedHost, runtimeSource, entry, revis
       if (response.status === 403) rejectedHistoryViewer = user.id;
       playbackDiagnostic("history-write", { status: response.status, entry, completed });
     }).catch(() => playbackDiagnostic("history-write-failed", { entry }));
-  }, [entry, revision, mode, user]);
+  }, [entry, revision, mode, user, flowHistory, preview, inLibrary]);
   useEffect(() => {
     if (ready && snapshot && (playing || snapshot.clock.status === "ended")) persistHistory(snapshot);
   }, [snapshot, playing, ready, persistHistory]);

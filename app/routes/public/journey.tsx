@@ -1,3 +1,4 @@
+import { usePlatform } from "./layout";
 import { activateJourneyAudio } from "../../public/playback-context";
 import { clustersEnabled } from "../../public/features";
 import { Play } from "lucide-react";
@@ -101,6 +102,7 @@ export const meta: Route.MetaFunction = ({ data }) => seoMeta(data?.seo);
 export default function Journey({ loaderData }: Route.ComponentProps) {
   const { journey, items, episode, playable, start, completed, duration, format, reactions, related, transcript } = loaderData;
   const [params] = useSearchParams();
+  const { flowHistory, user } = usePlatform();
   const [watching, setWatching] = useState<string | null>(null);
   // Resolve on demand without an additional Suspense delay on a warm click.
   const [loaded, setLoaded] = useState<Awaited<ReturnType<typeof loadPlayer>>>();
@@ -119,13 +121,17 @@ export default function Journey({ loaderData }: Route.ComponentProps) {
   const initialScene = sceneAtTime(format, time);
   const [host] = useState(() => new FlowHost());
   useEffect(() => {
-    if (!playbackKey || !episode || !playable?.revisionId || active) return;
-    const seconds = Number(readSessionValue(playbackPositionKey("", episode.id, playable.revisionId)));
-    if (!start && !completed && seconds > 0 && Number.isFinite(seconds) && seconds !== saved) {
-      setLocal({ key: playbackKey, seconds });
-      return;
-    }
-  }, [playbackKey, episode, playable, active, start, completed, saved]);
+    if (!playbackKey || !episode || !playable?.revisionId || active || start || completed) return;
+    const revision = playable.revisionId;
+    const seconds = Number(readSessionValue(playbackPositionKey(user ? user.id + "-" : "", episode.id, revision)));
+    if (seconds > 0 && Number.isFinite(seconds)) setLocal({ key: playbackKey, seconds });
+    if (user) return;
+    let cancelled = false;
+    void flowHistory.journeyPosition(episode.id, revision).then(row => {
+      if (row && !cancelled) setLocal({ key: playbackKey, seconds: row.completed ? duration ?? 0 : row.seconds });
+    });
+    return () => { cancelled = true; };
+  }, [playbackKey, episode, playable, active, start, completed, user, flowHistory, duration]);
 
   function watch() {
     if (!episode || !playable?.revisionId || !playbackKey) return;

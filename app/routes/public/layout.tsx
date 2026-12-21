@@ -17,6 +17,7 @@ import {
   useNavigate,
   useNavigation,
   useRouteError,
+  useRevalidator,
 } from "react-router";
 import type { ShouldRevalidateFunctionArgs } from "react-router";
 import {
@@ -594,12 +595,13 @@ const MobileNav = memo(function MobileNav({
 
 export default function PlatformLayout({ loaderData }: Route.ComponentProps) {
   const { edition, user, preferences, preview, previewTheme } = loaderData;
+  const { revalidate } = useRevalidator();
   const flowHistory = useMemo(
     () => new BrowserFlowHistory(user?.id),
     [user?.id],
   );
   useEffect(
-    () => (preview ? undefined : flowHistory.start()),
+    () => (preview ? undefined : flowHistory.start(() => { if (window.location.pathname === "/") void revalidate(); })),
     [flowHistory, preview],
   );
   const location = useLocation();
