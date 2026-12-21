@@ -6,7 +6,7 @@ import { validateResource } from "../../resources/validation";
 import { anonymousSupabase, publicConfig, serverSupabase } from "../../lib/supabase.server";
 import { catalogue, uuid, type PublicDb } from "../../public/data.server";
 import type { Route } from "./+types/production";
-import { readAuthorizedProduction } from "../../public/production.server";
+import { readAuthorizedProduction, readAuthorizedPreparedProduction } from "../../public/production.server";
 // Only code resources need the compiler (TypeScript); it loads on the first one an instance serves.
 const prepareResource = async (resource: Resource) => resource.source.type === "code"
   ? (await import("../../runtime/visual/precompile.server")).precompileResource(resource) : resource;
@@ -56,8 +56,12 @@ export async function loader({ request, params }: Route.LoaderArgs) {
     throw new Response(null, { status: 404 });
   }
   const manifest = scene === null && query.has("manifest");
-  const variant = scene !== null ? "scene-" + scene : manifest ? "manifest" : "production";
-  const production = await readAuthorizedProduction(supabase, entry, revision.toLowerCase());
+  const index = scene ?? Number(query.get("manifest") || 0);
+  if (!Number.isSafeInteger(index) || index < 0) throw new Response(null, { status: 404 });
+  const variant = scene !== null ? "scene-" + scene : manifest ? "manifest-" + index : "production";
+  const production = manifest || scene !== null
+    ? await (await readAuthorizedPreparedProduction(supabase, entry, revision.toLowerCase())).scene(index)
+    : await readAuthorizedProduction(supabase, entry, revision.toLowerCase());
   return revisionResponse(request, headers, variant, revision, () => {
     if (scene !== null) {
       const item = production.scenes[scene];
@@ -65,8 +69,8 @@ export async function loader({ request, params }: Route.LoaderArgs) {
       return { id: item.id, visuals: item.visuals, code: item.code };
     }
     if (manifest) {
-      return { ...production, scenes: production.scenes.map((item, index) =>
-        index === 0 ? item : { ...item, visuals: [], code: undefined }) };
+      return { ...production, scenes: production.scenes.map((item, i) =>
+        i === index ? item : { ...item, visuals: [], code: undefined }) };
     }
     return production;
   });

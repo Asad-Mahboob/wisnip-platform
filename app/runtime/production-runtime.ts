@@ -93,6 +93,8 @@ export type ProductionAudioOptions = Omit<AudioRuntimeOptions, "runtime">;
 export type ProductionResourceOptions = {
   provider: ResourceProvider;
   prepared?: PreparedResources;
+  /** Audio resolves these through the registry in its own playback window. */
+  audioOnly?: ReadonlySet<string>;
   /** The provider returns validated resources (see ResourceRegistryOptions.validated). */
   validated?: boolean;
 };
@@ -182,6 +184,7 @@ export class ProductionRuntime {
 
   private resourceRegistry: ResourceRegistry | null = null;
   private preparedResources: PreparedResources | null = null;
+  private audioOnly?: ReadonlySet<string>;
   private reusableResources: PreparedResources | undefined;
   private resourceState: ResourcePreparationState = {
     status: "idle",
@@ -470,6 +473,7 @@ export class ProductionRuntime {
     }
     this.corePrepared = false;
     this.resourceRegistry = new ResourceRegistry(options.provider, { validated: options.validated });
+    this.audioOnly = options.audioOnly;
     this.reusableResources = options.prepared;
     this.preparedResources = null;
     this.resourceState = {
@@ -503,7 +507,10 @@ export class ProductionRuntime {
   private async prepareProductionResources(): Promise<void> {
     this.assertAvailable();
     if (this.resourceState.status === "ready") return;
-    const total = this.production.resources.length;
+    const eager = this.audioOnly?.size
+      ? { ...this.production, resources: this.production.resources.filter(ref => !this.audioOnly!.has(ref.id)) }
+      : this.production;
+    const total = eager.resources.length;
     const startedAt = performance.now();
     this.resourceState = {
       status: "preparing",
@@ -528,7 +535,7 @@ export class ProductionRuntime {
           "Production contains resources but no Resource Registry is attached.",
         );
       const prepared = this.reusableResources ?? await prepareResources(
-        this.production,
+        eager,
         this.resourceRegistry,
         {
           signal: this.preparationController?.signal,
