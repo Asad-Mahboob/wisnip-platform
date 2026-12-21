@@ -1,0 +1,178 @@
+{
+  "baseline-desktop": {
+    "med": {
+      "score": 93,
+      "accessibility": 100,
+      "requests": 40,
+      "bytes": 2136273,
+      "LCP_ms": 1789,
+      "FCP_ms": 594,
+      "TBT_ms": 0,
+      "CLS": 0
+    },
+    "runs": [
+      {
+        "score": 89,
+        "accessibility": 100,
+        "requests": 40,
+        "bytes": 2134833,
+        "LCP_ms": 2136,
+        "FCP_ms": 608,
+        "TBT_ms": 0,
+        "CLS": 0
+      },
+      {
+        "score": 93,
+        "accessibility": 100,
+        "requests": 40,
+        "bytes": 2136273,
+        "LCP_ms": 1754,
+        "FCP_ms": 594,
+        "TBT_ms": 0,
+        "CLS": 0
+      },
+      {
+        "score": 93,
+        "accessibility": 100,
+        "requests": 40,
+        "bytes": 2136294,
+        "LCP_ms": 1789,
+        "FCP_ms": 522,
+        "TBT_ms": 0,
+        "CLS": 0
+      }
+    ]
+  },
+  "baseline-mobile": {
+    "med": {
+      "score": 72,
+      "accessibility": 100,
+      "requests": 40,
+      "bytes": 2134953,
+      "LCP_ms": 12613,
+      "FCP_ms": 2344,
+      "TBT_ms": 0,
+      "CLS": 0
+    },
+    "runs": [
+      {
+        "score": 72,
+        "accessibility": 100,
+        "requests": 40,
+        "bytes": 2134957,
+        "LCP_ms": 12573,
+        "FCP_ms": 2326,
+        "TBT_ms": 0,
+        "CLS": 0
+      },
+      {
+        "score": 72,
+        "accessibility": 100,
+        "requests": 40,
+        "bytes": 2134953,
+        "LCP_ms": 12613,
+        "FCP_ms": 2344,
+        "TBT_ms": 1,
+        "CLS": 0
+      },
+      {
+        "score": 72,
+        "accessibility": 100,
+        "requests": 40,
+        "bytes": 2134942,
+        "LCP_ms": 12632,
+        "FCP_ms": 2345,
+        "TBT_ms": 0,
+        "CLS": 0
+      }
+    ]
+  },
+  "final-desktop": {
+    "med": {
+      "score": 99,
+      "accessibility": 100,
+      "requests": 37,
+      "bytes": 292833,
+      "LCP_ms": 745,
+      "FCP_ms": 624,
+      "TBT_ms": 0,
+      "CLS": 0.0001
+    },
+    "runs": [
+      {
+        "score": 99,
+        "accessibility": 100,
+        "requests": 37,
+        "bytes": 292834,
+        "LCP_ms": 735,
+        "FCP_ms": 624,
+        "TBT_ms": 0,
+        "CLS": 0.0001
+      },
+      {
+        "score": 99,
+        "accessibility": 100,
+        "requests": 37,
+        "bytes": 292831,
+        "LCP_ms": 769,
+        "FCP_ms": 641,
+        "TBT_ms": 0,
+        "CLS": 0.0001
+      },
+      {
+        "score": 99,
+        "accessibility": 100,
+        "requests": 37,
+        "bytes": 292833,
+        "LCP_ms": 745,
+        "FCP_ms": 606,
+        "TBT_ms": 0,
+        "CLS": 0
+      }
+    ]
+  },
+  "final-mobile": {
+    "med": {
+      "score": 90,
+      "accessibility": 100,
+      "requests": 37,
+      "bytes": 292833,
+      "LCP_ms": 3262,
+      "FCP_ms": 2370,
+      "TBT_ms": 18.356250000000045,
+      "CLS": 0
+    },
+    "runs": [
+      {
+        "score": 88,
+        "accessibility": 100,
+        "requests": 37,
+        "bytes": 292833,
+        "LCP_ms": 3393,
+        "FCP_ms": 2573,
+        "TBT_ms": 68.5507,
+        "CLS": 0
+      },
+      {
+        "score": 90,
+        "accessibility": 100,
+        "requests": 37,
+        "bytes": 292831,
+        "LCP_ms": 3192,
+        "FCP_ms": 2370,
+        "TBT_ms": 18.356250000000045,
+        "CLS": 0
+      },
+      {
+        "score": 90,
+        "accessibility": 100,
+        "requests": 37,
+        "bytes": 292834,
+        "LCP_ms": 3262,
+        "FCP_ms": 2355,
+        "TBT_ms": 0,
+        "CLS": 0
+      }
+    ]
+  }
+}

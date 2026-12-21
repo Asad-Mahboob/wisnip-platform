@@ -12,14 +12,10 @@ import { preloadProductionText, readAuthorizedText } from "../../public/producti
 import { breadcrumbs, learningResource, siteOrigin, summarize } from "../../public/seo.server";
 import { seoMeta } from "../../public/seo";
 import { Cards, Composer, Empty, Social, TextBlocks } from "../../public/ui";
-import { artwork, productionUrl } from "../../public/links";
+import { artwork, landscape, productionUrl } from "../../public/links";
 import type { Route } from "./+types/journey";
 import { PublicErrorPage } from "../../public/error-page";
 
-// Public stills are keyed to immutable releases so edits cannot inherit a stale frame.
-const posters = import.meta.glob<string>("../../public/journey-posters/*.webp", {
-  eager: true, import: "default", query: "?url",
-});
 const loadPlayer = () => import("../../public/player");
 const LazyPlayer = lazy(loadPlayer);
 export async function loader({ request, params, context }: Route.LoaderArgs) {
@@ -75,7 +71,7 @@ export async function loader({ request, params, context }: Route.LoaderArgs) {
   const description = summarize((episodePage ? episodePage.metadata.description : journey.metadata.description || featured?.metadata.description) ||
     text?.transcript.join(" ") || text?.text.join(" ") ||
     (episodePage ? `${episodePage.metadata.title}, an episode of ${journey.metadata.title}.` : `${journey.metadata.title}, a Wisnip Journey.`));
-  const image = (episodePage && artwork(episodePage)) || artwork(journey, "banner") || artwork(journey);
+  const image = landscape(episodePage, journey) || artwork(journey);
   // Slug resolution already populated this index. Legacy IDs keep their existing request path.
   const index = !legacyId && (subject || topic) ? await catalogueIndex(supabase) : null;
   const about = [subject, topic].flatMap(id => {
@@ -113,10 +109,10 @@ export default function Journey({ loaderData }: Route.ComponentProps) {
   const [prepared, setPrepared] = useState(false);
   const [local, setLocal] = useState<{ key: string; seconds: number }>();
   const base = "/journeys/" + journey.slug;
-  const image = (episode && artwork(episode)) || artwork(journey, "banner") || artwork(journey)
-    || posters["../../public/journey-posters/" + playable?.revisionId + ".webp"];
+  const image = landscape(episode, journey);
+  const direct = params.get("watch") === "1";
   const playbackKey = episode && playable?.revisionId ? episode.id + playable.revisionId : null;
-  const active = !!playbackKey && (watching === playbackKey || (Number(params.get("t")) > 0 && start > 0));
+  const active = !!playbackKey && (direct || watching === playbackKey || (Number(params.get("t")) > 0 && start > 0));
   const saved = start || (local?.key === playbackKey ? local.seconds : 0);
   const ended = completed || (!!duration && saved >= duration);
   const time = ended ? 0 : saved;
@@ -150,7 +146,7 @@ export default function Journey({ loaderData }: Route.ComponentProps) {
       style={{ maxWidth: format ? "calc((100svh - 10rem) * " + format.width / format.height + ")" : undefined, aspectRatio: format ? format.width + " / " + format.height : "16 / 9" }}>
       {active && (loaded || failed || !watching) && episode && playable?.revisionId && <Suspense fallback={null}>
         <Player host={host} key={playbackKey + ":" + time} entry={episode.id} revision={playable.revisionId}
-          active mode="journey" start={time} initialScene={initialScene} audioOnly={format?.audioOnly} playOnMount={watching === playbackKey}
+          active mode="journey" start={time} initialScene={initialScene} audioOnly={format?.audioOnly} playOnMount={direct || watching === playbackKey}
           onPreparedChange={setPrepared}/>
       </Suspense>}
       {(!active || !prepared) && <div className="wp-film-poster">

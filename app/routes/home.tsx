@@ -1,21 +1,24 @@
 import { editionPreview } from "../public/preview.server";
-import { lazy, Suspense } from "react";
-import { Await, data, Link } from "react-router";
+import { useEffect, useState } from "react";
+import { data, Link } from "react-router";
 import { catalogue, catalogueByIds, forClient, publicSession } from "../public/data.server";
 import { siteOrigin, websiteJsonLd } from "../public/seo.server";
 import { seoMeta } from "../public/seo";
-import { loadTaxonomy } from "../public/flow.server";
-import { artwork } from "../public/links";
-import { Cards, Empty, LibraryLink, type PlaybackProgress } from "../public/ui";
+import { Play, ChevronRight } from "lucide-react";
+import lengths from "../public/home-durations.json";
+import type { FlowRecord } from "../public/flow-history";
+import { artwork, landscape, contentHref } from "../public/links";
+import { SubjectAvatar, LibraryLink } from "../public/ui";
+import type { BrowserFlowHistory } from "../public/flow-history.browser";
 import { usePlatform } from "./public/layout";
-import { CardsSkeleton } from "../public/skeleton";
+
 import type { Publication } from "../catalogue/published.server";
 import type { Route } from "./+types/home";
 import { PublicErrorPage } from "../public/error-page";
 import { InformationLinks, InstagramLink } from "../public/information";
 
-const Player = lazy(() => import("../public/player"));
-const homeDescription = "Explore knowledge through immersive visual storytelling, interactive experiences and meaningful exploration. Discover Flows, Journeys and the Library on Wisnip.";
+const homeDescription =
+  "Explore knowledge through immersive visual storytelling, interactive experiences and meaningful exploration. Discover Flows, Journeys and the Library on Wisnip.";
 
 export const meta: Route.MetaFunction = ({ data }) => [
   ...seoMeta(data?.seo),
@@ -25,8 +28,13 @@ export const meta: Route.MetaFunction = ({ data }) => [
 export async function loader({ request, context }: Route.LoaderArgs) {
   const session = await publicSession(request, context);
   const origin = siteOrigin(request);
-  const seo = { title: "Wisnip", documentTitle: "Wisnip — Explore Knowledge", description: homeDescription, url: origin + "/",
-    jsonLd: [websiteJsonLd(origin, homeDescription)] };
+  const seo = {
+    title: "Wisnip",
+    documentTitle: "Wisnip — Explore Knowledge",
+    description: homeDescription,
+    url: origin + "/",
+    jsonLd: [websiteJsonLd(origin, homeDescription)],
+  };
   const verification = process.env.GOOGLE_SITE_VERIFICATION?.trim();
   if (!session)
     return {
@@ -35,39 +43,35 @@ export async function loader({ request, context }: Route.LoaderArgs) {
       journeys: [],
       flows: [],
       library: [],
-      watching: [],
+      entries: [],
+      guest: false,
       featured: null,
       taxonomy: [],
-      progress: {} as Record<string, PlaybackProgress>,
+      history: [] as FlowRecord[],
     };
   const { supabase, user, headers } = session;
-  const flows = catalogue(supabase, ["flow"], { limit: 4 });
+  const flows = catalogue(supabase, ["flow"], { limit: 8 });
   const library = catalogue(supabase, ["library"], {
     limit: 4,
     latest: true,
   }).then((entries) =>
     entries.flatMap(({ id, slug, metadata }) => {
       if (!("definition" in metadata)) return [];
-      const description = metadata.description || metadata.definition;
+      const description = metadata.description.trim() || metadata.definition.trim();
       return [
         {
           id,
           slug,
           title: metadata.title,
           type: metadata.entryType,
-          description:
-            description.length > 140
-              ? description.slice(0, 137).trimEnd() + "…"
-              : description,
+          description: description.length > 140 ? description.slice(0, 137).trimEnd() + "…" : description,
         },
       ];
     }),
   );
-  void flows.catch(() => {});
-  void library.catch(() => {});
   const draft = new URL(request.url).searchParams.get("editionPreview");
-  const [journeys, history, editionRecord] = await Promise.all([
-    catalogue(supabase, ["journey"], { limit: 5 }),
+  const [journeys, history, editionRecord, featuredFlows, books, episodes] = await Promise.all([
+    catalogue(supabase, ["journey"], { limit: 12 }),
     user
       ? supabase
           .from("wisnip_watch_history")
@@ -78,232 +82,323 @@ export async function loader({ request, context }: Route.LoaderArgs) {
           .limit(8)
       : null,
     draft ? editionPreview(request, draft) : session.readEdition(),
+    flows,
+    library,
+    catalogue(supabase, ["journey-item"], { limit: 24 }),
   ]);
   const edition = editionRecord?.metadata;
-  const watchingIds = [...new Set((history?.data ?? []).map((row) => row.entry_id))];
-  const [watching, featured] = await Promise.all([
-    // One batched read instead of one catalogue call per history row.
-    catalogueByIds(supabase, watchingIds, ["flow", "journey-item"]).then((rows) => {
-      const byId = new Map(rows.map((row) => [row.id, row]));
-      return watchingIds.flatMap((id) => byId.get(id) ?? []);
-    }),
-    edition && "journey" in edition
-      ? catalogue(supabase, ["journey"], { entry: edition.journey })
-      : [],
+  const known = [...featuredFlows, ...episodes];
+  const rows = history?.data ?? [];
+  const missing = rows.map((row) => row.entry_id).filter((id) => !known.some((entry) => entry.id === id));
+  const entries = [
+    ...known,
+    ...(await catalogueByIds(supabase, [...new Set(missing)], ["flow", "journey-item"])),
+  ];
+  const selected = edition && "journey" in edition ? edition.journey : null;
+  const ids = new Set([
+    selected,
+    ...featuredFlows.flatMap(({ metadata }) =>
+      "summary" in metadata ? [metadata.subject, metadata.topic] : [],
+    ),
+    ...entries.filter((item) => rows.some((row) => row.entry_id === item.id)).map((item) => item.parentId),
   ]);
-  const watched = watching;
-  const taxonomy = flows.then(async (featuredFlows) => {
-    const ids = new Set(
-      [...featuredFlows, ...watched].flatMap(({ metadata }) =>
-        "summary" in metadata ? [metadata.subject, metadata.topic] : [],
-      ),
-    );
-    ids.delete(null);
-    return ids.size
-      ? (await loadTaxonomy(supabase)).filter((item) => ids.has(item.id))
-      : [];
-  });
-  void taxonomy.catch(() => {});
-  const progress: Record<string, PlaybackProgress> = {};
-  for (const row of history?.data ?? []) {
-    const entry = watched.find((item) => item.id === row.entry_id);
-    const revision =
-      entry &&
-      ("summary" in entry.metadata
-        ? entry.metadata.summary?.revisionId
-        : "production" in entry.metadata
-          ? entry.metadata.production?.revisionId
-          : undefined);
-    if (!progress[row.entry_id] && revision === row.revision_id)
-      progress[row.entry_id] = row;
-  }
+
+  const extra = await catalogueByIds(
+    supabase,
+    [...ids].filter((id): id is string => !!id && !journeys.some((item) => item.id === id)),
+    ["subject", "topic", "journey"],
+  );
+  const parents = [...journeys, ...extra.filter((item) => item.kind === "journey")];
+  const featured = parents.find((item) => item.id === selected) ?? journeys[0];
   return data(
     {
       seo,
       verification,
-      journeys: journeys.map(forClient),
-      flows,
-      library,
-      watching: watched.map(forClient),
-      featured: featured[0] ?? journeys[0] ?? null,
-      taxonomy,
-      progress,
+      guest: !user,
+      journeys: journeys.filter((item) => item !== featured).map(forClient),
+      featured: featured ? forClient(featured) : null,
+      flows: featuredFlows.map(forClient),
+      library: books,
+      taxonomy: extra.filter((item) => item.kind !== "journey").map(forClient),
+      entries: [
+        ...entries.filter(
+          (item) =>
+            missing.includes(item.id) ||
+            (item.kind === "journey-item" && parents.some((parent) => parent.id === item.parentId)),
+        ),
+        ...extra.filter((item) => item.kind === "journey" && item !== featured),
+      ].map(forClient),
+      history: rows.map((row) => ({
+        entry: row.entry_id,
+        revision: row.revision_id,
+        seconds: Number(row.seconds),
+        completed: row.completed,
+      })),
     },
     { headers },
   );
 }
-export default function Home({ loaderData }: Route.ComponentProps) {
-  const { edition, preview, open } = usePlatform();
-  const { featured, flows, journeys, library, watching, taxonomy, progress } =
-    loaderData;
-  const art =
-    edition && "artwork" in edition.metadata ? edition.metadata.artwork : "";
-  const image =
-    (preview && art.startsWith("storage:")
-      ? "/admin/catalogue-artwork?path=" + encodeURIComponent(art.slice(8))
-      : edition && artwork(edition)) ||
-    (featured && (artwork(featured, "banner") || artwork(featured)));
-  const environment =
-    edition && "environment" in edition.metadata
-      ? edition.metadata.environment?.revisionId
-      : null;
+
+function revision(item?: Publication) {
+  const meta = item?.metadata;
   return (
-    <div className="wp-editorial">
-      <div className="wp-environment" aria-hidden="true">
-        {edition && environment && (
-          <Suspense>
-            <Player
-              entry={edition.id}
-              revision={environment}
-              mode="background"
-              active
-            />
-          </Suspense>
-        )}
-      </div>
+    meta && ("production" in meta ? meta.production : "summary" in meta ? meta.summary : null)?.revisionId
+  );
+}
+
+function duration(item?: Publication) {
+  return (lengths as Record<string, number>)[revision(item) ?? ""];
+}
+
+function clock(seconds: number) {
+  return Math.floor(seconds / 60) + ":" + String(Math.floor(seconds % 60)).padStart(2, "0");
+}
+
+async function guestHistory(flowHistory: BrowserFlowHistory) {
+  const records = new Map<string, FlowRecord>();
+  try {
+    for (const key of Object.keys(sessionStorage).reverse()) {
+      const match = /^wisnip-position-(?:guest-)?([\da-f-]{36})-([\da-f-]{36})$/i.exec(key);
+      if (!match) continue;
+      const [, entry, revision] = match;
+      records.set(entry, { entry, revision, seconds: Number(sessionStorage.getItem(key)), completed: false });
+    }
+  } catch {
+    /* Session storage is optional. */
+  }
+  if (globalThis.indexedDB) {
+    for (const row of await flowHistory.records()) {
+      if (row.completed || !records.has(row.entry)) records.set(row.entry, row);
+    }
+  }
+  return [...records.values()]
+    .filter((row) => !row.completed && row.seconds > 0 && row.seconds <= 86400)
+    .slice(0, 8);
+}
+
+function Cover({ src, hero = false }: { src?: string; hero?: boolean }) {
+  const [failed, setFailed] = useState("");
+  if (!src || failed === src) return null;
+  const local = src.startsWith("/public-artwork/");
+  return (
+    <img
+      alt=""
+      src={local ? src + "&w=" + (hero ? 1280 : 480) : src}
+      srcSet={
+        local ? [480, 800, 1280, 1920].map((w) => src + "&w=" + w + " " + w + "w").join(", ") : undefined
+      }
+      sizes={hero ? "(max-width: 680px) 500px, (max-width: 1565px) 92vw, 1440px" : "310px"}
+      loading={hero ? "eager" : "lazy"}
+      fetchPriority={hero ? "high" : "auto"}
+      onError={() => setFailed(src)}
+    />
+  );
+}
+
+function watchHref(item: Publication, seconds = 0) {
+  return contentHref(item, seconds, item.kind !== "flow");
+}
+
+export default function Home({ loaderData }: Route.ComponentProps) {
+  const { featured, flows, journeys, library, entries, taxonomy, guest, history } = loaderData;
+  const { flowHistory, edition, preview } = usePlatform();
+  const [local, setLocal] = useState<{ rows: FlowRecord[]; extra: Publication[] }>();
+  useEffect(() => {
+    if (!guest) return;
+    const controller = new AbortController();
+    void guestHistory(flowHistory)
+      .then(async (rows) => {
+        const query = new URLSearchParams();
+        for (const row of rows) {
+          if (![...flows, ...entries].some((item) => item.id === row.entry)) query.append("id", row.entry);
+        }
+        if (!rows.length) return;
+        let extra: Publication[] = [];
+        if (query.size) {
+          try {
+            const result = await fetch("/home-history?" + query, { signal: controller.signal });
+            if (result.ok) extra = await result.json();
+          } catch {
+            /* Keep the entries already supplied by the loader. */
+          }
+        }
+        if (!controller.signal.aborted) setLocal({ rows, extra });
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [guest, entries, flows, flowHistory]);
+  const all = [
+    ...flows,
+    ...journeys,
+    ...entries,
+    ...taxonomy,
+    ...(featured ? [featured] : []),
+    ...(guest && local ? local.extra : []),
+  ];
+  const find = (id?: string | null) => all.find((item) => item.id === id);
+  const watching = (guest ? (local?.rows ?? []) : history).flatMap((row) => {
+    const item = find(row.entry);
+    if (
+      !item ||
+      row.seconds <= 0 ||
+      row.completed ||
+      revision(item) !== row.revision ||
+      row.seconds >= (duration(item) || Infinity)
+    )
+      return [];
+    return [{ item, seconds: row.seconds, parent: find(item.parentId) }];
+  });
+  const resume = watching.find((row) => row.parent?.id === featured?.id);
+  const movie = (item: Publication) =>
+    "presentation" in item.metadata && item.metadata.presentation === "movie"
+      ? entries.find((entry) => entry.parentId === item.id)
+      : undefined;
+  const first = featured ? movie(featured) : undefined;
+  const length = first && duration(first);
+  const description = featured?.metadata.description.trim();
+  const editionArt = edition && "artwork" in edition.metadata ? edition.metadata.artwork : "";
+  const fallback =
+    preview && editionArt.startsWith("storage:")
+      ? "/admin/catalogue-artwork?path=" + encodeURIComponent(editionArt.slice(8))
+      : edition && artwork(edition);
+  const image = featured && (artwork(featured, "banner") || landscape(first) || fallback);
+  return (
+    <div className="wp-editorial wp-discovery">
       <div className="wp-wrap">
-        <section className="wp-hero">
-          {image && <img src={image} alt="" className="wp-cover" />}
-          <div className="wp-hero-copy">
-            {(edition || featured) && (
-              <span className="wp-kicker">
-                {edition?.metadata.title ?? "Featured Journey"}
-              </span>
-            )}
-            <h1>{featured?.metadata.title ?? "A world worth exploring."}</h1>
-            <p>
-              {edition?.metadata.description ||
-                featured?.metadata.description ||
-                "Explore ideas through interactive stories, cinematic journeys and conversations."}
-            </p>
-            <div className="wp-hero-actions">
-              <Link
-                className="wp-button wp-primary"
-                to={featured ? "/journeys/" + featured.slug : "/flow"}
-              >
-                {featured ? "Explore Journey" : "Start exploring"}
-              </Link>
-              <Link className="wp-hero-secondary" to={featured ? "/flow" : "/library"}>
-                {featured ? "Watch a Flow" : "Browse the Library"}
-              </Link>
+        {featured ? (
+          <section className="wp-premiere">
+            <Cover hero src={image || undefined} />
+            <div>
+              <span className="wp-kicker">Featured Journey{length ? "  ·  " + clock(length) : ""}</span>
+              <h1>{featured.metadata.title}</h1>
+              {description && <p>{description}</p>}
+              <div className="wp-premiere-actions">
+                <Link
+                  className="wp-button wp-primary"
+                  to={resume ? watchHref(resume.item, resume.seconds) : watchHref(featured)}
+                >
+                  <Play size={16} fill="currentColor" aria-hidden />
+                  {resume ? "Resume Watching" : "Watch Journey"}
+                </Link>
+                <Link to={contentHref(featured)}>
+                  More Details
+                  <ChevronRight size={16} aria-hidden />
+                </Link>
+              </div>
             </div>
-          </div>
-        </section>
-        {watching.length > 0 && (
+          </section>
+        ) : (
+          <h1>Explore Wisnip</h1>
+        )}
+        {!!watching.length && (
           <section className="wp-shelf">
-            <h2>Continue watching</h2>
-            <Suspense
-              fallback={<CardsSkeleton label="Loading watch history" />}
-            >
-              <Await
-                resolve={taxonomy}
-                errorElement={<Cards entries={watching} progress={progress} />}
-              >
-                {(items) => (
-                  <Cards
-                    entries={watching}
-                    taxonomy={items}
-                    progress={progress}
-                  />
-                )}
-              </Await>
-            </Suspense>
+            <header>
+              <h2>Continue Watching</h2>
+            </header>
+            <div className="wp-rail">
+              {watching.map(({ item, seconds, parent }) => {
+                const total = duration(item);
+                const title = item.metadata.title;
+                return (
+                  <Link key={item.id} to={watchHref(item, seconds)}>
+                    <div className="wp-thumb">
+                      <Cover src={landscape(item, parent)} />
+                      {item.kind === "flow" && !artwork(item) && "summary" in item.metadata && (
+                        <SubjectAvatar subject={find(item.metadata.subject)} />
+                      )}
+                      <Play size={18} fill="currentColor" aria-hidden />
+                      {total && <progress aria-label="Playback progress" value={seconds} max={total} />}
+                    </div>
+                    <strong>{title}</strong>
+                    <small>
+                      {parent && parent.metadata.title !== title ? parent.metadata.title + " · " : ""}Resume
+                      at {clock(seconds)}
+                    </small>
+                  </Link>
+                );
+              })}
+            </div>
           </section>
         )}
-        {(
-          [
-            [flows, "Featured Flows", "/flow"],
-            // Journeys are resolved during server rendering, so an empty shelf
-            // is omitted rather than announcing that nothing exists yet.
-            ...(journeys.length ? [[journeys, "Journeys", "/journeys"] as const] : []),
-          ] as const
-        ).map(([entries, label, path]) => (
-          <section className="wp-shelf" key={path}>
+        {!!flows.length && (
+          <section className="wp-shelf">
             <header>
-              <h2>{label}</h2>
-              <Link to={path}>Browse</Link>
+              <h2>Featured Flows</h2>
+              <Link to="/flow">Browse</Link>
             </header>
-            <Suspense fallback={<CardsSkeleton label={"Loading " + label} />}>
-              <Await
-                resolve={entries}
-                errorElement={<p role="alert">This shelf is unavailable.</p>}
-              >
-                {(items: Publication[]) =>
-                  items.length ? (
-                    path === "/flow" ? (
-                      <Await
-                        resolve={taxonomy}
-                        errorElement={<Cards entries={items} />}
-                      >
-                        {(records) => (
-                          <Cards entries={items} taxonomy={records} />
-                        )}
-                      </Await>
-                    ) : (
-                      <Cards entries={items} />
-                    )
-                  ) : (
-                    <Empty>No published entries yet.</Empty>
-                  )
-                }
-              </Await>
-            </Suspense>
+            <div className="wp-rail">
+              {flows.map((item) => {
+                const meta = item.metadata;
+                if (!("summary" in meta)) return null;
+                const subject = find(meta.subject);
+                const time = duration(item);
+                return (
+                  <Link key={item.id} className="wp-discovery-flow" to={contentHref(item)}>
+                    <SubjectAvatar subject={subject} />
+                    <span>
+                      <small>
+                        {[subject?.metadata.title, time && clock(time)].filter(Boolean).join(" · ")}
+                      </small>
+                      <strong>{meta.title}</strong>
+                      <small>{find(meta.topic)?.metadata.title}</small>
+                    </span>
+                    {artwork(item) && <Cover src={artwork(item)} />}
+                  </Link>
+                );
+              })}
+            </div>
           </section>
-        ))}
-        <section className="wp-shelf">
-          <header>
-            <h2>From the Library</h2>
-            <Link to="/library">Browse</Link>
-          </header>
-          <Suspense
-            fallback={
-              <ul className="wp-home-library-grid" role="status" aria-label="Loading Library">
-                {[0, 1, 2, 3].map((item) => (
-                  <li key={item} className="wp-home-library-card wp-home-library-placeholder" aria-hidden="true">
-                    <i className="wp-skeleton-block" />
-                    <i className="wp-skeleton-block" />
-                  </li>
-                ))}
-              </ul>
-            }
-          >
-            <Await
-              resolve={library}
-              errorElement={<p role="alert">The Library is unavailable.</p>}
-            >
-              {(items) =>
-                items.length ? (
-                  <ul className="wp-home-library-grid">
-                    {items.map((entry) => (
-                      <li key={entry.id}>
-                        <LibraryLink
-                          className="wp-home-library-card"
-                          id={entry.id}
-                          slug={entry.slug}
-                        >
-                          <span className="wp-home-library-type">
-                            {entry.type}
-                          </span>
-                          <span className="wp-home-library-title">
-                            {entry.title}
-                            <span aria-hidden="true">↗</span>
-                          </span>
-                          {entry.description && (
-                            <span className="wp-home-library-description">
-                              {entry.description}
-                            </span>
-                          )}
-                        </LibraryLink>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <Empty>No published entries yet.</Empty>
-                )
-              }
-            </Await>
-          </Suspense>
-        </section>
+        )}
+        {!!journeys.length && (
+          <section className="wp-shelf">
+            <header>
+              <h2>Journeys</h2>
+              <Link to="/journeys">Browse</Link>
+            </header>
+            <div className="wp-rail wp-portrait">
+              {journeys.map((item) => {
+                const time = duration(movie(item));
+                return (
+                  <Link key={item.id} to={contentHref(item)}>
+                    <div className="wp-thumb">
+                      <Cover src={artwork(item)} />
+                    </div>
+                    <strong>{item.metadata.title}</strong>
+                    <small>
+                      {["presentation" in item.metadata && item.metadata.presentation, time && clock(time)]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </small>
+                  </Link>
+                );
+              })}
+            </div>
+          </section>
+        )}
+        {!!library.length && (
+          <section className="wp-shelf">
+            <header>
+              <h2>From the Library</h2>
+              <Link to="/library">Browse</Link>
+            </header>
+            <ul className="wp-home-library-grid">
+              {library.map((entry) => (
+                <li key={entry.id}>
+                  <LibraryLink className="wp-home-library-card" id={entry.id} slug={entry.slug}>
+                    <span className="wp-home-library-type">{entry.type}</span>
+                    <span className="wp-home-library-title">
+                      {entry.title}
+                      <span aria-hidden>↗</span>
+                    </span>
+                    {entry.description && (
+                      <span className="wp-home-library-description">{entry.description}</span>
+                    )}
+                  </LibraryLink>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
       </div>
       <footer className="wp-wrap wp-home-information">
         <div className="wp-home-identity">

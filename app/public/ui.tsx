@@ -3,7 +3,7 @@ import { Form, Link, useFetcher } from "react-router";
 import { Bookmark, ChevronRight, Grid2X2, Heart, MessageCircle, Play, Shapes, Share2 } from "lucide-react";
 import type { Publication } from "../catalogue/published.server";
 import { usePlatform } from "../routes/public/layout";
-import { artwork, contentHref } from "./links";
+import { artwork, landscape, contentHref } from "./links";
 import { useInteraction } from "./interactions";
 
 export function Heading({ label, title, children }: { label?: string; title: string; children?: ReactNode }) {
@@ -48,8 +48,8 @@ export function LibraryLink({ id, slug, className, children }: { id: string; slu
 
 export type PlaybackProgress = { revision_id: string; seconds: number; completed: boolean; updated_at: string };
 
-export function Cards({ entries, posters = false, taxonomy = [], progress = {} }: {
-  entries: Publication[]; posters?: boolean; taxonomy?: Publication[]; progress?: Record<string, PlaybackProgress>;
+export function Cards({ entries, posters = false, taxonomy = [], parents = [], progress = {} }: {
+  entries: Publication[]; posters?: boolean; taxonomy?: Publication[]; parents?: Publication[]; progress?: Record<string, PlaybackProgress>;
 }) {
   const { open } = usePlatform();
   const identities = new Map(taxonomy.map(item => [item.id, item]));
@@ -71,7 +71,9 @@ export function Cards({ entries, posters = false, taxonomy = [], progress = {} }
         </span><ChevronRight size={17} aria-hidden="true"/>
       </Link>;
     }
-    const image = artwork(entry);
+    const image = entry.kind === "journey-item"
+      ? landscape(entry, parents.find(parent => parent.id === entry.parentId))
+      : artwork(entry);
     const body = <>{image ? <img src={image} alt="" loading="lazy"/> : <div className="wp-art-placeholder" aria-hidden="true"/>}
       <div className="wp-card-caption"><span className="wp-kicker">{entry.kind === "library" && "entryType" in entry.metadata ?
         entry.metadata.entryType : entry.kind === "journey-item" ? "Journey episode" : entry.kind}</span><h3>{entry.metadata.title}</h3>
