@@ -150,7 +150,20 @@ describe("agent execution reliability", () => {
     const silent = await runAssistant([model("m", all)], () => result(""), renderTool);
     expect(silent.state.final.trim().length).toBeGreaterThan(0);
     expect(silent.state.final).not.toBe("(no response)");
-    expect(silent.requests.length).toBeLessThanOrEqual(3); // bounded nudges, no infinite loop
+    expect(silent.requests).toHaveLength(3);
+    expect(silent.state.final).toContain("after 3 consecutive attempts");
+    expect(silent.events.filter(e => e.type === "retry")).toHaveLength(2);
+  });
+
+  it("resets consecutive silence after a tool call and accepts a late reply", async () => {
+    let calls = 0;
+    const recovered = await runAssistant([model("m", all)], () => {
+      calls++;
+      if (calls === 3) return result("", [{ id: "render", name: "render_frames", arguments: "{}" }]);
+      return result(calls === 6 ? "Rendered the red field." : "  ");
+    }, renderTool);
+    expect(recovered.state.final).toBe("Rendered the red field.");
+    expect(recovered.requests).toHaveLength(6);
   });
 
   it("an announcement without a tool call is pushed to actually act, even for read-only work", async () => {

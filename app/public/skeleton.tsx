@@ -134,10 +134,6 @@ export function CardsSkeleton({ label }: { label: string }) {
 const journeyTabs = [["featured", "Featured"], ["movies", "Movies"], ["series", "Series"], ["latest", "Latest Releases"]];
 const settingsSections = [["Account and security", 2], ["Appearance", 1], ["Playback", 2], ["Notifications", 4], ["Privacy", 2]] as const;
 
-function ShelfHeader({ title }: { title: string }) {
-  return <header><h2>{title}</h2><span className="wp-sk-browse">Browse</span></header>;
-}
-
 export function PublicPageSkeleton({ pathname, search }: { pathname: string; search: string }) {
   let body: ReactNode;
   const params = new URLSearchParams(search);

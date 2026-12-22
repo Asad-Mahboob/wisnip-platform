@@ -466,7 +466,6 @@ export function buildProceduralCharacter(document: CharacterDocument, lod: Lod):
     }
   };
 
-  const hairWeights = (theta: number): WeightFn => nearestChain(theta)?.weights ?? headWeights;
   const scalp = (phi: number, theta: number, extra = 0) => headPoint(phi, theta, lift + extra);
 
   // Bangs.

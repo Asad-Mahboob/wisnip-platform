@@ -130,7 +130,7 @@ class Watchdog {
   readonly controller = new AbortController();
   reason: "first-token" | "idle" | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
-  constructor(private firstMs?: number, private idleMs?: number) { this.arm(firstMs, "first-token"); }
+  constructor(firstMs?: number, private idleMs?: number) { this.arm(firstMs, "first-token"); }
   private arm(ms: number | undefined, reason: "first-token" | "idle") {
     if (this.timer) clearTimeout(this.timer);
     if (!ms) return;

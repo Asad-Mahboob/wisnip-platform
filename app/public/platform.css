@@ -4058,8 +4058,7 @@ html {
   align-items: baseline;
   justify-content: space-between;
 }
-.wp-platform .wp-shelf header a,
-.wp-platform .wp-sk-browse {
+.wp-platform .wp-shelf header a {
   color: var(--wp-accent-text);
   font-size: 0.875rem;
   font-weight: 600;
@@ -4268,7 +4267,7 @@ html {
 }
 /* Known text inside placeholders (tabs, crumbs, labels) reads as text but is
    inert until the page arrives. */
-.wp-platform :is(.wp-sk-crumb, .wp-sk-placeholder, .wp-sk-browse) {
+.wp-platform :is(.wp-sk-crumb, .wp-sk-placeholder) {
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;

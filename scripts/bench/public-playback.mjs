@@ -116,11 +116,13 @@ try {
   });
 
   const navigationStarted = Date.now();
-  const path = route === "journey" ? "/journeys/" + target.id + "#watch" : "/flow?entry=" + target.id;
+  const path = route === "journey" ? "/journeys/" + target.id : "/flow?entry=" + target.id;
   await page.goto(server.origin + path);
   const navStart = await page.evaluate(() => performance.timeOrigin);
-  // Journeys open their player from the watch cover, as a viewer does.
-  if (route === "journey") await page.locator(".wp-journey-watch-cover").click();
+  if (route === "journey") {
+    await page.waitForFunction(() => typeof window.wisnipPlaybackDiagnostics === "function");
+    await page.getByRole("button", { name: "Watch now", exact: true }).click();
+  }
   try {
     await page.waitForFunction(() => window.bench.acks.some(ack => !ack.handover), null, { timeout: Number(arg("first-timeout", 120)) * 1000 });
   } catch (error) {
