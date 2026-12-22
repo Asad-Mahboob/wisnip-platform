@@ -1,6 +1,8 @@
 export function returnPath(value: unknown) {
   if (typeof value !== "string" || !/^\/(?![\\/])/.test(value) || /[\\\x00-\x20]/.test(value)) return "/";
-  return value.slice(0, 1500);
+  const path = value.slice(0, 1500);
+  // The callback redirects using pathname after URL dot-segment normalization.
+  return new URL(path, "https://wisnip.invalid").pathname.startsWith("//") ? "/" : path;
 }
 
 /** Adds an authentication outcome to a validated return path. */
