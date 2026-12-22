@@ -1,4 +1,4 @@
-import type { Production, VisualElement } from "../production/types";
+import type { VisualElement } from "../production/types";
 import { createId } from "../production/create";
 export function locateVisual(
   list: VisualElement[],

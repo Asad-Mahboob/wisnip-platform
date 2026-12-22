@@ -1,5 +1,5 @@
 import type { ProjectFormat, ProjectRow, ProjectState } from "../creative/project";
-import type { AiEvent, AiMode, ApprovalRisk, JobKind, JobStatus, ModelDescriptor, ModelProbe, ModelRole, StoredAiEvent, ToolRisk } from "../types";
+import type { AiEvent, AiMode, ApprovalRisk, JobKind, JobStatus, ModelDescriptor, ModelProbe, ModelRole, StoredAiEvent } from "../types";
 import type { UsageRecord } from "../gateway";
 
 export type ProviderRow = { id: string; label: string; kind: "openai-compatible"; baseUrl: string; apiKeyEnv: string; enabled: boolean };

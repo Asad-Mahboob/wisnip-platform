@@ -43,6 +43,7 @@ const State = Annotation.Root({
   fallbacks: Annotation<number>({ reducer: (_current, update) => update, default: () => 0 }),
   /** Corrective re-prompts used in this turn (empty reply, announced-but-not-executed action, cut-off reply). */
   nudges: Annotation<number>({ reducer: (_current, update) => update, default: () => 0 }),
+  emptyRetries: Annotation<number>({ reducer: (_current, update) => update, default: () => 0 }),
   retry: Annotation<boolean>({ reducer: (_current, update) => update, default: () => false }),
   /** What this turn is authorised to do. Set from the job input; raised only by a granted permission card. */
   authority: Annotation<TurnAuthority | null>({ reducer: (_current, update) => update, default: () => null }),
@@ -388,15 +389,16 @@ export function buildAssistantGraph(deps: AssistantDeps, checkpointer: BaseCheck
       result = await ask(await describeImagesForTextModel(gateway, conversation, ctx), false);
     }
     const assistant: ChatMessage = { role: "assistant", content: result.content, toolCalls: result.toolCalls.length ? result.toolCalls : undefined };
-    const base = { skills: pinned, steps: state.steps + 1, retry: false, authority };
+    const base = { skills: pinned, steps: state.steps + 1, retry: false, emptyRetries: 0, authority };
     if (!result.toolCalls.length) {
       // Never end a turn silently or with a promise instead of the work.
       const empty = !result.content.trim();
       const cut = !empty && (result.finishReason === "length" || result.finishReason === "stalled" || result.finishReason === "timeout");
       // Announcing work ("I'll render it now") instead of doing it is a failure whenever a tool could do it.
       const promised = !empty && !cut && specs.length > 0 && announcesAction(result.content);
-      // Nudges consume the normal durable model-call budget; they are not a terminal two-round cap.
-      if (empty || cut || promised) {
+      // Bound consecutive silence independently of productive continuations and tool calls.
+      const emptyRetries = state.emptyRetries ?? 0;
+      if ((empty && emptyRetries < 2) || cut || promised) {
         const reason = empty ? "empty" : cut ? "cut-off" : "announced-without-acting";
         ctx.emit({ type: "retry", model: result.model, attempt: state.nudges + 1, delayMs: 0, reason: "assistant:" + reason });
         const nudge = empty
@@ -404,11 +406,11 @@ export function buildAssistantGraph(deps: AssistantDeps, checkpointer: BaseCheck
           : cut ? "Your previous reply was cut off. Continue exactly where you stopped."
           : "You described an action but did not perform it. If it is within this request and authorized, call the tool now. " +
             "If something blocks you (missing information, approval, a failing tool), state the concrete blocker instead. Do not announce future actions without performing them.";
-        return { ...base, retry: true, nudges: state.nudges + 1, pending: [],
+        return { ...base, retry: true, emptyRetries: empty ? emptyRetries + 1 : 0, nudges: state.nudges + 1, pending: [],
           messages: [...(empty ? [] : [assistant]), { role: "user" as const, content: nudge }] };
       }
       if (empty) {
-        const final = `The model (${result.model}) returned no answer (finish reason: ${result.finishReason ?? "unknown"}) after ${state.nudges + 1} attempt(s). ` +
+        const final = `The model (${result.model}) returned no answer (finish reason: ${result.finishReason ?? "unknown"}) after ${emptyRetries + 1} consecutive attempts. ` +
           "Nothing else was changed in this turn beyond the tool results above. Ask me to continue, or choose a different model in this panel.";
         ctx.emit({ type: "message", role: "assistant", content: final, model: result.model });
         return { ...base, messages: [{ role: "assistant", content: final }], final, pending: [], nudges: 0 };

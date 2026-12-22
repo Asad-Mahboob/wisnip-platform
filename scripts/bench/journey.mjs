@@ -59,13 +59,9 @@ try {
       });
       await p.goto(url);
       await p.waitForFunction(() => window.wisnipPlaybackDiagnostics);
-      await p.waitForTimeout(1000);
+      // A signed redirect can still be loading after hydration. Fail on decode errors.
+      await p.locator(".wp-film-poster img").evaluate((img) => img.decode());
       await shot("hero");
-      assert(
-        await p
-          .locator(".wp-film-poster img")
-          .evaluate((img) => img.naturalWidth > 0),
-      );
       assert.equal(await p.locator("iframe").count(), 0);
       assert.deepEqual(requests, []);
       assert.equal(await p.evaluate(() => gpu.length), 0);
@@ -241,6 +237,9 @@ try {
           ? ["resume"]
           : ["cold", "warm"]) {
           const file = dir + "/" + (mobile ? "mobile" : "desktop") + i + visit;
+          // Retain the HTTP cache while starting the same opening scene in this test context.
+          if (visit === "warm")
+            await c.send("Storage.clearDataForOrigin", { origin, storageTypes: "indexeddb" });
           await p.goto(url + (visit === "resume" ? "?t=135" : ""), {
             waitUntil: "domcontentloaded",
           });
@@ -254,7 +253,7 @@ try {
                   ".wp-film-poster img",
                 )?.src),
             );
-            await p.locator(".wp-journey-cta button").first().click();
+            await p.getByRole("button", { name: "Watch now", exact: true }).click();
           }
           if (phase.startsWith("baseline") || visit === "resume") {
             await p.waitForFunction(() => stats.frame);

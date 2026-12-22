@@ -8,7 +8,6 @@ import { LibraryLink } from "../../public/ui";
 import { pageSize } from "../../public/pagination";
 import { Empty, Heading } from "../../public/ui";
 import { LibraryRowsSkeleton, useDelayedFlag } from "../../public/skeleton";
-import { usePlatform } from "./layout";
 import type { Route } from "./+types/library";
 import { PublicErrorPage } from "../../public/error-page";
 
@@ -62,7 +61,6 @@ export const meta: Route.MetaFunction = ({ data }) => seoMeta(data?.seo);
 
 export default function Library({ loaderData }: Route.ComponentProps) {
   const { entries, query, page, more } = loaderData;
-  const { open } = usePlatform();
   const navigation = useNavigation();
   const searching = navigation.state !== "idle" && navigation.location?.pathname === "/library";
   // Current results stay in place during a quick search; placeholders appear
