@@ -112,6 +112,7 @@ export default function Journey({ loaderData }: Route.ComponentProps) {
   const [local, setLocal] = useState<{ key: string; seconds: number }>();
   const base = "/journeys/" + journey.slug;
   const image = landscape(episode, journey);
+  const [failedImage, setFailedImage] = useState<string>();
   const direct = params.get("watch") === "1";
   const playbackKey = episode && playable?.revisionId ? episode.id + playable.revisionId : null;
   const active = !!playbackKey && (direct || watching === playbackKey || (Number(params.get("t")) > 0 && start > 0));
@@ -156,7 +157,9 @@ export default function Journey({ loaderData }: Route.ComponentProps) {
           onPreparedChange={setPrepared}/>
       </Suspense>}
       {(!active || !prepared) && <div className="wp-film-poster">
-        {image && <img src={image} alt="" fetchPriority="high"/>}
+        {image && failedImage !== image && <img key={image} src={image} alt="" fetchPriority="high"
+          onError={() => setFailedImage(image)}
+          ref={node => { if (node?.complete && !node.naturalWidth) setFailedImage(image); }}/>}
         <div className="wp-film-caption">
           <div>{items.length > 1 ? journey.metadata.title : "Journey"}{duration ? "   ·   " + Math.floor(duration / 60) + ":" + String(Math.floor(duration % 60)).padStart(2, "0") : ""}</div>
           <h1>{title}</h1>

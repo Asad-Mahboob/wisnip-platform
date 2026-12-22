@@ -289,6 +289,8 @@ it.runIf(!!executablePath)(
         await guest.goto(url, { waitUntil: "networkidle" });
         await guest.getByRole("link", { name: "More Details" }).click();
         await guest.locator(".wp-journey-cta").waitFor();
+        await guest.locator(".wp-film-poster img").waitFor({ state: "detached", timeout: 5000 });
+        expect(await guest.getByRole("button", { name: "Watch now" }).isVisible()).toBe(true);
         expect(await guest.locator("iframe").count()).toBe(0);
         await guest.goto(url, { waitUntil: "networkidle" });
         await guest.getByRole("link", { name: "Watch Journey" }).click();
