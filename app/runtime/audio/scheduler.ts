@@ -47,7 +47,10 @@ export class AudioScheduler {
   // normal: the audio clock advances in hardware-buffer sized steps and can
   // stall briefly while an Android output stream starts. Those differences are
   // absorbed by slewing the production clock instead of restarting nodes.
-  private readonly deadband = 0.012;
+  // The deadband is set above a typical hardware buffer (128–512 samples at
+  // 48 kHz ≈ 2.7–10.7 ms) so routine buffer granularity does not trigger
+  // corrections, while still converging well before the discontinuity limit.
+  private readonly deadband = 0.025;
 
   // Seeks, pauses and rate changes reset the scheduler explicitly. A drift
   // beyond this limit without such a reset means audio and production
@@ -352,8 +355,10 @@ export class AudioScheduler {
         if (!this.stalled) this.synchronize(snapshot);
       } else if (!this.stalled && Math.abs(drift) > this.deadband) {
         // Converge gradually and never move the production clock backwards:
-        // each correction is bounded by half of this tick's advance.
-        const limit = Math.max(0.001, advance * 0.5);
+        // each correction is bounded by the full tick advance so that
+        // sustained drift is corrected within a few ticks instead of
+        // accumulating toward the discontinuity threshold.
+        const limit = Math.max(0.001, advance);
         correction = -Math.sign(drift) * Math.min(Math.abs(drift) * 0.5, limit);
         this.clockCorrections++;
       }

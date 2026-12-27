@@ -946,7 +946,17 @@ export function VisualPreview(props: VisualPreviewProps) {
 
     // The opening scene's driver compilation is independent of sandbox
     // start-up and asset preparation, so it starts now and overlaps them.
-    if (!canRender.current) shadersReady(runtime.getSnapshot());
+    // Kick off warmer preparation immediately — before the sandbox iframe
+    // is created — so the driver begins compiling while the page sets up.
+    if (!canRender.current) {
+      const openingScene = runtime.getSnapshot().scene;
+      if (openingScene) {
+        const programs = programsFor(openingScene.scene);
+        if (programs.length)
+          void warmer.prepare(programs, -1, controller.signal, runtime);
+      }
+      shadersReady(runtime.getSnapshot());
+    }
 
     if (!props.host) setDocument(createSandboxDocument(window.location.origin, inlineRuntime, publicInteractions, fitWidth, studioSelection, inheritTheme));
 

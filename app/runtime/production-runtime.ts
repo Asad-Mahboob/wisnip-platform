@@ -171,6 +171,7 @@ export class ProductionRuntime {
         resynchronizations: audio.resynchronizations,
         activeNodes: audio.activeNodes,
         missingBuffers: audio.missingBuffers,
+        clockCorrections: audio.clockCorrections,
       });
     const resources = this.resourceRegistry?.getMetrics();
     if (resources) this.performance.resources.record(resources);

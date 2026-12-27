@@ -108,6 +108,8 @@ export async function readAssetResponse(
 export class AssetLoader {
   readonly cache: AssetCache;
 
+  private readonly ownsCache: boolean;
+
   private readonly controller = new AbortController();
 
   private readonly maxAssetBytes: number;
@@ -117,7 +119,12 @@ export class AssetLoader {
   private disposed = false;
 
   constructor(private readonly options: AssetLoaderOptions) {
-    this.cache = new AssetCache(options.cacheBytes);
+    // Use the shared cache directly when one is provided so that hit/miss
+    // tracking is accurate and the cache survives across AssetLoader
+    // instances (e.g. scene transitions). Only dispose it when we own it.
+    this.cache = options.sharedCache ?? new AssetCache(options.cacheBytes);
+
+    this.ownsCache = !options.sharedCache;
 
     this.maxAssetBytes = options.maxAssetBytes ?? 128 * 1024 * 1024;
 
@@ -231,6 +238,6 @@ export class AssetLoader {
 
     this.controller.abort();
 
-    this.cache.dispose();
+    if (this.ownsCache) this.cache.dispose();
   }
 }

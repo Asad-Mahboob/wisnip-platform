@@ -10,5 +10,5 @@ export type FrameMetrics = { samples: number; acknowledgementFps: number | null;
   gpuP50Ms?: number | null; gpuP95Ms?: number | null; drawCallsMean?: number | null;
   /** Estimate: commit to next sandbox frame, p95. */
   presentDelayP95Ms?: number | null };
-export type AudioMetrics = { driftMs: number; resynchronizations: number; activeNodes: number; missingBuffers: number };
+export type AudioMetrics = { driftMs: number; resynchronizations: number; activeNodes: number; missingBuffers: number; clockCorrections?: number };
 export type ResourceMetrics = { cachedResources: number; pendingRequests: number; cacheHits: number; cacheMisses: number; assetBytes?: number };
