@@ -99,7 +99,7 @@ export const LivePreview = memo(function LivePreview({
   const active = useRef<ProductionRuntime | null>(null);
   const wantsPlayback = useRef(false);
   const [assetCache] = useState(() => new AudioBufferCache(32 * 1024 * 1024));
-  const [visualCache] = useState(() => new AssetCache(32 * 1024 * 1024));
+  const [visualCache] = useState(() => new AssetCache(64 * 1024 * 1024));
   const reusableResources = useRef<{ key: string; resources: PreparedResources }>(undefined);
   const referenceKey = useMemo(() => JSON.stringify(production.resources), [production.resources]);
   useEffect(() => () => { assetCache.clear(); visualCache.clear(); }, [assetCache, visualCache]);

@@ -38,8 +38,9 @@ const publicVisualAssets = new AssetCache(32 * 1024 * 1024);
 // drawn. Driver compilation of a large shader can take longer than the scene
 // before it (39.5 s for one Death of a Star shader on Intel UHD), so a window
 // of several scenes is prepared in timeline order, not only the next one.
-const LOOKAHEAD_SCENES = 4;
-const LOOKAHEAD_SECONDS = 180;
+// Increased from 4 to 8 to cover longer multi-scene productions without gaps.
+const LOOKAHEAD_SCENES = 8;
+const LOOKAHEAD_SECONDS = 300;
 
 function visualsNeedTranspiler(visuals: VisualElement[]): boolean {
   return visuals.some(visual => (visual.code && needsTranspiler(visual.code)) || visualsNeedTranspiler(visual.children));
@@ -948,12 +949,21 @@ export function VisualPreview(props: VisualPreviewProps) {
     // start-up and asset preparation, so it starts now and overlaps them.
     // Kick off warmer preparation immediately — before the sandbox iframe
     // is created — so the driver begins compiling while the page sets up.
+    // For multi-scene productions, also prepare all scenes upfront to
+    // reduce scene transition delays.
     if (!canRender.current) {
       const openingScene = runtime.getSnapshot().scene;
       if (openingScene) {
         const programs = programsFor(openingScene.scene);
         if (programs.length)
           void warmer.prepare(programs, -1, controller.signal, runtime);
+      }
+      // Prepare all scenes' shaders in background for multi-scene productions
+      for (let i = 1; i < production.scenes.length; i++) {
+        const scene = production.scenes[i];
+        const programs = programsFor(scene);
+        if (programs.length && !warmer.isReady(programs))
+          void warmer.prepare(programs, i, controller.signal, runtime);
       }
       shadersReady(runtime.getSnapshot());
     }
