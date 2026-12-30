@@ -44,13 +44,31 @@ and are persisted (refreshed automatically) to a gitignored `.session.json`.
 
 ## Tools
 
-`wisnip_upload_resource`, `wisnip_list_resources`, `wisnip_create_production`,
-`wisnip_list_productions`, `wisnip_get_production`, `wisnip_add_scene`,
-`wisnip_use_resource_in_scene`, `wisnip_set_resource_model_overrides`,
-`wisnip_add_narration`.
+`wisnip_get_authoring_guide`, `wisnip_upload_resource`, `wisnip_list_resources`,
+`wisnip_create_production`, `wisnip_list_productions`, `wisnip_get_production`,
+`wisnip_add_scene`, `wisnip_use_resource_in_scene`, `wisnip_set_scene_code`,
+`wisnip_set_layer_code`, `wisnip_set_layer_properties`,
+`wisnip_set_resource_model_overrides`, `wisnip_add_narration`.
 
 Notes:
 
+- **Choreography is code-first.** Scene and layer code is written through
+  `wisnip_set_scene_code` / `wisnip_set_layer_code` and linted with the
+  application's own static checks (`wisnip-lint.js`, ported from
+  `app/ai/tools/scene-code.server.ts`: sandbox import allowlist, deterministic
+  frame/time motion, three.js r187 export and method verification against the
+  real library, GLSL rules, renderer lifecycle) before it is saved.
+  `wisnip_get_authoring_guide` serves the runtime API reference (condensed
+  from the app's scene-code contract and skill library) so external AI clients
+  write working code instead of guessing.
+- **GLB placement generates animation-ready code.** GLB assets are not
+  component references in the visual runtime (`resource-compiler.ts` excludes
+  them), so `wisnip_use_resource_in_scene` pins the resource and gives the
+  layer generated code that calls `instantiateModel(alias)` and exposes
+  `sampleAnimation`/`setBoneRotation` hooks — mirroring the runtime's verified
+  model-test pattern. Native `wisnip-character` resources get a
+  `resourceRefId` layer with Studio's live idle/gaze/camera/lighting defaults,
+  directed through properties without code.
 - Model overrides live on the **resource** (`resource.modelOverrides`, applied
   wherever the revision is used), not on scene layers — matching
   `app/runtime/visual/model-preparation.ts`.
@@ -66,7 +84,10 @@ Notes:
 AI client (Claude Desktop / Code, mobile)
         │  MCP (stdio)
         ▼
-wisnip-mcp-server.js ── wisnip-core.js (builders + validators)
+wisnip-mcp-server.js ── wisnip-tools.js (handlers) ── wisnip-guide.js (API reference)
+        │                    │
+        │                    ├── wisnip-core.js (builders + validators)
+        │                    └── wisnip-lint.js (scene/layer code checks)
         │  Supabase Auth (admin/team session)
         ▼
 Supabase PostgREST + Storage
@@ -82,20 +103,36 @@ create 3D characters; export a GLB and hand it to `wisnip_upload_resource`.
 ## Files
 
 - `mcp-servers/wisnip-mcp/wisnip-mcp-server.js` — MCP wiring, Supabase
-  session management, tool handlers
+  session management, data service (RPCs, storage uploads)
+- `mcp-servers/wisnip-mcp/wisnip-tools.js` — tool definitions and handlers
 - `mcp-servers/wisnip-mcp/wisnip-core.js` — dependency-free builders and
-  validators mirrored from the app
-- `mcp-servers/wisnip-mcp/wisnip-core.test.js` — unit tests (`npm test`)
+  validators mirrored from the app, the generated GLB layer template
+- `mcp-servers/wisnip-mcp/wisnip-lint.js` — scene/layer code lint ported from
+  the application (esbuild syntax pass + real three.js export verification)
+- `mcp-servers/wisnip-mcp/wisnip-guide.js` — authoring guidance served by
+  `wisnip_get_authoring_guide`
+- `mcp-servers/wisnip-mcp/wisnip-*.test.js` — unit tests (`npm test`; root
+  `npm run test:mcp`)
 - `mcp-servers/wisnip-mcp/README.md` — setup, auth, tools, deployment
 - `app/routes/admin/narration-generate.ts` — browser-admin server-side
   narration synthesis endpoint (separate from MCP)
 
 ## Testing status
 
-- 33 unit tests cover document builders/validators, session-cookie parsing,
-  asset format inspection and error classification (`npm test` in the MCP
-  folder).
+- 61 unit tests cover document builders/validators, the code lint (valid
+  samples plus every rejection rule), tool handler document shapes and guards,
+  session-cookie parsing and asset inspection (`npm test` in the MCP folder).
 - The stdio protocol was smoke-tested end to end (initialize, tools/list,
   argument validation, clean auth errors).
 - A live end-to-end run against a Supabase project requires an admin session
   (see the README's signing-in section).
+
+## Known app-side inconsistency (observed while porting the lint)
+
+The visual sandbox resolves resource imports through the production imports
+map, whose keys are `@wisnip/resource/<alias>` (`resource-compiler.ts`,
+`sandbox-entry.tsx`), and the app's own content/tests/docs use that prefixed
+form. The application's `checkSceneCode` allowlist, however, only contains
+the bare alias ids — so the prefixed (runtime-correct) import form would fail
+the app's own lint. The MCP lint accepts both forms; the app may warrant a
+matching fix.

@@ -79,15 +79,30 @@ Alternatively, omit the credential variables and put them in
 
 | Tool | What it does |
 | --- | --- |
+| `wisnip_get_authoring_guide` | The runtime API reference (scene-code contract, GLB model animation, character performance vocabulary, workflow). **Call before writing code.** |
 | `wisnip_upload_resource` | Uploads a local file (glb, png, jpg, jpeg, webp, ktx2, wav, mp3, ogg, woff2, ttf, mp4) to the private `wisnip-stage8-media` bucket, content-addressed by sha256, and registers a resource revision. |
 | `wisnip_list_resources` | Lists resources and their latest revision (super admin). Filter by `kind`. |
 | `wisnip_create_production` | Creates a production working draft (title, fps, size, mode, optional scene list). |
 | `wisnip_list_productions` | Lists productions with mode, scene count, version and published state (super admin). |
 | `wisnip_get_production` | Returns a structured summary of a production's working draft. |
 | `wisnip_add_scene` | Appends a scene to the working draft. |
-| `wisnip_use_resource_in_scene` | Pins a resource's latest revision and adds a visual layer referencing it; optional position/rotation/scale. |
+| `wisnip_use_resource_in_scene` | Places a GLB model or native character resource in a scene. GLBs get a generated **animation-ready code layer** (`instantiateModel` + `sampleAnimation` hooks); characters get a live idle/gaze/camera/lighting layer. |
+| `wisnip_set_scene_code` | Writes scene code (a React component), linted with the application's static checks before saving. |
+| `wisnip_set_layer_code` | Writes one layer's code — the choreography tool for placed GLB models. |
+| `wisnip_set_layer_properties` | Replaces a layer's properties — code-free character direction (performance, camera shots, lighting). |
 | `wisnip_set_resource_model_overrides` | Sets per-node GLB overrides (position, rotation, scale, visible, color) as a new resource revision. |
 | `wisnip_add_narration` | Adds a narration clip (text, voice, language, timing) to a scene; the audio is prepared in Studio or by the app's AI pipeline. |
+
+### Choreography and linting
+
+Scene and layer code is held to the application's own static checks before it
+is saved (ported from `app/ai/tools/scene-code.server.ts`): a default-exported
+React component, sandbox imports only (`react`, `three`, `@wisnip/*` and the
+production's `@wisnip/resource/<alias>` pins), deterministic frame/time-derived
+motion, real three.js r187 classes and methods (verified against the actual
+exports), no wall-clock/timers/network/eval, and a renderer created once per
+size. Broken code is rejected with actionable messages instead of reaching the
+database.
 
 Production edits use optimistic concurrency: a save fails if the working draft
 changed since it was loaded, so concurrent Studio edits are never silently
@@ -96,6 +111,8 @@ overwritten.
 ## Typical flow
 
 ```text
+wisnip_get_authoring_guide(topic="glb-models")        # learn the API first
+
 wisnip_upload_resource(filePath="hero.glb", kind="character", name="Hero")
   → { resourceId, revisionId }
 
@@ -103,19 +120,22 @@ wisnip_create_production(title="Anime Adventure", scenes=[{ name: "Opening", dur
   → { productionId }
 
 wisnip_use_resource_in_scene(productionId, sceneId, resourceId, position=[0,0,0])
-  → { layerId }
+  → { layerId, resourceAlias }                        # layer carries animation-ready code
+
+wisnip_set_layer_code(productionId, sceneId, layerId, source=<choreography>)
+  → linted, saved                                     # sampleAnimation("Walk", time), bone poses, camera
 
 wisnip_add_narration(productionId, sceneId, text="Our hero begins…", voice="af_heart")
   → { clipId }
 ```
 
-Then open the production in Studio to direct the scene code, prepare the
-narration audio and publish a revision.
+Then open the production in Studio to prepare the narration audio, review the
+rendered frames and publish a revision.
 
 ## Tests
 
 ```bash
-npm test   # unit tests for document builders, validators, cookie parsing, asset inspection
+npm test   # unit tests: document builders/validators, code lint, tool handlers, cookie parsing, asset inspection
 ```
 
 ## Deployment (remote/mobile use)
@@ -131,8 +151,15 @@ storage (environment variables) and never commit `.session.json`.
   super admins only); team-role accounts can still create and edit
   productions.
 - `gltf`, `hdr` and `exr` files are rejected: the private bucket policy only
-  accepts the twelve extensions listed above.
+  accepts the twelve extensions listed above. Blender GLB exports must also
+  avoid Draco/meshopt compression and KTX2/basis textures (the runtime rejects
+  those GLB extensions) and stay under 64 MiB.
 - Narration clips store text/voice/language; synthesis happens in Studio or in
   the app's AI pipeline, which pins the prepared audio as a resource.
+- GLB layers are code-driven: a placed model is visible immediately, but its
+  motion comes from the layer's code (`wisnip_set_layer_code`). Native
+  `wisnip-character` resources animate through layer properties without code.
+- Character/animation *documents* (wisnip-character, wisnip-animation) are
+  authored in Studio or the app's AI; MCP places existing ones.
 - The app's own **Unified AI** (admin → AI) offers a much larger toolset for
   authoring; this MCP server is the bridge for external AI clients.

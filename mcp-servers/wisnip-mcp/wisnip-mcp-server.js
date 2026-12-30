@@ -8,12 +8,17 @@
  * the Wisnip database using exactly the persistence paths the app uses:
  *
  *   - productions and scenes are saved through the studio_save / studio_save_v2
- *     RPCs with validated `wisnip-production` documents (title, scenes with
- *     properties, visual layers pinned through resource references),
+ *     RPCs with validated `wisnip-production` documents,
  *   - resources are saved through studio_save_resource / _v2 as validated
  *     `wisnip-resource` documents,
+ *   - scene and layer code (choreography) is linted with the application's own
+ *     static checks (wisnip-lint.js, ported from app/ai/tools/scene-code.server.ts)
+ *     before it is saved,
  *   - binary assets are stored content-addressed (sha256) in the private
  *     `wisnip-stage8-media` bucket, respecting the storage policy.
+ *
+ * Tool definitions and handlers live in wisnip-tools.js; authoring guidance for
+ * AI clients lives in wisnip-guide.js.
  *
  * Authentication: every write goes through RPCs that enforce the app's own
  * permissions, so the server must act as a signed-in user with a super-admin
@@ -37,35 +42,24 @@ import {
   ListToolsRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import { createClient } from "@supabase/supabase-js";
-import { readFileSync, existsSync, statSync, writeFileSync } from "node:fs";
+import { readFileSync, existsSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
   ASSET_FORMATS,
-  DEFAULT_NARRATION_VOICE,
   MEDIA_BUCKET,
   MAX_ASSET_BYTES,
-  NARRATION_LANGUAGES,
-  NARRATION_VOICES,
-  RESOURCE_KINDS,
-  buildNarrationClip,
-  buildProductionDocument,
-  buildResourceDocument,
-  buildScene,
-  buildVisualElement,
-  createId,
   detectAssetFormat,
   inspectAssetBytes,
   isAuthError,
   isMissingFunction,
   parseSessionCookieValue,
-  validateModelOverrides,
   validateProductionDocument,
-  validateResourceDocument,
-  voiceLanguage,
 } from "./wisnip-core.js";
+import { lintProductionCode } from "./wisnip-lint.js";
+import { handlers, tools } from "./wisnip-tools.js";
 
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
 const SESSION_FILE = join(SERVER_DIR, ".session.json");
@@ -354,8 +348,12 @@ class WisnipService {
     return { version: Number(version), revision: null, deduplicated: false, unchanged: false };
   }
 
-  /** Loads, mutates, validates and saves the working draft (mirrors mutateProduction). */
-  async mutateProduction(id, mutate) {
+  /**
+   * Loads, mutates, validates and saves the working draft (mirrors
+   * mutateProduction). With `lintCode`, every scene and layer code module is
+   * also linted with the application's static checks before saving.
+   */
+  async mutateProduction(id, mutate, options = {}) {
     const working = await this.loadWorkingProduction(id);
     const next = structuredClone(working.production);
     const problem = await mutate(next, working);
@@ -363,6 +361,11 @@ class WisnipService {
     const issues = validateProductionDocument(next);
     if (issues.length)
       throw new Error(`Invalid production: ${issues.slice(0, 8).join("; ")}`);
+    if (options.lintCode) {
+      const problems = lintProductionCode(next);
+      if (problems.length)
+        throw new Error(`Scene code problems:\n${problems.slice(0, 10).join("\n")}`);
+    }
     const saved = await this.saveProduction(next, working.version);
     return { production: next, version: saved.version };
   }
@@ -442,455 +445,12 @@ class WisnipService {
 }
 
 // ---------------------------------------------------------------------------
-// Tool definitions and handlers
-// ---------------------------------------------------------------------------
-
-const uuid = (value) => typeof value === "string" &&
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
-
-const vector3 = (value) => Array.isArray(value) && value.length === 3 &&
-  value.every((item) => typeof item === "number" && Number.isFinite(item));
-
-function requireArgs(args, ...names) {
-  for (const name of names)
-    if (args[name] === undefined || args[name] === null || args[name] === "")
-      throw new Error(`Missing required argument: ${name}`);
-}
-
-function summarizeProduction(production, version) {
-  return {
-    id: production.id, title: production.title, description: production.description, version,
-    settings: production.settings,
-    resources: production.resources.map((ref) => ({ alias: ref.id, resourceId: ref.resourceId, revisionId: ref.revisionId })),
-    scenes: production.scenes.map((scene, index) => ({
-      index, id: scene.id, name: scene.name, durationInFrames: scene.durationInFrames,
-      visuals: scene.visuals.map((visual) => ({ id: visual.id, name: visual.name,
-        resourceRefId: visual.resourceRefId ?? null, children: visual.children.length })),
-      audio: scene.audio.map((clip) => ({ id: clip.id, name: clip.name, category: clip.category,
-        source: clip.source.type, startFrame: clip.startFrame, durationInFrames: clip.durationInFrames })),
-      subtitles: scene.subtitles.map((track) => ({ language: track.language, cues: track.cues.length })),
-    })),
-  };
-}
-
-const tools = [
-  {
-    name: "wisnip_upload_resource",
-    title: "Upload a Wisnip resource",
-    description: "Upload a local binary asset (GLB character/model, image, audio, font, video, texture) " +
-      "as a new Wisnip resource. The file is stored content-addressed (sha256) in the private media " +
-      "bucket and registered through the same RPC the Studio uses. Returns the new resourceId and revisionId.",
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
-    inputSchema: {
-      type: "object",
-      properties: {
-        filePath: { type: "string", description: "Absolute path to the local file (glb, png, jpg, jpeg, webp, ktx2, wav, mp3, ogg, woff2, ttf or mp4)." },
-        kind: { type: "string", enum: RESOURCE_KINDS, description: "Resource kind." },
-        name: { type: "string", description: "Resource name. Defaults to the file name." },
-        description: { type: "string", description: "Optional description." },
-        tags: { type: "array", items: { type: "string" }, description: "Optional tags." },
-      },
-      required: ["filePath", "kind"],
-    },
-  },
-  {
-    name: "wisnip_list_resources",
-    title: "List Wisnip resources",
-    description: "List resources with their latest revision (id, name, kind, target, source type, MIME type). " +
-      "Requires a super-admin session. Optionally filter by kind.",
-    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-    inputSchema: {
-      type: "object",
-      properties: {
-        kind: { type: "string", enum: RESOURCE_KINDS, description: "Only list resources of this kind." },
-      },
-    },
-  },
-  {
-    name: "wisnip_create_production",
-    title: "Create a production",
-    description: "Create a new Wisnip production (working draft v1) with the given title and optional " +
-      "settings. Starts with one 10-second scene, or with the provided scene list. Returns the productionId.",
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
-    inputSchema: {
-      type: "object",
-      properties: {
-        title: { type: "string", description: "Production title (1-180 characters)." },
-        description: { type: "string", description: "Optional description (up to 4000 characters)." },
-        fps: { type: "number", description: "Frames per second (1-120, default 30)." },
-        width: { type: "number", description: "Canvas width in pixels (64-4096, default 1920)." },
-        height: { type: "number", description: "Canvas height in pixels (64-4096, default 1080)." },
-        mode: { type: "string", enum: ["timeline", "interactive", "hybrid"], description: "Production mode (default timeline)." },
-        scenes: {
-          type: "array",
-          description: "Optional scenes replacing the default first scene.",
-          items: {
-            type: "object",
-            properties: {
-              name: { type: "string" },
-              durationSeconds: { type: "number" },
-            },
-            required: ["name"],
-          },
-        },
-      },
-      required: ["title"],
-    },
-  },
-  {
-    name: "wisnip_list_productions",
-    title: "List productions",
-    description: "List productions (id, title, mode, scene count, version, published state). " +
-      "Requires a super-admin session. Supports a text query and archived productions.",
-    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-    inputSchema: {
-      type: "object",
-      properties: {
-        query: { type: "string", description: "Optional text matched against title and description." },
-        archived: { type: "boolean", description: "List archived productions instead (default false)." },
-      },
-    },
-  },
-  {
-    name: "wisnip_get_production",
-    title: "Get a production",
-    description: "Load a production's working draft and return a structured summary: settings, pinned " +
-      "resource references, scenes with layers, audio clips and subtitle tracks.",
-    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-    inputSchema: {
-      type: "object",
-      properties: {
-        productionId: { type: "string", description: "Production UUID." },
-      },
-      required: ["productionId"],
-    },
-  },
-  {
-    name: "wisnip_add_scene",
-    title: "Add a scene",
-    description: "Append a scene to a production's working draft. Saves through the studio RPC with " +
-      "optimistic concurrency (the save fails if the draft changed since it was loaded).",
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
-    inputSchema: {
-      type: "object",
-      properties: {
-        productionId: { type: "string", description: "Production UUID." },
-        name: { type: "string", description: "Scene name (1-120 characters)." },
-        durationSeconds: { type: "number", description: "Scene length in seconds (default 10, max 1800)." },
-      },
-      required: ["productionId", "name"],
-    },
-  },
-  {
-    name: "wisnip_use_resource_in_scene",
-    title: "Place a resource in a scene",
-    description: "Add a visual layer for a resource (typically a character or model GLB) to a scene. " +
-      "Pins the resource's latest revision as a production resource reference and attaches a layer " +
-      "whose resourceRefId points at it. Optionally set position, rotation and scale in the layer properties.",
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
-    inputSchema: {
-      type: "object",
-      properties: {
-        productionId: { type: "string", description: "Production UUID." },
-        sceneId: { type: "string", description: "Scene id or name." },
-        resourceId: { type: "string", description: "Resource UUID (from wisnip_upload_resource or wisnip_list_resources)." },
-        name: { type: "string", description: "Layer name. Defaults to the resource name." },
-        position: { type: "array", items: { type: "number" }, description: "Position [x, y, z] stored in layer properties." },
-        rotation: { type: "array", items: { type: "number" }, description: "Rotation [x, y, z] in radians." },
-        scale: { type: "array", items: { type: "number" }, description: "Scale [x, y, z]." },
-      },
-      required: ["productionId", "sceneId", "resourceId"],
-    },
-  },
-  {
-    name: "wisnip_set_resource_model_overrides",
-    title: "Set GLB node overrides",
-    description: "Set per-node overrides (position, rotation, scale, visible, color) on a GLB resource " +
-      "by saving a new resource revision. Keys are node paths like \"0\", \"0/1\", \"0/1/2\". " +
-      "Overrides apply wherever the resource revision is used.",
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-    inputSchema: {
-      type: "object",
-      properties: {
-        resourceId: { type: "string", description: "Resource UUID of a GLB asset." },
-        overrides: {
-          type: "object",
-          description: "Node path -> { position?, rotation?, scale?, visible?, color? }. Node paths look like \"0\", \"0/1\".",
-          additionalProperties: {
-            type: "object",
-            properties: {
-              position: { type: "array", items: { type: "number" } },
-              rotation: { type: "array", items: { type: "number" } },
-              scale: { type: "array", items: { type: "number" } },
-              visible: { type: "boolean" },
-              color: { type: "string", description: "Hex color, e.g. #ff0000." },
-            },
-          },
-        },
-      },
-      required: ["resourceId", "overrides"],
-    },
-  },
-  {
-    name: "wisnip_add_narration",
-    title: "Add a narration clip",
-    description: "Add a narration audio clip to a scene. The clip stores the text, voice and language; " +
-      "the audio is synthesized and prepared in Studio (or by the app's AI pipeline), which pins the " +
-      "prepared resource. Voices: af_*/am_*/bf_*/bm_* (English), hf_*/hm_* (Hindi).",
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
-    inputSchema: {
-      type: "object",
-      properties: {
-        productionId: { type: "string", description: "Production UUID." },
-        sceneId: { type: "string", description: "Scene id or name." },
-        text: { type: "string", description: "Narration text (1-20000 characters)." },
-        voice: { type: "string", enum: NARRATION_VOICES, description: `Voice id (default ${DEFAULT_NARRATION_VOICE}).` },
-        language: { type: "string", enum: NARRATION_LANGUAGES, description: "Voice language (default en; must match the voice)." },
-        startFrame: { type: "number", description: "Frame the narration starts at within the scene (default 0)." },
-        durationSeconds: { type: "number", description: "Clip length in seconds. Defaults to the rest of the scene." },
-        speed: { type: "number", description: "Speech speed 0.25-4 (default 1)." },
-      },
-      required: ["productionId", "sceneId", "text"],
-    },
-  },
-];
-
-function findScene(production, idOrName) {
-  const scene = production.scenes.find((item) => item.id === idOrName || item.name === idOrName);
-  if (!scene)
-    throw new Error(`Scene "${idOrName}" does not exist. Scenes: ${
-      production.scenes.map((item, index) => `${index + 1}. ${item.name} (${item.id})`).join(", ")}`);
-  return scene;
-}
-
-async function uploadResource(service, args) {
-  requireArgs(args, "filePath", "kind");
-  const { filePath, kind, name, description, tags } = args;
-  if (!RESOURCE_KINDS.includes(kind))
-    throw new Error(`kind must be one of: ${RESOURCE_KINDS.join(", ")}.`);
-  let stat;
-  try {
-    stat = statSync(filePath);
-  } catch {
-    throw new Error(`File not found: ${filePath}`);
-  }
-  if (!stat.isFile()) throw new Error(`Not a file: ${filePath}`);
-  if (stat.size > MAX_ASSET_BYTES)
-    throw new Error(`File exceeds the ${MAX_ASSET_BYTES / (1024 * 1024)} MiB storage limit.`);
-  const bytes = readFileSync(filePath);
-  const source = await service.uploadAsset(bytes, filePath);
-  const document = buildResourceDocument({
-    name: (name?.trim() || basename(filePath)).slice(0, 200),
-    kind,
-    description: (description ?? "").slice(0, 4000),
-    tags: (tags ?? []).slice(0, 32).map((tag) => String(tag).slice(0, 60)),
-    source,
-  });
-  const issues = validateResourceDocument(document);
-  if (issues.length) throw new Error(`Invalid resource: ${issues.slice(0, 6).join("; ")}`);
-  const saved = await service.saveResource(document, true);
-  return {
-    resourceId: saved.resourceId, revisionId: saved.revisionId, deduplicated: saved.deduplicated,
-    name: document.name, kind: document.kind, path: source.path, mimeType: source.mimeType,
-    byteSize: source.byteSize, checksum: source.checksum,
-  };
-}
-
-async function listResources(service, args) {
-  const resources = await service.listResources(args.kind ?? null);
-  return { count: resources.length, resources };
-}
-
-async function createProduction(service, args) {
-  requireArgs(args, "title");
-  const title = String(args.title).trim();
-  if (!title || title.length > 180) throw new Error("title must be 1-180 characters.");
-  const description = String(args.description ?? "").slice(0, 4000);
-  const fps = args.fps ?? 30;
-  const width = args.width ?? 1920;
-  const height = args.height ?? 1080;
-  const mode = args.mode ?? "timeline";
-  if (!Number.isInteger(fps) || fps < 1 || fps > 120) throw new Error("fps must be an integer between 1 and 120.");
-  if (!Number.isInteger(width) || width < 64 || width > 4096) throw new Error("width must be an integer between 64 and 4096.");
-  if (!Number.isInteger(height) || height < 64 || height > 4096) throw new Error("height must be an integer between 64 and 4096.");
-  if (!["timeline", "interactive", "hybrid"].includes(mode)) throw new Error("mode must be timeline, interactive or hybrid.");
-  let scenes = null;
-  if (args.scenes !== undefined) {
-    if (!Array.isArray(args.scenes) || args.scenes.length === 0 || args.scenes.length > 200)
-      throw new Error("scenes must be a non-empty array of at most 200 scenes.");
-    scenes = args.scenes.map((spec, index) => {
-      const name = String(spec?.name ?? "").trim();
-      if (!name || name.length > 120) throw new Error(`scenes.${index}.name must be 1-120 characters.`);
-      const seconds = spec?.durationSeconds ?? 10;
-      if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds <= 0 || seconds > 1800)
-        throw new Error(`scenes.${index}.durationSeconds must be between 0 and 1800 seconds.`);
-      return buildScene(name, Math.max(1, Math.round(seconds * fps)));
-    });
-  }
-  const document = buildProductionDocument({ title, description, fps, width, height, mode, scenes });
-  const issues = validateProductionDocument(document);
-  if (issues.length) throw new Error(`Invalid production: ${issues.slice(0, 6).join("; ")}`);
-  const saved = await service.saveProduction(document, 0);
-  return { productionId: document.id, title: document.title, version: saved.version,
-    sceneCount: document.scenes.length, fps, width, height, mode };
-}
-
-async function listProductions(service, args) {
-  const rows = await service.listProductions({
-    query: args.query ? String(args.query).slice(0, 160) : null,
-    archived: args.archived === true,
-  });
-  return {
-    count: rows?.length ?? 0,
-    productions: (rows ?? []).map((row) => ({
-      id: row.id, title: row.title, description: row.description, version: Number(row.version),
-      mode: row.settings?.mode ?? null, sceneCount: Number(row.scene_count), frames: Number(row.frames),
-      updatedAt: row.updated_at, archivedAt: row.archived_at,
-      published: !!row.published_revision_id,
-    })),
-  };
-}
-
-async function getProduction(service, args) {
-  requireArgs(args, "productionId");
-  if (!uuid(args.productionId)) throw new Error("productionId must be a UUID.");
-  const working = await service.loadWorkingProduction(args.productionId);
-  return summarizeProduction(working.production, working.version);
-}
-
-async function addScene(service, args) {
-  requireArgs(args, "productionId", "name");
-  if (!uuid(args.productionId)) throw new Error("productionId must be a UUID.");
-  const name = String(args.name).trim();
-  if (!name || name.length > 120) throw new Error("name must be 1-120 characters.");
-  const seconds = args.durationSeconds ?? 10;
-  if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds <= 0 || seconds > 1800)
-    throw new Error("durationSeconds must be between 0 and 1800 seconds.");
-  let sceneId = null;
-  const { version } = await service.mutateProduction(args.productionId, (production) => {
-    const scene = buildScene(name, Math.max(1, Math.round(seconds * production.settings.fps)));
-    sceneId = scene.id;
-    production.scenes.push(scene);
-  });
-  return { productionId: args.productionId, sceneId, name, durationSeconds: seconds, version };
-}
-
-async function useResourceInScene(service, args) {
-  requireArgs(args, "productionId", "sceneId", "resourceId");
-  if (!uuid(args.productionId)) throw new Error("productionId must be a UUID.");
-  if (!uuid(args.resourceId)) throw new Error("resourceId must be a UUID.");
-  for (const [field, value] of [["position", args.position], ["rotation", args.rotation], ["scale", args.scale]])
-    if (value !== undefined && !vector3(value)) throw new Error(`${field} must be an array of three numbers.`);
-  const latest = await service.latestResourceRevision(args.resourceId);
-  let layerId = null;
-  let alias = null;
-  const { version } = await service.mutateProduction(args.productionId, (production) => {
-    const scene = findScene(production, args.sceneId);
-    // Reuse an existing pin of the same revision, otherwise add one.
-    let reference = production.resources.find((item) => item.resourceId === latest.resourceId &&
-      item.revisionId === latest.revisionId);
-    if (!reference) {
-      reference = { id: createId(), resourceId: latest.resourceId, revisionId: latest.revisionId, parameters: {} };
-      production.resources.push(reference);
-    }
-    alias = reference.id;
-    const properties = {};
-    if (args.position) properties.position = args.position;
-    if (args.rotation) properties.rotation = args.rotation;
-    if (args.scale) properties.scale = args.scale;
-    const layer = buildVisualElement({
-      name: (args.name?.trim() || latest.name || "Resource").slice(0, 120),
-      durationInFrames: Math.max(1, scene.durationInFrames),
-      resourceRefId: reference.id,
-      properties,
-    });
-    layerId = layer.id;
-    scene.visuals.push(layer);
-  });
-  return { productionId: args.productionId, sceneId: args.sceneId, layerId, resourceAlias: alias,
-    resourceId: latest.resourceId, revisionId: latest.revisionId, version };
-}
-
-async function setResourceModelOverrides(service, args) {
-  requireArgs(args, "resourceId", "overrides");
-  if (!uuid(args.resourceId)) throw new Error("resourceId must be a UUID.");
-  const issues = validateModelOverrides(args.overrides);
-  if (issues.length) throw new Error(`Invalid overrides: ${issues.slice(0, 8).join("; ")}`);
-  const latest = await service.latestResourceRevision(args.resourceId);
-  const document = await service.loadResourceDocument(latest.resourceId, latest.revisionId);
-  const resourceIssues = validateResourceDocument(document);
-  if (resourceIssues.length)
-    throw new Error(`The stored resource is invalid: ${resourceIssues.slice(0, 6).join("; ")}`);
-  if (document.source?.type !== "asset" || document.source.mimeType !== "model/gltf-binary")
-    throw new Error("Node overrides require a GLB asset resource.");
-  const next = {
-    ...structuredClone(document),
-    revisionId: createId(),
-    modelOverrides: args.overrides,
-    createdAt: new Date().toISOString(),
-  };
-  const nextIssues = validateResourceDocument(next);
-  if (nextIssues.length) throw new Error(`Invalid resource: ${nextIssues.slice(0, 6).join("; ")}`);
-  const saved = await service.saveResource(next, false);
-  return { resourceId: saved.resourceId, revisionId: saved.revisionId, deduplicated: saved.deduplicated,
-    overrideCount: Object.keys(args.overrides).length };
-}
-
-async function addNarration(service, args) {
-  requireArgs(args, "productionId", "sceneId", "text");
-  if (!uuid(args.productionId)) throw new Error("productionId must be a UUID.");
-  const text = String(args.text).trim();
-  if (!text || text.length > 20_000) throw new Error("text must be 1-20000 characters.");
-  const voice = args.voice ?? DEFAULT_NARRATION_VOICE;
-  if (!NARRATION_VOICES.includes(voice))
-    throw new Error(`voice must be one of the supported Kokoro voices (e.g. ${DEFAULT_NARRATION_VOICE}, af_heart).`);
-  const language = args.language ?? voiceLanguage(voice) ?? "en";
-  if (!NARRATION_LANGUAGES.includes(language)) throw new Error("language must be en or hi.");
-  if (voiceLanguage(voice) !== language)
-    throw new Error(`Voice ${voice} belongs to language ${voiceLanguage(voice)}, not ${language}.`);
-  const speed = args.speed ?? 1;
-  if (typeof speed !== "number" || !Number.isFinite(speed) || speed < 0.25 || speed > 4)
-    throw new Error("speed must be between 0.25 and 4.");
-  let clipId = null;
-  const { version } = await service.mutateProduction(args.productionId, (production) => {
-    const scene = findScene(production, args.sceneId);
-    const startFrame = args.startFrame ?? 0;
-    if (!Number.isInteger(startFrame) || startFrame < 0 || startFrame >= scene.durationInFrames)
-      return `startFrame must be an integer within the scene (0-${scene.durationInFrames - 1}).`;
-    const durationInFrames = args.durationSeconds !== undefined
-      ? Math.max(1, Math.round(args.durationSeconds * production.settings.fps))
-      : scene.durationInFrames - startFrame;
-    const clip = buildNarrationClip({
-      text, voice, language, startFrame,
-      durationInFrames: Math.min(durationInFrames, scene.durationInFrames - startFrame),
-      speed: speed === 1 ? undefined : speed,
-    });
-    clipId = clip.id;
-    scene.audio.push(clip);
-  });
-  return { productionId: args.productionId, sceneId: args.sceneId, clipId, voice, language, version,
-    note: "The narration audio is synthesized when the clip is prepared in Studio or by the app's AI pipeline." };
-}
-
-const handlers = {
-  wisnip_upload_resource: uploadResource,
-  wisnip_list_resources: listResources,
-  wisnip_create_production: createProduction,
-  wisnip_list_productions: listProductions,
-  wisnip_get_production: getProduction,
-  wisnip_add_scene: addScene,
-  wisnip_use_resource_in_scene: useResourceInScene,
-  wisnip_set_resource_model_overrides: setResourceModelOverrides,
-  wisnip_add_narration: addNarration,
-};
-
-// ---------------------------------------------------------------------------
 // MCP server wiring
 // ---------------------------------------------------------------------------
 
 export function createMcpServer(service) {
   const server = new Server(
-    { name: "wisnip-mcp", version: "2.0.0" },
+    { name: "wisnip-mcp", version: "2.1.0" },
     { capabilities: { tools: {} } },
   );
 
@@ -931,7 +491,7 @@ async function main() {
   process.on("SIGTERM", shutdown);
 }
 
-// Only start when run directly; tests import createMcpServer or the core module.
+// Only start when run directly; tests import createMcpServer or the other modules.
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main().catch((error) => {
     log(`Fatal: ${error instanceof Error ? error.message : String(error)}`);
