@@ -12,3 +12,16 @@ On Vercel, set `APP_ORIGIN` for the target environment before building and keep 
 Theme colors are centralized in app/app.css; exact historical colors were not available, so these are provisional. The seven original token names and --public-* aliases are retained. Tailwind usage: bg-page, bg-surface, text-text, text-muted, border-border, text-accent. The theme selector persists locally and follows system changes in system mode.
 
 The homepage is a temporary connection/auth/theme smoke-test screen. No admin authorization or admin routes yet. Add verified admin authorization before creating protected features. No existing project data has been modified. Dependencies are pinned to a baseline; installation/build and real OAuth testing were not possible in the generation environment. Review dependency updates/audit after installation.
+
+## MCP server
+
+`mcp-servers/wisnip-mcp/` is a standalone stdio MCP server that lets external AI clients (Claude Desktop, Claude Code, mobile assistants) create content directly in Wisnip — uploading character assets, creating productions, adding scenes, placing resources, setting GLB node overrides and adding narration — through the same database RPCs and validated document schemas the Studio uses. It is self-contained (its own `package.json`); run `npm install` inside that folder, then follow `mcp-servers/wisnip-mcp/README.md` for Supabase session setup and client configuration. Architecture notes: `MCP_IMPLEMENTATION_SUMMARY.md`; end-to-end workflow: `MCP_WORKFLOW_GUIDE.md`. Run its unit tests with `npm run test:mcp`.
+
+## Dependency audit status
+
+`npm audit` currently reports two high-severity chains with no safe automated fix on the pinned baseline:
+
+- **sharp ≤ 0.35.5-rc.1** (libvips/libheif/librsvg advisories, no fixed release yet), pulled in by `kokoro-js → @huggingface/transformers → sharp`. sharp also processes only Wisnip's own export assets, not untrusted input.
+- **tar ≤ 8.2.0** (extraction advisories, fixed in 8.2.1), pulled in by `kokoro-js → @huggingface/transformers → onnxruntime-node`. onnxruntime-node requires `tar ^7` and uses it only in its postinstall script to unpack its own prebuilt binaries from the npm registry; forcing a tar 8 override risks breaking `npm install` for no practical gain, since the vulnerable extraction paths need untrusted archives.
+
+Re-run `npm audit` after dependency updates and revisit these when fixed sharp or an onnxruntime-node release on tar 8 is available.

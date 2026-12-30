@@ -1,0 +1,19 @@
+{
+  "name": "wisnip-mcp",
+  "private": true,
+  "version": "2.0.0",
+  "description": "MCP server for Wisnip content creation over stdio",
+  "type": "module",
+  "main": "wisnip-mcp-server.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node wisnip-mcp-server.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "@supabase/supabase-js": "2.120.0"
+  }
+}

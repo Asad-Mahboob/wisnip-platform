@@ -6,3 +6,4 @@ build/
 .react-router/
 public/runtime/export-renderer.js
 supabase/.temp/
+mcp-servers/wisnip-mcp/.session.json

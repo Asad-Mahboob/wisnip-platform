@@ -41,6 +41,7 @@ export default [
     route("export-api", "routes/admin/export-api.ts"),
     route("ai-api", "routes/admin/ai-api.ts"),
     route("narration-api", "routes/admin/narration-api.ts"),
+    route("narration-generate", "routes/admin/narration-generate.ts"),
     route("media-api", "routes/admin/media-api.ts"),
     route("visual-test", "routes/admin/visual-test.tsx"),
     route("audio-test", "routes/admin/audio-test.tsx"),
