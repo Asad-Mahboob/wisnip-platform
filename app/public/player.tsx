@@ -635,8 +635,11 @@ export default function Player({ host: suppliedHost, runtimeSource, entry, revis
     const value = event as { type?: unknown; id?: unknown; canvas?: boolean };
     if (value.type === "wisnip:exploration-gesture") recordExploration();
     const interacting = !!runtime && (runtime.isBlocked() || !!runtime.getSnapshot().interaction?.region);
+    // Canvas taps toggle playback (and reveal the controls) for timeline
+    // productions and throughout Journey playback; in Flow explorations an
+    // interactive canvas belongs to the experience and stays tap-transparent.
     if (value.type === "wisnip:surface-tap" && !background && !interacting &&
-      (!value.canvas || productionData?.settings.mode === "timeline")) toggle();
+      (!value.canvas || productionData?.settings.mode === "timeline" || mode === "journey")) toggle();
     if (value.type === "wisnip:library" && runtime && typeof value.id === "string" &&
       Array.isArray(productionData?.properties.libraryEntryIds) && productionData?.properties.libraryEntryIds.includes(value.id))
       openLibrary(value.id);

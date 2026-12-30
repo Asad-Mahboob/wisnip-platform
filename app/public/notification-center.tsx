@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Link } from "react-router";
-import { Bell, Check, CheckCheck, Compass, Heart, Megaphone, MessageCircle, Settings, Sparkles } from "lucide-react";
+import { Bell, Check, CheckCheck, Compass, Heart, Megaphone, MessageCircle, Settings, Sparkles, X } from "lucide-react";
 import {
   fetchNotificationPage,
   notificationStore,
@@ -17,9 +17,10 @@ type State =
   | { status: "error" }
   | { status: "ready"; items: NotificationItem[]; next: string | null; more: "idle" | "loading" | "error" };
 
-export default function NotificationCenter({ variant, onNavigate, headingId }: {
+export default function NotificationCenter({ variant, onNavigate, onClose, headingId }: {
   variant: "popover" | "page";
   onNavigate?: () => void;
+  onClose?: () => void;
   headingId?: string;
 }) {
   useSyncExternalStore(notificationStore.subscribe, notificationStore.getVersion, notificationStore.getVersion);
@@ -95,6 +96,10 @@ export default function NotificationCenter({ variant, onNavigate, headingId }: {
           title="Notification settings" onClick={onNavigate}>
           <Settings size={17} aria-hidden="true"/>
         </Link>
+        {onClose && <button type="button" className="wp-notifications-icon" aria-label="Close notifications"
+          title="Close" onClick={onClose}>
+          <X size={17} aria-hidden="true"/>
+        </button>}
       </div>
     </header>
     {markingAll === "error" && <p className="wp-notifications-alert" role="alert">Couldn’t mark everything as read. Try again.</p>}

@@ -479,6 +479,79 @@ function browserPreference(key: string, value?: string) {
   return null;
 }
 
+/**
+ * The account dropdown. A native <details> stays open until its summary is
+ * clicked again, so outside presses and Escape close it explicitly — the
+ * bell popover and every dialog already behave this way; the menu now matches.
+ */
+function AccountMenu({
+  openOverlay,
+}: {
+  openOverlay: (value: Overlay) => void;
+}) {
+  const details = useRef<HTMLDetailsElement>(null);
+  const summary = useRef<HTMLElement>(null);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const press = (event: PointerEvent) => {
+      if (!details.current?.contains(event.target as Node))
+        details.current?.removeAttribute("open");
+    };
+    const key = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      details.current?.removeAttribute("open");
+      summary.current?.focus({ preventScroll: true });
+    };
+    document.addEventListener("pointerdown", press);
+    document.addEventListener("keydown", key);
+    return () => {
+      document.removeEventListener("pointerdown", press);
+      document.removeEventListener("keydown", key);
+    };
+  }, [open]);
+  return (
+    <details
+      className="wp-account-menu"
+      ref={details}
+      onToggle={(event) =>
+        setOpen((event.target as HTMLDetailsElement).open)
+      }
+    >
+      <summary ref={summary} aria-label="Account">
+        <CircleUserRound size={23} strokeWidth={1.75} />
+      </summary>
+      <div
+        onClick={(event) => {
+          if ((event.target as HTMLElement).closest("a"))
+            event.currentTarget.parentElement?.removeAttribute("open");
+        }}
+      >
+        <Link to="/profile" {...routeIntent("/profile")}>
+          <CircleUserRound size={18} strokeWidth={1.75} />
+          Profile
+        </Link>
+        <Link to="/settings" {...routeIntent("/settings")}>
+          <Settings size={18} strokeWidth={1.75} />
+          Settings
+        </Link>
+        <button
+          type="button"
+          onClick={(event) => {
+            event.currentTarget
+              .closest("details")
+              ?.removeAttribute("open");
+            openOverlay({ type: "sign-out" });
+          }}
+        >
+          <LogOut size={18} strokeWidth={1.75} />
+          Sign out
+        </button>
+      </div>
+    </details>
+  );
+}
+
 // Navigation does not depend on dialogs; memoising it keeps opening a dialog
 // from re-rendering every navigation link (interaction latency).
 const SiteHeader = memo(function SiteHeader({
@@ -514,38 +587,7 @@ const SiteHeader = memo(function SiteHeader({
         <div className="wp-account">
           {user && <NotificationBell />}
           {user ? (
-            <details className="wp-account-menu">
-              <summary aria-label="Account">
-                <CircleUserRound size={23} strokeWidth={1.75} />
-              </summary>
-              <div
-                onClick={(event) => {
-                  if ((event.target as HTMLElement).closest("a"))
-                    event.currentTarget.parentElement?.removeAttribute("open");
-                }}
-              >
-                <Link to="/profile" {...routeIntent("/profile")}>
-                  <CircleUserRound size={18} strokeWidth={1.75} />
-                  Profile
-                </Link>
-                <Link to="/settings" {...routeIntent("/settings")}>
-                  <Settings size={18} strokeWidth={1.75} />
-                  Settings
-                </Link>
-                <button
-                  type="button"
-                  onClick={(event) => {
-                    event.currentTarget
-                      .closest("details")
-                      ?.removeAttribute("open");
-                    openOverlay({ type: "sign-out" });
-                  }}
-                >
-                  <LogOut size={18} strokeWidth={1.75} />
-                  Sign out
-                </button>
-              </div>
-            </details>
+            <AccountMenu openOverlay={openOverlay} />
           ) : (
             <button
               type="button"

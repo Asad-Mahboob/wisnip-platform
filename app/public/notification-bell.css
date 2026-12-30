@@ -53,6 +53,55 @@
   color: var(--wp-text);
   box-shadow: 0 18px 48px -18px color-mix(in srgb, var(--wp-text) 35%, transparent);
 }
+/* Phones: the bell opens a right-side drawer portalled to the body, above the
+   sticky header and the mobile nav. The scrim taps to close. */
+.wp-bell-scrim {
+  display: none;
+}
+@media (max-width: 759px) {
+  .wp-bell-layer {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+  }
+  .wp-bell-scrim {
+    display: block;
+    position: absolute;
+    inset: 0;
+    background: color-mix(in srgb, var(--wp-text) 42%, transparent);
+    animation: wp-bell-fade 0.18s ease;
+  }
+  .wp-bell-layer .wp-bell-popover {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    inset-inline-end: 0;
+    inset-inline-start: auto;
+    width: min(22rem, 100vw);
+    max-height: none;
+    border-radius: var(--wp-radius-surface) 0 0 var(--wp-radius-surface);
+    border-inline-end: 0;
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+    animation: wp-bell-drawer 0.22s ease;
+  }
+}
+@keyframes wp-bell-drawer {
+  from {
+    transform: translateX(100%);
+  }
+}
+@keyframes wp-bell-fade {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wp-bell-layer .wp-bell-popover,
+  .wp-bell-scrim {
+    animation: none;
+  }
+}
 .wp-setting-note {
   margin: 0;
   padding-block: 0.25rem 0.9rem;

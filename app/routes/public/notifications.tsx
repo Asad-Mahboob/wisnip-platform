@@ -1,27 +1,23 @@
-import { data, Link } from "react-router";
-import { ArrowLeft } from "lucide-react";
-import { privatePage, publicSession } from "../../public/data.server";
-import { Heading } from "../../public/ui";
-import { privateSeo, seoMeta } from "../../public/seo";
-import { PublicErrorPage } from "../../public/error-page";
-import NotificationCenter from "../../public/notification-center";
+import { redirect } from "react-router";
 import type { Route } from "./+types/notifications";
 
-export async function loader({ request, context }: Route.LoaderArgs) {
-  const session = await publicSession(request, context);
-  if (!session?.user) return privatePage(request);
-  return data({}, { headers: session.headers });
+/**
+ * Notifications live in the header bell's popover (wide screens) and
+ * right-side drawer (phones); there is no dedicated page. Bookmarks and old
+ * links return to the page the visitor came from (same origin only) or home.
+ */
+export async function loader({ request }: Route.LoaderArgs) {
+  let target = "/";
+  const referer = request.headers.get("referer");
+  if (referer) {
+    try {
+      const from = new URL(referer);
+      if (from.origin === new URL(request.url).origin &&
+          !/^\/notifications(\/|$)/.test(from.pathname))
+        target = from.pathname + from.search;
+    } catch {
+      // A malformed referer falls through to home.
+    }
+  }
+  throw redirect(target);
 }
-
-export default function Notifications() {
-  return <section className="wp-wrap wp-personal wp-notifications-page">
-    <Link className="wp-back-link" to="/profile"><ArrowLeft size={16} aria-hidden="true"/> Profile</Link>
-    <Heading title="Notifications"/>
-    <NotificationCenter variant="page"/>
-  </section>;
-}
-
-// Account pages are never indexed.
-export const meta: Route.MetaFunction = () => seoMeta(privateSeo("Notifications"));
-
-export const ErrorBoundary = PublicErrorPage;
