@@ -34,6 +34,7 @@ export default [
   route("auth/login", "routes/login.ts"),
   route("auth/callback", "routes/callback.ts"),
   route("auth/logout", "routes/logout.ts"),
+  route("admin-access", "routes/admin-access.tsx"),
   route("admin", "routes/admin/layout.tsx", [
     index("routes/admin/index.tsx"),
     route("studio", "routes/admin/studio.tsx"),
