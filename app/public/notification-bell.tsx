@@ -14,9 +14,10 @@ const narrowQuery = () =>
 /**
  * Header bell. Opens the notification centre as a popover on wide screens
  * (playback keeps running underneath) and as a right-side drawer on phones —
- * there is no dedicated notifications page. The drawer portals to the body so
- * it layers above the sticky header and the mobile nav. The centre's code
- * loads on first hover, focus or open.
+ * there is no dedicated notifications page. The drawer portals into the
+ * platform root (not the body) so it keeps the Edition theme tokens while its
+ * fixed layer still stacks above the sticky header and the mobile nav. The
+ * centre's code loads on first hover, focus or open.
  */
 export function NotificationBell() {
   const unread = useUnreadNotifications();
@@ -88,7 +89,12 @@ export function NotificationBell() {
           <div className="wp-bell-scrim" onClick={() => setOpen(false)} aria-hidden="true"/>
           {centre}
         </div>,
-        document.body)
+        // Only reachable after a client-side open, so `document` exists here.
+        // Staying inside .wp-platform keeps the Edition theme tokens
+        // (--wp-surface, --wp-text, ...) and platform-scoped notification
+        // styles; a portal to document.body sits outside the platform and
+        // loses all of them.
+        root.current?.closest<HTMLElement>(".wp-platform") ?? document.body)
       : centre)}
   </div>;
 }

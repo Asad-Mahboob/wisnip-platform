@@ -262,8 +262,8 @@ try {
   const before = anaCalls.filter(call => call === "?view=count").length;
   await ana.click("nav[aria-label=Primary] >> text=Library");
   await ana.waitForURL(origin + "/library");
-  await ana.click("nav[aria-label=Primary] >> text=Clusters");
-  await ana.waitForURL(/\/clusters$/);
+  await ana.click("nav[aria-label=Primary] >> text=Journeys");
+  await ana.waitForURL(origin + "/journeys");
   await settle(800);
   check("route changes make no unread-count requests", anaCalls.filter(call => call === "?view=count").length === before && before === 1,
     `${before} count request(s) on start, ${anaCalls.filter(call => call === "?view=count").length} after navigation`);
@@ -401,16 +401,48 @@ try {
     await badge(mobile).waitFor();
     await mobile.screenshot({ path: join(shots, `mobile-${dark ? "dark" : "light"}-header.png`), clip: { x: 0, y: 0, width: 390, height: 140 } });
     await mobile.tap(".wp-bell-button");
-    await mobile.waitForURL(origin + "/notifications");
-    await mobile.locator(".wp-notification").first().waitFor();
-    await mobile.screenshot({ path: join(shots, `mobile-${dark ? "dark" : "light"}-page.png`) });
+    await mobile.locator(".wp-bell-layer .wp-bell-popover .wp-notification").first().waitFor();
     await settle(500);
-    check(`opening the notifications page loads the list once (${dark ? "dark" : "light"})`,
+    await mobile.screenshot({ path: join(shots, `mobile-${dark ? "dark" : "light"}-drawer.png`) });
+    check(`the bell opens a visible in-platform side drawer (${dark ? "dark" : "light"})`,
+      await mobile.evaluate(() => {
+        const layer = document.querySelector(".wp-bell-layer");
+        const popover = document.querySelector(".wp-bell-popover");
+        const scrim = document.querySelector(".wp-bell-scrim");
+        const header = document.querySelector(".wp-notifications-header");
+        const title = header?.querySelector("h2");
+        if (!layer || !popover || !scrim || !header || !title) return false;
+        const box = element => element.getBoundingClientRect();
+        const withinViewport = [layer, popover, scrim].every(element => {
+          const r = box(element);
+          return r.left >= -0.5 && r.top >= -0.5 && r.right <= innerWidth + 0.5 && r.bottom <= innerHeight + 0.5;
+        });
+        // The drawer sits inside .wp-platform, so the theme tokens resolve and
+        // both the panel and scrim paint a background instead of falling back
+        // to transparent over the page header.
+        const scoped = popover.closest(".wp-platform") !== null;
+        const painted = getComputedStyle(popover).backgroundColor !== "rgba(0, 0, 0, 0)"
+          && getComputedStyle(scrim).backgroundColor !== "rgba(0, 0, 0, 0)";
+        const h = box(header);
+        const controls = [title, ...header.querySelectorAll(".wp-notifications-tools > *")];
+        const headerFits = controls.every(element => {
+          const r = box(element);
+          return r.left >= h.left - 0.5 && r.right <= h.right + 0.5 && r.top >= h.top - 0.5 && r.bottom <= h.bottom + 0.5;
+        });
+        const titleIntact = title.scrollWidth <= title.clientWidth + 1 && box(title).height <= 32;
+        return withinViewport && scoped && painted && headerFits && titleIntact;
+      }));
+    check(`opening the notifications drawer loads the list once (${dark ? "dark" : "light"})`,
       mobileCalls.filter(call => call === "?view=page").length === 1, mobileCalls.join(", "));
     if (!dark) {
       const overflow = await mobile.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-      check("mobile notifications page has no horizontal overflow", overflow <= 0, `${overflow}px`);
-      await mobile.locator(".wp-notification a").first().tap();
+      check("mobile notifications drawer has no horizontal overflow", overflow <= 0, `${overflow}px`);
+      await mobile.locator(".wp-bell-scrim").tap({ position: { x: 10, y: 300 } });
+      await settle(400);
+      check("tapping the scrim closes the mobile drawer", (await mobile.locator(".wp-bell-popover").count()) === 0);
+      await mobile.tap(".wp-bell-button");
+      await mobile.locator(".wp-bell-layer .wp-notification a").first().waitFor();
+      await mobile.locator(".wp-bell-layer .wp-notification a").first().tap();
       await mobile.waitForURL(/\/clusters\//);
       check("tapping a notification on mobile opens its destination", true);
     }

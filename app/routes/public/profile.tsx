@@ -1,9 +1,9 @@
 import { clustersEnabled } from "../../public/features";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { data, Link, useFetcher } from "react-router";
-import { Bookmark, History, MessagesSquare, Pencil, Settings, Upload } from "lucide-react";
+import { ArrowRight, Bookmark, History, MessagesSquare, Pencil, PlayCircle, Settings, Upload } from "lucide-react";
 import { catalogueByIds, interactions, privatePage, publicSession } from "../../public/data.server";
-import { Avatar, Cards, Empty, type PlaybackProgress } from "../../public/ui";
+import { Avatar, Cards, type PlaybackProgress } from "../../public/ui";
 import { ClusterPost, type Discussion } from "../../public/cluster-post";
 import { InformationLinks, InstagramLink } from "../../public/information";
 import { avatarUrl } from "../../public/avatar-media";
@@ -119,7 +119,7 @@ function ProfileTabs<T extends string>({ label, group, items, selected, select }
   items: readonly (readonly [T, string, (typeof tabs)[number][2]?])[];
   selected: T; select: (value: T) => void;
 }) {
-  return <div className="wp-segmented" role="tablist" aria-label={label}>
+  return <div className="wp-segmented wp-profile-tabs" role="tablist" aria-label={label}>
     {items.map(([id, title, Icon], index) => <button key={id} id={group + "-" + id} type="button" role="tab"
       aria-selected={selected === id} aria-controls={group + "-panel"} tabIndex={selected === id ? 0 : -1}
       onClick={() => select(id)} onKeyDown={event => {
@@ -132,6 +132,13 @@ function ProfileTabs<T extends string>({ label, group, items, selected, select }
         select(nextId);
         document.getElementById(group + "-" + nextId)?.focus();
       }}>{Icon && <Icon size={17} aria-hidden="true"/>} {title}</button>)}
+  </div>;
+}
+
+function ProfileEmpty({ icon: Icon, children }: { icon: typeof Bookmark; children: ReactNode }) {
+  return <div className="wp-profile-empty">
+    <span className="wp-profile-empty-icon" aria-hidden="true"><Icon size={22} strokeWidth={1.6}/></span>
+    <p>{children}</p>
   </div>;
 }
 
@@ -149,42 +156,53 @@ export default function Profile({ loaderData }: Route.ComponentProps) {
 
   return <section className="wp-wrap wp-personal wp-profile-page">
     <header className="wp-profile-header">
-      <Avatar name={displayName} image={image}/>
-      <div className="wp-profile-copy">
-        <h1>{displayName}</h1>
-        {profile?.username && <p className="wp-profile-handle">@{profile.username}</p>}
-        {profile?.bio && <p className="wp-prose">{profile.bio}</p>}
+      <div className="wp-profile-banner" aria-hidden="true"/>
+      <div className="wp-profile-main">
+        <Avatar name={displayName} image={image}/>
+        <div className="wp-profile-copy">
+          <h1>{displayName}</h1>
+          {profile?.username && <p className="wp-profile-handle">@{profile.username}</p>}
+          {profile?.bio && <p className="wp-prose wp-profile-bio">{profile.bio}</p>}
+        </div>
+        <div className="wp-profile-actions">
+          <button type="button" onClick={() => { setMessage(""); setEditing(true); }}><Pencil size={16} aria-hidden="true"/> Edit profile</button>
+          <Link to="/settings" className="wp-button"><Settings size={16} aria-hidden="true"/> Settings</Link>
+        </div>
       </div>
-      <div className="wp-profile-actions">
-        <button type="button" onClick={() => { setMessage(""); setEditing(true); }}><Pencil size={16} aria-hidden="true"/> Edit profile</button>
-        <Link to="/settings" className="wp-button"><Settings size={16} aria-hidden="true"/> Settings</Link>
-      </div>
+      <dl className="wp-profile-stats">
+        <div><dt>Watched</dt><dd>{watched.length}</dd></div>
+        <div><dt>Saved</dt><dd>{saved.length}</dd></div>
+        {clustersEnabled && <div><dt>Posts</dt><dd>{activity.length}</dd></div>}
+      </dl>
     </header>
     {message && <p className="wp-profile-message" role="status">{message}</p>}
     {editing && <EditProfile profile={profile} name={displayName} image={image}
       close={() => setEditing(false)} onSaved={() => { setEditing(false); setMessage("Profile saved."); }}/>}
     <section className="wp-learning" aria-labelledby="learning-heading">
-      <div><h2 id="learning-heading">Learning activity</h2><p>{last ? <>Last watched <strong>{last.metadata.title}</strong></>
-        : "Your recent playback will appear here."}</p></div>
-      {watched.length > 0 && <button type="button" onClick={() => setTab("history")}>View history</button>}
+      <span className="wp-learning-icon" aria-hidden="true"><PlayCircle size={22} strokeWidth={1.75}/></span>
+      <div className="wp-learning-copy">
+        <h2 id="learning-heading">Learning activity</h2>
+        <p>{last ? <>Last watched <strong>{last.metadata.title}</strong></> : "Your recent playback will appear here."}</p>
+      </div>
+      {watched.length > 0 && <button type="button" className="wp-learning-action" onClick={() => setTab("history")}>View history <ArrowRight size={15} aria-hidden="true"/></button>}
     </section>
     <ProfileTabs label="Profile content" group="profile" items={tabs} selected={tab} select={setTab}/>
     <section className="wp-profile-content" role="tabpanel" id="profile-panel" aria-labelledby={"profile-" + tab}>
       {tab === "history" && (watched.length ? <Cards entries={watched} taxonomy={taxonomy} progress={progress}/>
-        : <Empty>Your watch history will appear here. <Link to="/flow">Explore Flows</Link></Empty>)}
+        : <ProfileEmpty icon={History}>Your watch history will appear here. <Link className="wp-button" to="/flow">Explore Flows</Link></ProfileEmpty>)}
       {tab === "saved" && <>
         <ProfileTabs label="Saved content" group="saved" items={savedTabs} selected={savedTab} select={setSavedTab}/>
         <div className="wp-profile-saved" role="tabpanel" id="saved-panel" aria-labelledby={"saved-" + savedTab}>
           {savedTab === "discussions" ? (posts.length
             ? posts.map(post => <ClusterPost key={post.id} post={post} reactions={reactions} references={references} showType/>)
-            : <Empty>No saved discussions yet. <Link to="/clusters">Explore Clusters</Link></Empty>)
+            : <ProfileEmpty icon={MessagesSquare}>No saved discussions yet. <Link className="wp-button" to="/clusters">Explore Clusters</Link></ProfileEmpty>)
             : savedEntries.length ? <Cards entries={savedEntries} taxonomy={taxonomy} progress={progress}/>
-            : <Empty>You haven’t saved any {savedTab === "flow" ? "Flows" : "Journeys"} yet.</Empty>}
+            : <ProfileEmpty icon={Bookmark}>You haven't saved any {savedTab === "flow" ? "Flows" : "Journeys"} yet. <Link className="wp-button" to={savedTab === "flow" ? "/flow" : "/journeys"}>Browse {savedTab === "flow" ? "Flows" : "Journeys"}</Link></ProfileEmpty>}
         </div>
       </>}
       {tab === "cluster" && (posts.length
         ? posts.map(post => <ClusterPost key={post.id} post={post} reactions={reactions} references={references} showType/>)
-        : <Empty>Your Cluster posts and replies will appear here. <Link to="/clusters">Explore Clusters</Link></Empty>)}
+        : <ProfileEmpty icon={MessagesSquare}>Your Cluster posts and replies will appear here. <Link className="wp-button" to="/clusters">Explore Clusters</Link></ProfileEmpty>)}
     </section>
     <div className="wp-profile-information">
       <InformationLinks />

@@ -1,5 +1,5 @@
 import { pageSize } from "../../public/pagination";
-import { Suspense } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { Await, data, Link, useSearchParams } from "react-router";
 import { catalogue, catalogueByIds, filters, forClient, publicSession, taxonomyLabel } from "../../public/data.server";
 import { Cards, Filters } from "../../public/ui";
@@ -95,6 +95,26 @@ export const meta: Route.MetaFunction = ({ data }) => seoMeta(data && "seo" in d
 export default function Journeys({ loaderData }: Route.ComponentProps) {
   const { entries, taxonomy, tab, filter, page } = loaderData;
   const [params] = useSearchParams();
+  const filterMenu = useRef<HTMLDetailsElement>(null);
+  const [filterOpen, setFilterOpen] = useState(false);
+  useEffect(() => {
+    if (!filterOpen) return;
+    const press = (event: PointerEvent) => {
+      if (!filterMenu.current?.contains(event.target as Node))
+        filterMenu.current?.removeAttribute("open");
+    };
+    const key = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      filterMenu.current?.removeAttribute("open");
+      filterMenu.current?.querySelector("summary")?.focus({ preventScroll: true });
+    };
+    document.addEventListener("pointerdown", press);
+    document.addEventListener("keydown", key);
+    return () => {
+      document.removeEventListener("pointerdown", press);
+      document.removeEventListener("keydown", key);
+    };
+  }, [filterOpen]);
   function href(key: string, value: string) {
     const query = new URLSearchParams(params);
     query.set(key, value);
@@ -125,6 +145,10 @@ export default function Journeys({ loaderData }: Route.ComponentProps) {
         <details
           className="wp-journeys-filters"
           key={filter.subject + "/" + filter.topic}
+          ref={filterMenu}
+          onToggle={(event) =>
+            setFilterOpen((event.target as HTMLDetailsElement).open)
+          }
         >
           <summary>
             Filters{filter.subject || filter.topic ? " • Active" : ""}

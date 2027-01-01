@@ -89,8 +89,10 @@ export default function NotificationCenter({ variant, onNavigate, onClose, headi
         </h2>}
       <div className="wp-notifications-tools">
         <button type="button" className="wp-notifications-action" onClick={() => void markAll()}
-          disabled={!anyUnread || markingAll === "pending"} aria-busy={markingAll === "pending"}>
-          <CheckCheck size={16} aria-hidden="true"/> Mark all as read
+          disabled={!anyUnread || markingAll === "pending"} aria-busy={markingAll === "pending"}
+          aria-label="Mark all as read" title="Mark all as read">
+          <CheckCheck size={16} aria-hidden="true"/>
+          <span className="wp-notifications-action-label">Mark all as read</span>
         </button>
         <Link to="/settings#notifications" className="wp-notifications-icon" aria-label="Notification settings"
           title="Notification settings" onClick={onNavigate}>

@@ -11,6 +11,8 @@ export function ManagementDialog({ title, description, close, children }: {
   useEffect(() => { ref.current?.showModal(); }, []);
   return <dialog ref={ref} aria-labelledby={heading} aria-describedby={detail}
     onCancel={(event) => { event.preventDefault(); close(); }}
+    onPointerDown={(event) => { if (event.target === event.currentTarget) close(); }}
+    onClick={(event) => { if (event.target === event.currentTarget) close(); }}
     className="m-auto max-h-[90dvh] w-[min(42rem,calc(100%-2rem))] overflow-auto rounded-2xl border border-border bg-surface text-text shadow-2xl backdrop:bg-black/60">
     <header className="sticky top-0 z-10 flex items-start justify-between gap-4 border-b border-border bg-surface p-5">
       <div><h2 id={heading} className="text-xl font-semibold">{title}</h2>

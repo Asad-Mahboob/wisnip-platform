@@ -10,14 +10,18 @@ export const informationPages = [
 
 export const contactEmail = "wisnip.info@gmail.com";
 
+export function InstagramMark() {
+  return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true" focusable="false">
+    <rect x="3" y="3" width="18" height="18" rx="5"/>
+    <circle cx="12" cy="12" r="4"/>
+    <circle cx="17.5" cy="6.5" r="1" fill="currentColor" stroke="none"/>
+  </svg>;
+}
+
 export function InstagramLink({ showLabel = false }: { showLabel?: boolean }) {
   return <a className="wp-instagram-link" href={instagramUrl} target="_blank" rel="noopener noreferrer"
     aria-label={showLabel ? "Instagram @wisnip.in (opens in a new tab)" : "Wisnip on Instagram (opens in a new tab)"}>
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true" focusable="false">
-      <rect x="3" y="3" width="18" height="18" rx="5"/>
-      <circle cx="12" cy="12" r="4"/>
-      <circle cx="17.5" cy="6.5" r="1" fill="currentColor" stroke="none"/>
-    </svg>
+    <InstagramMark/>
     {showLabel && <span>Instagram @wisnip.in</span>}
   </a>;
 }

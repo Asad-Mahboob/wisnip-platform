@@ -53,8 +53,18 @@
   color: var(--wp-text);
   box-shadow: 0 18px 48px -18px color-mix(in srgb, var(--wp-text) 35%, transparent);
 }
-/* Phones: the bell opens a right-side drawer portalled to the body, above the
-   sticky header and the mobile nav. The scrim taps to close. */
+/* Let the list fill the popover/drawer and scroll inside it instead of
+   spilling past the panel's max-height. */
+.wp-bell-popover .wp-notifications {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.wp-bell-popover .wp-notifications-body {
+  flex: 1 1 auto;
+}
+/* Phones: the bell opens a right-side drawer portalled into the platform root,
+   whose fixed layer sits above the sticky header and the mobile nav. Tapping
+   the scrim closes it. */
 .wp-bell-scrim {
   display: none;
 }
@@ -84,6 +94,28 @@
     padding-top: env(safe-area-inset-top);
     padding-bottom: env(safe-area-inset-bottom);
     animation: wp-bell-drawer 0.22s ease;
+  }
+  /* Keep the drawer header on one tidy row on narrow phones: the title never
+     wraps mid-word and "Mark all as read" collapses to its icon (the label
+     stays available to assistive tech through aria-label). */
+  .wp-bell-layer .wp-notifications-header {
+    gap: 0.5rem;
+    padding: 0.6rem 0.5rem 0.6rem 1rem;
+  }
+  .wp-bell-layer .wp-notifications-header h2 {
+    white-space: nowrap;
+  }
+  .wp-bell-layer .wp-notifications-tools {
+    gap: 0;
+    flex-shrink: 0;
+  }
+  .wp-bell-layer .wp-notifications-action {
+    width: 2.25rem;
+    padding: 0;
+    justify-content: center;
+  }
+  .wp-bell-layer .wp-notifications-action-label {
+    display: none;
   }
 }
 @keyframes wp-bell-drawer {

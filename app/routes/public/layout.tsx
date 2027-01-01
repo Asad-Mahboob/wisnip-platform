@@ -271,6 +271,12 @@ export function Modal({
         event.preventDefault();
         close();
       }}
+      // A press on the backdrop targets the dialog itself (its children fill
+      // the box). Close on pointerdown as well as click so touch browsers that
+      // do not synthesise a backdrop click still dismiss the dialog.
+      onPointerDown={(event) => {
+        if (event.target === event.currentTarget) close();
+      }}
       onClick={(event) => {
         if (event.target === event.currentTarget) close();
       }}

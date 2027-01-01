@@ -1,6 +1,6 @@
 import { clustersEnabled } from "./features";
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
-import { ArrowLeft, ChevronLeft, Search } from "lucide-react";
+import { ChevronLeft, Search } from "lucide-react";
 import { informationPages } from "./information";
 
 /*
@@ -260,7 +260,6 @@ export function PublicPageSkeleton({ pathname, search }: { pathname: string; sea
     case "settings":
       label = "Loading Settings";
       body = <section className="wp-wrap wp-personal wp-settings-page">
-        <span className="wp-back-link"><ArrowLeft size={16} aria-hidden="true"/> Profile</span>
         <Title>Settings</Title>
         {settingsSections.map(([title, rows]) =>
           <section className="wp-settings-section" key={title}><h2>{title}</h2>
@@ -274,7 +273,6 @@ export function PublicPageSkeleton({ pathname, search }: { pathname: string; sea
     case "notifications":
       label = "Loading Notifications";
       body = <section className="wp-wrap wp-personal wp-notifications-page">
-        <span className="wp-back-link"><ArrowLeft size={16} aria-hidden="true"/> Profile</span>
         <Title>Notifications</Title>
         <ul className="wp-notification-list wp-sk-notifications">{[0, 1, 2, 3].map(item =>
           <li className="wp-notification" key={item}><div className="wp-notification-main">
