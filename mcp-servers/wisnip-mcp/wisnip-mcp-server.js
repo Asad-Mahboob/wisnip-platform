@@ -280,7 +280,23 @@ class SupabaseAuth {
         session = data.session;
         persistSession(session);
       } else {
-        session = persisted;
+        // Attach the persisted session to the client — getUser/rpc calls need it
+        // in memory (the client was created with persistSession: false).
+        const { data, error } = await client.auth.setSession({
+          access_token: persisted.access_token,
+          refresh_token: persisted.refresh_token,
+        });
+        if (error || !data.session) {
+          // The access token may already be expired; try refreshing with the refresh token.
+          const refreshed = await client.auth.refreshSession({ refresh_token: persisted.refresh_token });
+          if (refreshed.error || !refreshed.data.session)
+            throw new Error(`The persisted session could not be restored: ${error?.message ?? refreshed.error?.message ?? "unknown error"}. ` +
+              "Sign in to the app again and copy a fresh cookie (see README).");
+          session = refreshed.data.session;
+          persistSession(session);
+        } else {
+          session = data.session;
+        }
       }
       log(`Using persisted session for ${session.user?.email ?? "user"}.`);
     }
